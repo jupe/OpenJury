@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import { POST as usernameSignIn } from "../app/api/auth/username-sign-in/route";
-import { POST as sendEmailCode, PUT as confirmEmailCode } from "../app/api/account/email/route";
-import { POST as requiredPasswordChange } from "../app/api/account/password/required/route";
-import { mailer } from "../lib/mailer";
-import { resetRateLimits } from "../lib/rate-limit";
+import { POST as usernameSignIn } from "../../app/api/auth/username-sign-in/route";
+import { POST as sendEmailCode, PUT as confirmEmailCode } from "../../app/api/account/email/route";
+import { POST as requiredPasswordChange } from "../../app/api/account/password/required/route";
+import { mailer } from "../../lib/mailer";
+import { resetRateLimits } from "../../lib/rate-limit";
 
 test.describe.configure({ mode: "serial" });
 
@@ -27,7 +27,7 @@ let startError: string | null;
 let confirmResult: Record<string, unknown>;
 let sent: Array<{ to: string[]; text: string }>;
 
-test.beforeEach(() => {
+function mock() {
   previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
   Object.assign(process.env, env);
   resetRateLimits();
@@ -66,14 +66,29 @@ test.beforeEach(() => {
     if (url.pathname === `/auth/v1/admin/users/${userId}` && method === "PUT") return Response.json({ id: userId });
     throw new Error(`Unexpected upstream: ${method} ${url}`);
   };
-});
+}
 
-test.afterEach(() => {
+function restore() {
   globalThis.fetch = originalFetch;
   mailer.createTransport = originalCreateTransport;
   for (const name of Object.keys(env)) {
     if (previous[name] === undefined) delete process.env[name];
     else process.env[name] = previous[name];
+  }
+}
+
+test.beforeEach(mock);
+test.afterEach(restore);
+// The first call into a route loads and compiles its code paths (~50 ms); pay
+// for that once per worker here, where it does not count towards a test's budget.
+test.beforeAll(async () => {
+  mock();
+  try {
+    await post(usernameSignIn, "/api/auth/username-sign-in", { username: "robin" }, "POST", "");
+    await post(sendEmailCode, "/api/account/email", { email: "robin@example.com" });
+    await post(requiredPasswordChange, "/api/account/password/required", { password: "correct horse battery" });
+  } finally {
+    restore();
   }
 });
 

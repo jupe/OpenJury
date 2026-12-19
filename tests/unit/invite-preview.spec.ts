@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { previewLocale } from "../lib/invite-preview";
+import { previewLocale } from "../../lib/invite-preview";
 
 test("invite previews pick the best supported language from Accept-Language", () => {
   expect(previewLocale(null)).toBe("en");
