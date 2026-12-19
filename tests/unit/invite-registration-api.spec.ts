@@ -19,6 +19,7 @@ let calls: Array<{ method: string; path: string; body: Record<string, unknown>; 
 let previewRows: unknown[];
 let createStatus: number;
 let joinError: string | null;
+let joinStatus: string;
 let platformAdmin: boolean;
 let targetEmail: string;
 let logs: string[];
@@ -33,6 +34,7 @@ function mock() {
   previewRows = [{ group_name: "Club", expires_at: "2026-12-31T00:00:00Z" }];
   createStatus = 200;
   joinError = null;
+  joinStatus = "joined";
   platformAdmin = true;
   targetEmail = "robin@users.openjury.invalid";
   logs = [];
@@ -55,7 +57,8 @@ function mock() {
     if (url.pathname === `/auth/v1/admin/users/${userId}` && method === "GET") return Response.json({ id: userId, email: targetEmail });
     if (url.pathname === `/auth/v1/admin/users/${userId}` && method === "PUT") return Response.json({ id: userId, email: targetEmail });
     if (url.pathname === "/rest/v1/rpc/register_invited_account") {
-      return joinError ? Response.json({ code: joinError, message: "Private detail" }, { status: 400 }) : Response.json(groupId);
+      return joinError ? Response.json({ code: joinError, message: "Private detail" }, { status: 400 })
+        : Response.json([{ group_id: groupId, status: joinStatus }]);
     }
     if (url.pathname === "/auth/v1/user") return Response.json({ id: "admin", aud: "authenticated" });
     if (url.pathname === "/rest/v1/rpc/is_platform_admin") return Response.json(platformAdmin);
@@ -121,7 +124,7 @@ test("rejects invalid tokens and fields before any upstream call", async () => {
 test("creates a confirmed username account and joins the group with the service role", async () => {
   const response = await registration();
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ registered: true, groupId });
+  expect(await response.json()).toEqual({ registered: true, groupId, pending: false });
   const create = calls.find((call) => call.path === "/auth/v1/admin/users")!;
   expect(create.body).toMatchObject({
     email: "robin.park@users.openjury.invalid", password: "correct horse", email_confirm: true,
@@ -132,6 +135,14 @@ test("creates a confirmed username account and joins the group with the service 
     .toEqual({ p_token: token, p_user_id: userId, p_username: "robin.park" });
   const logged = logs.join("\n");
   for (const secret of [token, "correct horse", "robin.park"]) expect(logged).not.toContain(secret);
+});
+
+test("links that need approval leave the new account waiting", async () => {
+  joinStatus = "pending";
+  const response = await registration();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ registered: true, groupId, pending: true });
+  expect(calls.some((call) => call.method === "DELETE")).toBe(false);
 });
 
 test("expired links, taken usernames, and failed joins leave no account behind", async () => {

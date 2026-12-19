@@ -78,6 +78,13 @@ link also invalidates its QR code for people who have not joined yet. Links
 expire after seven days, and **Share link** opens the phone's share sheet (or
 WhatsApp on desktop) to post one in a group chat.
 
+When creating a link, admins can set a join limit and choose whether new
+members join right away or after an admin approves them. Each link shows how
+often it has been used ("3 of 10 used"). Waiting requests appear in the Members
+card with approve and decline buttons; requesters see "waiting for approval" on
+the invite page and on their dashboard, where they can withdraw the request.
+Each member shows which link they joined through, also after it is revoked.
+
 Someone without an account who opens an invite link can create one right on the
 invite page with their name, a username, and a password; no email is needed.
 They are signed in and land in the group. Later they sign in with **Sign in with

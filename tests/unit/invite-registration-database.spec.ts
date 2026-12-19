@@ -25,7 +25,7 @@ async function seed(db: TestDatabase) {
 }
 
 const register = (db: TestDatabase, token: string, user: string, username: string) =>
-  db.query<{ id: string }>("select public.register_invited_account($1,$2,$3) id", [token, user, username]);
+  db.query<{ group_id: string; status: string }>("select * from public.register_invited_account($1,$2,$3)", [token, user, username]);
 
 test("the database and the app agree on the reserved username domain", async ({ db }) => {
   expect((await db.query("select public.username_email_domain() d")).rows[0]).toEqual({ d: USERNAME_EMAIL_DOMAIN });
@@ -55,7 +55,7 @@ test("registration joins the group once per unique, well-formed username", async
   const token = await seed(db);
   await db.as("", "service_role");
   await expect(register(db, token, robin, "someone-else")).rejects.toThrow("Account not found");
-  expect((await register(db, token, robin, " Robin ")).rows[0].id).toBe(group);
+  expect((await register(db, token, robin, " Robin ")).rows).toEqual([{ group_id: group, status: "joined" }]);
   // A username is registered once, and stays unique even if Auth allowed a second account.
   await expect(register(db, token, robin, "robin")).rejects.toThrow("already taken");
   await db.owner();

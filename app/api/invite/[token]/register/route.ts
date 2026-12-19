@@ -73,7 +73,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
     }
     createdId = created.user.id;
 
-    const { data: groupId, error: joinError } = await admin.rpc("register_invited_account", {
+    const { data: joined, error: joinError } = await admin.rpc("register_invited_account", {
       p_token: token, p_user_id: createdId, p_username: username,
     });
     if (joinError) {
@@ -83,8 +83,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
       if (joinError.code === "22023") return json({ error: "This invite link is invalid or has expired." }, 404);
       return json({ error: "Unable to create your account. Please try again." }, 502);
     }
-    log("registered", { requestId });
-    return json({ registered: true, groupId });
+    const row = (Array.isArray(joined) ? joined[0] : joined) as { group_id?: unknown; status?: unknown } | undefined;
+    if (typeof row?.group_id !== "string") throw new Error("Invalid registration response");
+    // Links that need approval leave the new account waiting for a group admin.
+    const pending = row.status === "pending";
+    log("registered", { requestId, pending });
+    return json({ registered: true, groupId: row.group_id, pending });
   } catch (error) {
     if (createdId) await admin.auth.admin.deleteUser(createdId).catch(() => undefined);
     log("unexpected-error", { requestId, error: String(error).replaceAll(token, "<invite-token>") }, "error");
