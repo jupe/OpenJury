@@ -62,7 +62,7 @@ export default function SetPasswordDialog({ account, onClose }: {
           {account.display_name && <p className="font-semibold">{account.display_name}</p>}
           <p>{accountLabel(account.email)}</p>
         </div>
-        {done ? <p role="status">{t("Password set. Give it to them privately; they can change it in Profile.")}</p> : (
+        {done ? <p role="status">{t("Password set. Give it to them privately. They must choose a new password when they sign in.")}</p> : (
           <label className="block">{t("New password")}
             <input type="text" autoComplete="off" spellCheck={false} required minLength={8} value={password} disabled={pending}
               onChange={(event) => setPassword(event.target.value)}

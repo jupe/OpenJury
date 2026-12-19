@@ -59,6 +59,9 @@ test.beforeEach(() => {
     }
     if (url.pathname === "/auth/v1/user") return Response.json({ id: "admin", aud: "authenticated" });
     if (url.pathname === "/rest/v1/rpc/is_platform_admin") return Response.json(platformAdmin);
+    if (url.pathname === "/rest/v1/rpc/get_account_username") {
+      return Response.json(targetEmail.endsWith("@users.openjury.invalid") ? targetEmail.split("@")[0] : null);
+    }
     throw new Error(`Unexpected upstream: ${method} ${url}`);
   };
 });
@@ -178,6 +181,7 @@ test("platform admins set passwords only for username accounts", async () => {
   const response = await passwordRequest({ userId, password: "new secret pw" });
   expect(response.status).toBe(200);
   const update = calls.find((call) => call.method === "PUT")!;
-  expect(update.body).toEqual({ password: "new secret pw" });
+  // The owner must replace an admin-set password at their next sign-in.
+  expect(update.body).toEqual({ password: "new secret pw", app_metadata: { must_change_password: true } });
   expect(update.auth).toBe(["Bearer", env.SUPABASE_SERVICE_ROLE_KEY].join(" "));
 });

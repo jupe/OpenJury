@@ -22,7 +22,9 @@ export function readLastSignIn(): LastSignIn | null {
 
 /** Records how the given session signed in. */
 export function rememberSignIn(session: Session) {
-  const username = usernameFromEmail(session.user.email);
+  // Username accounts keep their username in metadata, also after adding an email.
+  const stored = session.user.user_metadata?.username;
+  const username = usernameFromEmail(session.user.email) || (typeof stored === "string" && stored ? stored : null);
   const provider = typeof session.user.app_metadata?.provider === "string" ? session.user.app_metadata.provider : "email";
   const value: LastSignIn = username ? { method: "username", username }
     : provider !== "email" ? { method: "provider", provider } : { method: "email" };
