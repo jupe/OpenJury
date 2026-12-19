@@ -458,11 +458,15 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
                   <Link className="inline-flex min-h-11 min-w-0 flex-[1_1_10rem] items-center font-semibold break-words underline" href={`/competition/${encodeURIComponent(competition.id)}`}>
                     {competition.name}
                   </Link>
-                  <p className="relative ml-auto flex min-h-11 shrink-0 items-center gap-2 text-sm text-slate-600">
+                  {/* Wraps onto more lines on narrow cards instead of overflowing them. */}
+                  <p className="relative flex min-h-11 min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
                     {competition.competition_participants?.[0] && <RoleBadge role={competition.competition_participants[0].role} />}
                     <StatusBadge status={competition.status} />
-                    {t(competition.event_type === "live" ? "Live" : "Remote")}
-                    {t(competition.submission_type === "text" ? "Text submissions" : "Photo submissions")}
+                    <span className="break-words">
+                      {t(competition.event_type === "live" ? "Live" : "Remote")}
+                      {" · "}
+                      {t(competition.submission_type === "text" ? "Text submissions" : "Photo submissions")}
+                    </span>
                   </p>
                 </div>
                 <div className="flex items-center justify-between gap-3">
