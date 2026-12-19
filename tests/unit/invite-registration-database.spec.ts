@@ -1,4 +1,6 @@
-import { expect, test, warmUp, type TestDatabase } from "./support/fixtures";
+import { databaseTests, expect, type TestDatabase } from "./support/fixtures";
+
+const test = databaseTests();
 import { USERNAME_EMAIL_DOMAIN } from "../../lib/usernames";
 
 const admin = "00000000-0000-4000-8000-000000000001";
@@ -24,23 +26,6 @@ async function seed(db: TestDatabase) {
 
 const register = (db: TestDatabase, token: string, user: string, username: string) =>
   db.query<{ id: string }>("select public.register_invited_account($1,$2,$3) id", [token, user, username]);
-
-test.beforeAll(async ({ database }) => {
-  await warmUp(database, async (db) => {
-    const token = await seed(db);
-    await db.as(admin);
-    await db.query("select * from public.get_group_invite_links($1)", [group]);
-    await db.query("select public.start_competition($1, true)", [competition]);
-    await db.as("", "anon");
-    await db.query("select * from public.get_invite_preview($1)", [token]);
-    await db.as(robinTwin);
-    await db.query("select * from public.get_group_invite($1)", [token]);
-    await db.query("select public.accept_group_invite($1)", ["0".repeat(64)]).catch(() => undefined);
-    await db.as("", "service_role");
-    await register(db, token, robin, "robin");
-    await db.query("select public.is_username_account_email('x')");
-  });
-});
 
 test("the database and the app agree on the reserved username domain", async ({ db }) => {
   expect((await db.query("select public.username_email_domain() d")).rows[0]).toEqual({ d: USERNAME_EMAIL_DOMAIN });

@@ -1,4 +1,6 @@
-import { expect, test, warmUp, type TestDatabase } from "./support/fixtures";
+import { databaseTests, expect, type TestDatabase } from "./support/fixtures";
+
+const test = databaseTests();
 
 const platformAdmin = "00000000-0000-4000-8000-000000000001";
 const groupAdmin = "00000000-0000-4000-8000-000000000002";
@@ -27,19 +29,6 @@ async function members(db: TestDatabase) {
   return (await db.query<{ user_id: string; role: string }>(
     `select user_id, role from public.group_members where group_id = '${group}' order by user_id`)).rows;
 }
-
-test.beforeAll(async ({ database }) => {
-  await warmUp(database, async (db) => {
-    await seed(db);
-    await db.as(groupAdmin);
-    await invite(db, "robin@example.com");
-    await db.query("select email from public.get_group_email_invites($1)", [group]);
-    await db.as(registered);
-    await db.query("select public.claim_group_invites()");
-    await db.as(platformAdmin);
-    await add(db, group, other, "admin");
-  });
-});
 
 test("group admins invite registered accounts by email, but not current members", async ({ db }) => {
   await seed(db);

@@ -106,3 +106,24 @@ export async function warmUp(database: PGlite, run: (db: TestDatabase) => Promis
     await database.exec("rollback");
   }
 }
+
+/**
+ * `test` for a database spec file: `const test = databaseTests();`.
+ *
+ * The first call of each SQL function in a session is slow (catalog lookups,
+ * PL/pgSQL compilation), and so is a file's first checked rejection. Every
+ * test body registered here therefore also runs once in `beforeAll`, rolled
+ * back and with failures ignored, so each test is timed with its code paths
+ * warm. Bodies must use only the `db` fixture.
+ */
+export function databaseTests() {
+  const bodies: ((args: { db: TestDatabase }) => Promise<unknown>)[] = [];
+  test.beforeAll(async ({ database }) => {
+    for (const body of bodies) await warmUp(database, (db) => body({ db }).catch(() => undefined));
+  });
+  const register = ((title: string, ...rest: unknown[]) => {
+    bodies.push(rest.at(-1) as (typeof bodies)[number]);
+    return (test as (...args: unknown[]) => void)(title, ...rest);
+  }) as unknown as typeof test;
+  return Object.assign(register, test);
+}

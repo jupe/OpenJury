@@ -1,4 +1,6 @@
-import { expect, test, warmUp, type TestDatabase } from "./support/fixtures";
+import { databaseTests, expect, type TestDatabase } from "./support/fixtures";
+
+const test = databaseTests();
 
 const admin = "00000000-0000-4000-8000-000000000001";
 const member = "00000000-0000-4000-8000-000000000002";
@@ -51,22 +53,6 @@ async function removeMedia(db: TestDatabase, owner: string) {
   await db.owner();
   await db.exec(`delete from storage.objects where owner_id = '${owner}'`);
 }
-
-test.beforeAll(async ({ database }) => {
-  await warmUp(database, async (db) => {
-    await seed(db);
-    await db.as(member);
-    await db.query("select public.record_my_activity()");
-    await db.as(admin);
-    await db.query("select * from public.get_platform_users()");
-    await db.as(member);
-    await db.query("select * from public.prepare_account_deletion($1)", [member]);
-    await db.query("select public.account_allows_upload()");
-    await removeMedia(db, member);
-    await db.as(member);
-    await db.query("select public.delete_account($1)", [member]);
-  });
-});
 
 test("members cannot list users, read activity, or delete someone else", async ({ db }) => {
   await seed(db);

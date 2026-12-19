@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
-import { expect, test, warmUp, type TestDatabase } from "./support/fixtures";
+import { databaseTests, expect, type TestDatabase } from "./support/fixtures";
+
+const test = databaseTests();
 import { pushSender } from "../../lib/web-push";
 
 const keys = pushSender.generateVAPIDKeys();
@@ -69,28 +71,6 @@ async function subscriptions(db: TestDatabase) {
   await db.owner();
   return (await db.query<{ n: number }>("select count(*)::int n from public.web_push_subscriptions")).rows[0].n;
 }
-
-test.beforeAll(async ({ database }) => {
-  await warmUp(database, async (db) => {
-    await seed(db);
-    await save(db);
-    await db.query("select public.delete_my_push_subscription($1)", ["https://fcm.googleapis.com/wp/x"]);
-    await db.as(admin);
-    await db.query("select public.authorize_competition_push($1)", [competition]);
-    await db.query("select public.get_my_pending_competition_push($1)", [competition]);
-    await db.query("select public.transition_competition($1,'submission')", [competition]);
-    await db.as(admin, "service_role");
-    await db.query("select * from public.pending_competition_push_dispatch()");
-    const delivery = await claim(db);
-    await claimActive(db, delivery);
-    await finish(db, delivery, "retry");
-    await sent(db);
-    await db.query("select public.all_competition_push_sent()");
-    await db.query("select public.process_remote_competition_deadlines()");
-    await db.owner();
-    await db.exec(startNotifications);
-  });
-});
 
 test("members manage only their own subscriptions and cannot read the delivery queue", async ({ db }) => {
   await seed(db);
