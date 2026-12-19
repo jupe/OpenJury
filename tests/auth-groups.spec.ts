@@ -3463,6 +3463,56 @@ test("group admins create limited or approval links, see their use, and decide o
   await expectPhoneLayout(page);
 });
 
+for (const locale of ["en", "fi"] as const) {
+  test(`registered accounts accept or decline invitations on the dashboard (${locale}) @mobile`, async ({ page }) => {
+    const choirId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    const labels = locale === "fi"
+      ? { title: "Kutsut", text: "Lee Lead kutsui sinut ryhmään Choir.", accept: "Hyväksy kutsu ryhmään Choir",
+        decline: "Hylkää kutsu ryhmään Baking club", plain: "@robin kutsui sinut ryhmään Baking club." }
+      : { title: "Invitations", text: "Lee Lead invited you to Choir.", accept: "Accept invitation to Choir",
+        decline: "Decline invitation to Baking club", plain: "@robin invited you to Baking club." };
+    let invitations = [
+      { group_id: groupId, group_name: "Baking club", invited_by_name: "robin@users.openjury.invalid", created_at: "2026-10-04T10:00:00Z" },
+      { group_id: choirId, group_name: "Choir", invited_by_name: "Lee Lead", created_at: "2026-10-05T10:00:00Z" },
+    ];
+    const answers: Array<{ rpc: string; body: unknown }> = [];
+    await configure(page, true);
+    await page.addInitScript((value) => localStorage.setItem("openjury:locale", value), locale);
+    await page.route(`${supabaseURL}/rest/v1/rpc/get_my_group_invitations`, (route) => route.fulfill({ json: invitations }));
+    for (const rpc of ["accept_my_group_invitation", "decline_my_group_invitation"]) {
+      await page.route(`${supabaseURL}/rest/v1/rpc/${rpc}`, (route) => {
+        const body = route.request().postDataJSON() as { p_group_id: string };
+        answers.push({ rpc, body });
+        invitations = invitations.filter((invitation) => invitation.group_id !== body.p_group_id);
+        return rpc === "accept_my_group_invitation" ? route.fulfill({ json: body.p_group_id }) : route.fulfill({ status: 204 });
+      });
+    }
+    await page.goto("/dashboard");
+    const card = page.getByRole("heading", { name: labels.title, exact: true });
+    await expect(card).toBeVisible();
+    await expect(page.getByText(labels.plain)).toBeVisible();
+    await expect(page.getByText(labels.text)).toBeVisible();
+    await expectPhoneLayout(page);
+
+    await page.getByRole("button", { name: labels.decline }).click();
+    await expect(page.getByText(labels.plain)).toHaveCount(0);
+    await page.getByRole("button", { name: labels.accept }).click();
+    await expect(page).toHaveURL(new RegExp(`/group/${choirId}$`));
+    expect(answers).toEqual([
+      { rpc: "decline_my_group_invitation", body: { p_group_id: groupId } },
+      { rpc: "accept_my_group_invitation", body: { p_group_id: choirId } },
+    ]);
+  });
+}
+
+test("dashboards without pending invitations show no invitation card", async ({ page }) => {
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_group_invitations`, (route) => route.fulfill({ status: 404, json: { message: "missing" } }));
+  await page.goto("/dashboard");
+  await expect(page.getByRole("table", { name: "Groups" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Invitations" })).toHaveCount(0);
+});
+
 test("revoked invite links explain what to do", async ({ page }) => {
   await configure(page, true);
   await page.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => route.fulfill({ json: [] }));

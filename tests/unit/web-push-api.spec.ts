@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { GET, POST as subscribe, DELETE } from "../../app/api/push/subscriptions/route";
 import { POST as drain } from "../../app/api/competitions/[competitionId]/push/route";
 import { POST as dispatch } from "../../app/api/push/dispatch/route";
-import { notification, pushSender, validEndpoint, validSubscription } from "../../lib/web-push";
+import { membershipNotification, notification, pushSender, validEndpoint, validSubscription } from "../../lib/web-push";
 
 test.describe.configure({ mode: "serial" });
 const competitionId = "11111111-1111-4111-8111-111111111111";
@@ -35,6 +35,9 @@ let clockOffset: number;
 let originalNow: typeof Date.now;
 let scheduled: boolean;
 let dispatcherListCalls: number;
+let membershipQueued: number;
+let membershipActive: boolean;
+let membershipFinished: string[];
 
 function mock() {
   previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
@@ -43,6 +46,7 @@ function mock() {
   active = true; claimed = false; complete = true; ack = true; claimError = false; deliveries = 0;
   extraClaims = 0; clockOffset = 0; originalNow = Date.now;
   scheduled = false; dispatcherListCalls = 0;
+  membershipQueued = 0; membershipActive = true; membershipFinished = [];
   originalSend = pushSender.sendNotification;
   pushSender.sendNotification = async (sub, body, options) => {
     deliveries++;
@@ -76,6 +80,19 @@ function mock() {
       return Response.json(dispatcherListCalls === 1 ? [{ competition_id: competitionId }] : []);
     }
     if (rpc === "all_competition_push_sent") return Response.json(complete);
+    if (rpc === "claim_membership_push") {
+      expect(call.headers.get("apikey")).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
+      if (membershipQueued <= 0) return Response.json([]);
+      membershipQueued--;
+      return Response.json([{ id, claim_token: id, kind: "invited", locale: "fi", subscription,
+        group_id: competitionId, group_name: "Baking club" }]);
+    }
+    if (rpc === "membership_push_claim_active") return Response.json(membershipActive);
+    if (rpc === "finish_membership_push") {
+      membershipFinished.push(String(call.body.p_outcome));
+      return Response.json(true);
+    }
+    if (rpc === "all_membership_push_sent") return Response.json(membershipQueued === 0);
     expect(scheduled || calls.some((item) => item.path.endsWith("/authorize_competition_push"))).toBe(true);
     expect(call.headers.get("apikey")).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
     if (rpc === "claim_competition_push") {
@@ -344,4 +361,33 @@ test("scheduled dispatcher advances due phases and publications then delivers wi
   expect(calls.every((call) => call.headers.get("apikey") === env.SUPABASE_SERVICE_ROLE_KEY)).toBe(true);
   expect(calls.some((call) => call.path === "/auth/v1/user")).toBe(false);
   expect(deliveries).toBe(1);
+});
+
+test("scheduled dispatcher also delivers membership notifications and skips stale ones", async () => {
+  membershipQueued = 1;
+  expect(await (await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET))).json()).toEqual({ notificationsSent: true });
+  expect(deliveries).toBe(2);
+  expect(payload).toEqual({
+    title: "OpenJury", body: "Sinut kutsuttiin ryhmään “Baking club”. Hyväksy tai hylkää kutsu OpenJuryssa.",
+    url: "/dashboard", tag: `openjury-membership-${id}`,
+  });
+  expect(membershipFinished).toEqual(["sent"]);
+
+  // An invitation answered or withdrawn meanwhile is skipped, not delivered.
+  calls = []; claimed = false; dispatcherListCalls = 0; deliveries = 0; membershipFinished = [];
+  membershipQueued = 1; membershipActive = false;
+  await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  expect(deliveries).toBe(1);
+  expect(membershipFinished).toEqual(["skipped"]);
+});
+
+test("membership notifications open the group or the dashboard in the subscriber's language", () => {
+  expect(membershipNotification(id, competitionId, "added", "en", "  Baking   club ")).toEqual({
+    title: "OpenJury", body: "You were added to “Baking club”.", url: `/group/${competitionId}`, tag: `openjury-membership-${id}`,
+  });
+  expect(membershipNotification(id, competitionId, "invited", "en").body)
+    .toBe("You were invited to a group. Open OpenJury to accept or decline.");
+  expect(membershipNotification(id, competitionId, "added", "fi", "x".repeat(100)).body).toMatch(/^Sinut lisättiin ryhmään “x{79}…”\.$/);
+  expect(() => membershipNotification(id, competitionId, "removed", "en")).toThrow();
+  expect(() => membershipNotification("not-an-id", competitionId, "added", "en")).toThrow();
 });

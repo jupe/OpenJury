@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { backendConfiguration, bearer, drainCompetitionPush, json, pushClient, uuidPattern, vapidConfiguration } from "@/lib/web-push";
+import { backendConfiguration, bearer, drainCompetitionPush, drainMembershipPush, json, pushClient, uuidPattern, vapidConfiguration } from "@/lib/web-push";
 
 export const runtime = "nodejs";
 
@@ -30,8 +30,10 @@ export async function POST(request: Request) {
       const sent = await drainCompetitionPush(service, row.competition_id, vapidDetails, budget);
       complete = sent && complete;
     }
+    // Membership news (added to / invited to a group) shares the same budget.
+    const membershipSent = await drainMembershipPush(service, vapidDetails, budget);
     const remaining = await service.rpc("all_competition_push_sent");
-    return json({ notificationsSent: complete && !remaining.error && remaining.data === true });
+    return json({ notificationsSent: complete && membershipSent && !remaining.error && remaining.data === true });
   } catch {
     return json({ notificationsSent: false });
   }

@@ -4,7 +4,7 @@ begin;
 
 insert into auth.users (id, email, email_confirmed_at) values
   ('00000000-0000-0000-0000-000000000501', 'admin@example.com', now()),
-  ('00000000-0000-0000-0000-000000000502', 'registered@example.com', now()),
+  ('00000000-0000-0000-0000-000000000502', 'registered@example.com', now() - interval '1 day'),
   ('00000000-0000-0000-0000-000000000503', 'unconfirmed@example.com', null);
 
 set local role authenticated;
@@ -68,11 +68,25 @@ begin
 end;
 $$;
 
+-- An address confirmed before it was invited is not added silently: the owner
+-- sees the invitation and accepts or declines it.
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000502', true);
 do $$
+declare
+  invited_group uuid;
 begin
-  if public.claim_group_invites() <> 1 then
-    raise exception 'A registered account did not claim its email invitation';
+  if public.claim_group_invites() <> 0 then
+    raise exception 'A registered account was added without accepting';
+  end if;
+  select group_id into invited_group from public.get_my_group_invitations();
+  if invited_group is null then
+    raise exception 'A registered account did not see its invitation';
+  end if;
+  if public.accept_my_group_invitation(invited_group) <> invited_group then
+    raise exception 'A registered account could not accept its invitation';
+  end if;
+  if exists (select 1 from public.get_my_group_invitations()) then
+    raise exception 'An accepted invitation was still pending';
   end if;
 end;
 $$;
