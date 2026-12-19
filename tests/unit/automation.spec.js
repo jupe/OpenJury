@@ -15,13 +15,13 @@ const core = { info() {}, warning() {} };
 // These tests run real workflow shell steps in bash, with docker stubbed out.
 const shell = { annotation: { type: "budget", description: "150ms: runs a workflow step in a bash child process" } };
 
-for (const [cacheHit, dependencies, rebuild, token, pulls, builds] of [
-  ["true", "true", "false", "token", 2, 0],
-  ["false", "true", "false", "token", 2, 2],
-  ["true", "false", "false", "", 1, 0],
-  ["true", "true", "true", "token", 0, 2],
+for (const [cacheHit, dependencies, rebuild, pulls, builds] of [
+  ["true", "true", "false", 2, 0],
+  ["false", "true", "false", 2, 2],
+  ["true", "false", "false", 1, 0],
+  ["true", "true", "true", 0, 2],
 ]) {
-  test(`CI image preparation: hit=${cacheHit}, dependencies=${dependencies}, rebuild=${rebuild}, token=${!!token}`, shell, () => {
+  test(`CI image preparation: hit=${cacheHit}, dependencies=${dependencies}, rebuild=${rebuild}`, shell, () => {
     const directory = mkdtempSync(join(tmpdir(), "openjury-ci-images-"));
     const output = join(directory, "output");
     const log = join(directory, "docker.log");
@@ -32,8 +32,6 @@ for (const [cacheHit, dependencies, rebuild, token, pulls, builds] of [
         docker() {
           printf '%s\\n' "$*" >> "$DOCKER_LOG"
           case "$1" in
-            login) test -n "$DOCKER_CONFIG" && test "$(cat)" = "$REGISTRY_TOKEN" ;;
-            logout) return 0 ;;
             pull) test "$CACHE_HIT" = true ;;
             image) printf 'sha256:%064d\\n' 1 ;;
             build|tag) return 0 ;;
@@ -51,14 +49,10 @@ for (const [cacheHit, dependencies, rebuild, token, pulls, builds] of [
           CACHE_HIT: cacheHit,
           INCLUDE_DEPENDENCIES: dependencies,
           REBUILD: rebuild,
-          REGISTRY_TOKEN: token,
           PREPARE_WORKSPACE: "false",
         },
       });
       const commands = readFileSync(log, "utf8");
-      // The prebuilt images are private: pulls must be signed in, or they always miss.
-      expect(commands.startsWith("login ghcr.io")).toBe(!!token && rebuild !== "true");
-      expect(commands.includes("logout ghcr.io")).toBe(!!token && rebuild !== "true");
       expect(commands.match(/^pull /gm) || []).toHaveLength(pulls);
       expect(commands.match(/^build /gm) || []).toHaveLength(builds);
       expect(commands).not.toMatch(/^push /m);
@@ -86,7 +80,19 @@ test("CI and deployment smoke tests reuse tools without installing packages on c
   }
   expect(deploy).toContain("--env PLAYWRIGHT_BASE_URL");
   expect(workflowJob(ci, "build")).toContain("--env PLAYWRIGHT_BASE_URL");
-  expect(workflowJob(ci, "build")).toContain("registry-token: ${{ github.token }}");
+  // The prebuilt images are private: pulls must be signed in, or every job rebuilds them.
+  for (const name of ["build", "deploy"]) {
+    const job = workflowJob(ci, name);
+    const signIn = workflowStep(job, "Sign in to read prebuilt CI images");
+    expect(signIn).toContain("DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth");
+    expect(signIn).toContain("--password-stdin");
+    expect(workflowStep(job, "Prepare prebuilt CI images")).toContain("DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth");
+    const signOut = workflowStep(job, "Sign out of the image registry");
+    expect(signOut).toContain("if: always()");
+    expect(signOut).toContain('rm -rf "$DOCKER_CONFIG"');
+    // Signed out before the pull request's code is built (the deploy job builds nothing).
+    expect(job.indexOf("Sign out of the image registry")).toBeLessThan(job.indexOf("Build production image") >>> 0);
+  }
   // Browserless jobs install the locked dependencies from the npm cache instead.
   for (const name of ["static", "unit"]) {
     const job = workflowJob(ci, name);

@@ -87,6 +87,7 @@ test.beforeAll(async ({ database }) => {
     await sent(db);
     await db.query("select public.all_competition_push_sent()");
     await db.query("select public.process_remote_competition_deadlines()");
+    await db.owner();
     await db.exec(startNotifications);
   });
 });

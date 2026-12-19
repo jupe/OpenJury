@@ -120,12 +120,31 @@ jobs:
         with:
           persist-credentials: false
 
+      # The prebuilt images are private: unauthenticated pulls fail, and both
+      # images would be rebuilt (~2 minutes). Credentials stay in a job-local file.
+      - name: Sign in to read prebuilt CI images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin \
+            || echo "::notice::Could not sign in to GHCR; CI images are built locally on a cache miss."
+
       - name: Prepare prebuilt CI images
         id: ci-images
         uses: ./.github/actions/ci-images
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
         with:
           prepare-workspace: 'false'
-          registry-token: ${{ github.token }}
+
+      - name: Sign out of the image registry
+        if: always()
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+        run: |
+          docker logout ghcr.io || true
+          rm -rf "$DOCKER_CONFIG"
 
       - name: Validate deployment configuration
         run: |
@@ -171,12 +190,31 @@ jobs:
         with:
           persist-credentials: false
 
+      # The prebuilt images are private: unauthenticated pulls fail, and both
+      # images would be rebuilt (~2 minutes). Credentials stay in a job-local file.
+      - name: Sign in to read prebuilt CI images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin \
+            || echo "::notice::Could not sign in to GHCR; CI images are built locally on a cache miss."
+
       - name: Prepare prebuilt CI images
         id: ci-images
         uses: ./.github/actions/ci-images
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
         with:
           dependencies: 'true'
-          registry-token: ${{ github.token }}
+
+      - name: Sign out of the image registry
+        if: always()
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+        run: |
+          docker logout ghcr.io || true
+          rm -rf "$DOCKER_CONFIG"
 
       - name: Build production image
         env:

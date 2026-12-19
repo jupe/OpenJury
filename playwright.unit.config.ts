@@ -6,7 +6,9 @@ export default defineConfig({
   testDir: "./tests/unit",
   testMatch: "**/*.spec.{ts,js}",
   globalSetup: "./tests/unit/support/global-setup.ts",
-  fullyParallel: true,
+  // Files run in parallel; a file's tests share one worker, so its database and
+  // warm-up are prepared once instead of once per test spread across workers.
+  fullyParallel: false,
   forbidOnly: !!process.env.CI,
   // Unit tests are deterministic: a retry would only hide a real problem.
   retries: 0,
