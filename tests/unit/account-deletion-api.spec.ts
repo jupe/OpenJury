@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { DELETE } from "../app/api/account/route";
+import { DELETE } from "../../app/api/account/route";
 
 test.describe.configure({ mode: "serial" });
 const id = "22222222-2222-4222-8222-222222222222";

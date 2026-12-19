@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { GET, POST as subscribe, DELETE } from "../app/api/push/subscriptions/route";
-import { POST as drain } from "../app/api/competitions/[competitionId]/push/route";
-import { POST as dispatch } from "../app/api/push/dispatch/route";
-import { notification, pushSender, validEndpoint, validSubscription } from "../lib/web-push";
+import { GET, POST as subscribe, DELETE } from "../../app/api/push/subscriptions/route";
+import { POST as drain } from "../../app/api/competitions/[competitionId]/push/route";
+import { POST as dispatch } from "../../app/api/push/dispatch/route";
+import { notification, pushSender, validEndpoint, validSubscription } from "../../lib/web-push";
 
 test.describe.configure({ mode: "serial" });
 const competitionId = "11111111-1111-4111-8111-111111111111";
@@ -300,7 +300,9 @@ test("claim failures, lost acknowledgements and pending leases preserve retry ou
   expect(deliveries).toBe(1);
 });
 
-test("drain bounds delivery count and request time while preserving pending work", async () => {
+test("drain bounds delivery count and request time while preserving pending work", {
+  annotation: { type: "budget", description: "100ms: drives the real 50-delivery cap, 150 RPCs through supabase-js" },
+}, async () => {
   extraClaims = 100; complete = false;
   expect(await (await send()).json()).toEqual({ notificationsSent: false });
   expect(deliveries).toBe(50);

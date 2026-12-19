@@ -236,3 +236,17 @@ test("runtime public configuration is uncached and injected @smoke", async ({ pa
   await page.goto("/");
   await expect.poll(() => page.evaluate(() => window.__OPENJURY_CONFIG__)).toEqual(config);
 });
+
+test("web-app manifest and icons support Home Screen installation @mobile", async ({ request }) => {
+  const response = await request.get("/manifest.webmanifest");
+  expect(response.ok()).toBe(true);
+  expect(await response.json()).toMatchObject({ id: "/", display: "standalone", start_url: "/", scope: "/",
+    icons: [{ src: "/icon-192", sizes: "192x192" }, { src: "/icon", sizes: "512x512" }] });
+  for (const path of ["/icon-192", "/icon", "/apple-icon"]) {
+    const icon = await request.get(path);
+    expect(icon.ok()).toBe(true);
+    expect(icon.headers()["content-type"]).toContain("image/png");
+  }
+  const worker = await request.get("/sw.js");
+  expect(worker.headers()["cache-control"]).toContain("no-store");
+});

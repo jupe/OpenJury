@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { mailer } from "../lib/mailer";
-import { POST } from "../app/api/groups/[groupId]/invite/route";
+import { mailer } from "../../lib/mailer";
+import { POST } from "../../app/api/groups/[groupId]/invite/route";
 
 test.describe.configure({ mode: "serial" });
 
