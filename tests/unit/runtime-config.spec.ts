@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { runInNewContext } from "node:vm";
-import { GET } from "../app/runtime-config.js/route";
-import { getSupabase } from "../lib/supabase";
+import { GET } from "../../app/runtime-config.js/route";
+import { getSupabase } from "../../lib/supabase";
 
 const envNames = [
   "SUPABASE_URL",

@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { timers } from "@/lib/timers";
 import { mailConfiguration, mailer, sendMail, type MailConfig, type MailMessage, type MailTransport } from "@/lib/mailer";
 
 export const runtime = "nodejs";
@@ -74,7 +75,7 @@ export async function POST(
     for (let count = 0; count < 50; count++) {
       const wait = Math.max(0, nextSendAt - Date.now());
       if (deadline - Date.now() < wait + 2_000) break;
-      if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+      if (wait) await timers.sleep(wait);
       const claim = await service.rpc("claim_competition_start_email", {
         p_competition_id: competitionId, p_from: config.mail.from, p_origin: config.origin,
       });

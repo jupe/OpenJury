@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanupCandidates, cleanupRegistry } from "../.github/scripts/registry-cleanup.mjs";
+import { cleanupCandidates, cleanupRegistry } from "../../.github/scripts/registry-cleanup.mjs";
 
 const now = Date.parse("2026-10-06T00:00:00Z");
 const DAY = 86400000;

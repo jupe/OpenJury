@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { mailer } from "../lib/mailer";
-import { POST } from "../app/api/competitions/[competitionId]/start/route";
+import { mailer } from "../../lib/mailer";
+import { timers } from "../../lib/timers";
+import { POST } from "../../app/api/competitions/[competitionId]/start/route";
 
 test.describe.configure({ mode: "serial" });
 
@@ -33,6 +34,7 @@ let claimFails: boolean;
 let completed: boolean;
 let claimed: boolean;
 let originalNow: typeof Date.now;
+let originalSleep: typeof timers.sleep;
 let clockOffset: number;
 let finishAdvance: number;
 let extraRecipient: boolean;
@@ -59,6 +61,11 @@ test.beforeEach(() => {
   finishAdvance = 0;
   extraRecipient = false;
   originalNow = Date.now;
+  // A virtual clock: pacing waits advance it instead of really sleeping.
+  const start = originalNow();
+  Date.now = () => start + clockOffset;
+  originalSleep = timers.sleep;
+  timers.sleep = async (ms) => { clockOffset += ms; };
   originalCreateTransport = mailer.createTransport;
   transportsClosed = 0;
   mailer.createTransport = (config) => ({
@@ -116,6 +123,7 @@ test.afterEach(() => {
   globalThis.fetch = originalFetch;
   mailer.createTransport = originalCreateTransport;
   Date.now = originalNow;
+  timers.sleep = originalSleep;
   for (const name of Object.keys(env)) {
     if (previous[name] === undefined) delete process.env[name];
     else process.env[name] = previous[name];
@@ -226,8 +234,6 @@ test("already delivered or leased outbox never sends without a claim", async () 
 });
 
 test("request time budget stops claiming more recipients and preserves partial success", async () => {
-  const now = originalNow();
-  Date.now = () => now + clockOffset;
   finishAdvance = 23_001;
   completed = false;
   const response = await request();
@@ -242,6 +248,6 @@ test("paces multiple messages and reuses one SMTP connection per request", async
   expect(await (await request()).json()).toEqual({ started: true, notificationsSent: true });
   const attempts = calls.filter((call) => call.url === "smtp://send");
   expect(attempts).toHaveLength(2);
-  expect(attempts[1].at - attempts[0].at).toBeGreaterThanOrEqual(550);
+  expect(attempts[1].at - attempts[0].at).toBeGreaterThanOrEqual(600);
   expect(transportsClosed).toBe(1);
 });

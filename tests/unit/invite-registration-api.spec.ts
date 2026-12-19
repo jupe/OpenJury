@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { POST as register } from "../app/api/invite/[token]/register/route";
-import { POST as setPassword } from "../app/api/account/password/route";
-import { resetRateLimits } from "../lib/rate-limit";
+import { POST as register } from "../../app/api/invite/[token]/register/route";
+import { POST as setPassword } from "../../app/api/account/password/route";
+import { resetRateLimits } from "../../lib/rate-limit";
 
 test.describe.configure({ mode: "serial" });
 
