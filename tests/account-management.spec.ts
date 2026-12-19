@@ -135,6 +135,48 @@ test("platform users list shows group roles dates and refreshes after deletion @
   expect(listRequests).toBe(2);
 });
 
+test("platform admins add an existing account directly to a group it is not in @mobile", async ({ page }) => {
+  await configure(page, true);
+  const choirId = "22222222-2222-4222-8222-222222222222";
+  const additions: unknown[] = [];
+  let listRequests = 0;
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_platform_users`, (route) => {
+    listRequests++;
+    return route.fulfill({ json: [{
+      id: otherId, email: "robin@example.com", display_name: "Robin Park", created_at: createdAt, last_active_at: null,
+      groups: additions.length ? [{ id: groupId, name: "Baking club", role: "admin" }, { id: choirId, name: "Choir", role: "admin" }]
+        : [{ id: groupId, name: "Baking club", role: "admin" }],
+    }] });
+  });
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_platform_groups`, (route) => route.fulfill({ json: [
+    { id: groupId, name: "Baking club", member_count: 2, admin_count: 1, my_role: null },
+    { id: choirId, name: "Choir", member_count: 5, admin_count: 1, my_role: null },
+  ] }));
+  let fail = true;
+  await page.route(`${supabaseURL}/rest/v1/rpc/platform_admin_add_group_member`, (route) => {
+    if (fail) {
+      fail = false;
+      return route.fulfill({ status: 400, json: { code: "P0001", message: "This person is already a member of this group." } });
+    }
+    additions.push(route.request().postDataJSON());
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/platform/users");
+  await page.getByRole("button", { name: "Add Robin Park to a group" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add to group" });
+  const group = dialog.getByRole("combobox", { name: "Group" });
+  // Groups the account already belongs to are not offered.
+  await expect(group.locator("option")).toHaveText(["Choir"]);
+  await dialog.getByRole("radio", { name: "Group admin" }).check();
+  await dialog.getByRole("button", { name: "Add to group" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("This person is already a member of this group.");
+  await dialog.getByRole("button", { name: "Add to group" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(additions).toEqual([{ p_group_id: choirId, p_user_id: otherId, p_role: "admin" }]);
+  await expect(page.getByRole("table", { name: "All users (platform admin)" })).toContainText("Choir · Admin");
+  expect(listRequests).toBe(2);
+});
+
 test("ordinary accounts cannot see or request the platform users list", async ({ page }) => {
   await configure(page);
   let listRequests = 0;

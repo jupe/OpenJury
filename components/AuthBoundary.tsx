@@ -13,6 +13,7 @@ import DemoToolbar from "@/components/DemoToolbar";
 import SocialProviderIcon from "@/components/SocialProviderIcon";
 import { useLocale } from "@/lib/i18n";
 import { removeDevicePush } from "@/lib/push-client";
+import { accountLabel, isValidUsername, normalizeUsername, usernameEmail } from "@/lib/usernames";
 
 // Supabase Auth refuses a new sign-in email to the same address for 60 seconds
 // (GOTRUE_SMTP_MAX_FREQUENCY), and each new link invalidates the previous one.
@@ -42,10 +43,12 @@ export function useAuth() {
   return auth;
 }
 
-export default function AuthBoundary({ children, signedOut }: {
+export default function AuthBoundary({ children, signedOut, signedOutInApp = false }: {
   children: ReactNode;
   /** Shown above the sign-in form only, e.g. a landing introduction. */
-  signedOut?: ReactNode;
+  signedOut?: ReactNode | ((auth: { client: SupabaseClient; demo: boolean }) => ReactNode);
+  /** Also show signedOut in the installed app, for content needed there too. */
+  signedOutInApp?: boolean;
 }) {
   const { t } = useLocale();
   const pathname = usePathname();
@@ -61,6 +64,8 @@ export default function AuthBoundary({ children, signedOut }: {
   const [message, setMessage] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [username, setUsername] = useState("");
+  const [usernamePassword, setUsernamePassword] = useState("");
   const [code, setCode] = useState("");
   const [verifyingCode, setVerifyingCode] = useState(false);
   const [pending, setPending] = useState(false);
@@ -286,6 +291,29 @@ export default function AuthBoundary({ children, signedOut }: {
     }
   }
 
+  async function signInWithUsername(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!client || pending || demo) return;
+    const name = normalizeUsername(username);
+    if (!isValidUsername(name)) {
+      setActionError(t("Unable to sign in: {error}", { error: t("Invalid login credentials") }));
+      return;
+    }
+    const requestRevision = revision.current;
+    setPending(true);
+    setActionError("");
+    setMessage("");
+    try {
+      const { error } = await client.auth.signInWithPassword({ email: usernameEmail(name), password: usernamePassword });
+      if (!mounted.current || revision.current !== requestRevision) return;
+      if (error) setActionError(t("Unable to sign in: {error}", { error: t(error.message) }));
+    } catch {
+      if (mounted.current && revision.current === requestRevision) setActionError(t("Unable to sign in. Please try again."));
+    } finally {
+      if (mounted.current) setPending(false);
+    }
+  }
+
   async function signInWithProvider(provider: SocialProvider) {
     if (!client || pending || demo || !getEnabledSocialProviders().some(({ id }) => id === provider.id)) return;
     const requestRevision = revision.current;
@@ -361,7 +389,7 @@ export default function AuthBoundary({ children, signedOut }: {
                 <PlatformAdminMenu />
                 <AccountMenu key={session.user.id}
                   displayName={typeof session.user.user_metadata.display_name === "string" ? session.user.user_metadata.display_name.trim() : ""}
-                  email={session.user.email || session.user.id} signingOut={signingOut} onSignOut={signOut} />
+                  email={accountLabel(session.user.email) || session.user.id} signingOut={signingOut} onSignOut={signOut} />
               </>,
               accountSlot,
             )}
@@ -372,7 +400,7 @@ export default function AuthBoundary({ children, signedOut }: {
         </AuthContext.Provider>
       ) : (
         <>
-        {!appMode && signedOut}
+        {(!appMode || signedOutInApp) && client && (typeof signedOut === "function" ? signedOut({ client, demo }) : signedOut)}
         <Card title={t("Sign in to OpenJury")}>
           {!appMode && <p>{t("Sign in with your email to view your groups. New accounts are welcome.")}</p>}
           {demo && <p>{t("In the demo, any email signs in instantly as a new account, or pick a demo person in the toolbar below.")}</p>}
@@ -409,6 +437,26 @@ export default function AuthBoundary({ children, signedOut }: {
             </label>
             <Button type="submit" disabled={pending || !email.trim() || !code.trim()}>{t(verifyingCode ? "Signing in…" : "Sign in with code")}</Button>
           </form>}
+          {!demo && (
+            <details className="group mt-6 border-t border-slate-200 pt-2">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 font-semibold text-slate-900 [&::-webkit-details-marker]:hidden">
+                {t("Sign in with username")}
+                <svg aria-hidden viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-5 text-slate-500 transition-transform group-open:rotate-180">
+                  <path d="m5 7.5 5 5 5-5" />
+                </svg>
+              </summary>
+              <form onSubmit={signInWithUsername} className="space-y-4 pt-2" aria-busy={pending}>
+                <p className="text-sm text-slate-600">{t("For accounts created from a group invite link.")}</p>
+                <label className="block">{t("Username")}
+                  <input type="text" autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={30} disabled={pending} value={username} onChange={(event) => setUsername(event.target.value)} className="mt-1 block w-full rounded border border-slate-300 p-2" />
+                </label>
+                <label className="block">{t("Password")}
+                  <input type="password" autoComplete="current-password" required disabled={pending} value={usernamePassword} onChange={(event) => setUsernamePassword(event.target.value)} className="mt-1 block w-full rounded border border-slate-300 p-2" />
+                </label>
+                <Button type="submit" disabled={pending}>{t(pending ? "Signing in…" : "Sign in")}</Button>
+              </form>
+            </details>
+          )}
           {passwordSignInEnabled() && (
             <form onSubmit={signInWithPassword} className="mt-6 space-y-4 border-t border-slate-200 pt-4" aria-busy={pending}>
               <p>{t("Preview environment: sign in with the seeded account instead.")}</p>

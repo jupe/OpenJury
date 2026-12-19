@@ -25,18 +25,22 @@ begin
     raise exception 'A pending invitation could not be resent idempotently';
   end if;
 
+  -- Registered accounts are invited like anyone else and join on their next visit.
+  perform public.invite_group_member_by_email(test_group_id, 'REGISTERED@example.com');
+  if (select count(*) from public.get_group_email_invites(test_group_id)
+      where email = 'registered@example.com') <> 1 then
+    raise exception 'A registered account could not be invited by email';
+  end if;
+
+  -- Current members are not invited again.
   begin
-    perform public.invite_group_member_by_email(test_group_id, 'REGISTERED@example.com');
-    raise exception 'An existing account was invited by email';
+    perform public.invite_group_member_by_email(test_group_id, 'ADMIN@example.com');
+    raise exception 'A current member was invited by email';
   exception when raise_exception then
-    if sqlerrm <> 'This email is already registered. Use an invite link instead.' then
+    if sqlerrm <> 'This person is already a member of this group.' then
       raise;
     end if;
   end;
-  if exists (select 1 from public.get_group_email_invites(test_group_id)
-      where email = 'registered@example.com') then
-    raise exception 'An existing account received a pending email invitation';
-  end if;
 
   -- Requesting a sign-in link creates an unconfirmed account; it stays invitable,
   -- including after its pending invitation was cancelled.
@@ -60,6 +64,15 @@ do $$
 begin
   if public.claim_group_invites() <> 1 then
     raise exception 'A confirmed address did not claim its email invitation';
+  end if;
+end;
+$$;
+
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000502', true);
+do $$
+begin
+  if public.claim_group_invites() <> 1 then
+    raise exception 'A registered account did not claim its email invitation';
   end if;
 end;
 $$;

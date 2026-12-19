@@ -11,6 +11,7 @@ import DeleteAccountDialog, { demoDeletionMessage } from "@/components/DeleteAcc
 import { failureMessage } from "@/lib/errors";
 import { useLocale } from "@/lib/i18n";
 import { getEnabledSocialProviders, type SocialProvider } from "@/lib/supabase";
+import { passwordProblem, usernameFromEmail } from "@/lib/usernames";
 
 /** The signed-in user's own profile: their email and optional display name. */
 export function ProfileSettings() {
@@ -27,6 +28,7 @@ export function ProfileSettings() {
   const [linkError, setLinkError] = useState("");
   const [deleting, setDeleting] = useState(false);
   const providers = demo ? [] : getEnabledSocialProviders();
+  const username = usernameFromEmail(session.user.email);
 
   async function linkProvider(provider: SocialProvider) {
     if (linking || !providers.some(({ id }) => id === provider.id)) return;
@@ -85,8 +87,8 @@ export function ProfileSettings() {
       <Breadcrumbs items={[{ label: t("Dashboard"), href: "/dashboard" }, { label: t("Profile") }]} />
       <Card title={t("Account details")}>
         <dl>
-          <dt className="text-sm font-semibold text-slate-900">{t("Email address")}</dt>
-          <dd className="break-all">{session.user.email || session.user.id}</dd>
+          <dt className="text-sm font-semibold text-slate-900">{t(username ? "Username" : "Email address")}</dt>
+          <dd className="break-all">{username || session.user.email || session.user.id}</dd>
         </dl>
         <div className="mt-4 border-t border-slate-100 pt-4">
           {editing ? (
@@ -116,6 +118,7 @@ export function ProfileSettings() {
           {saved && <p role="status" className="mt-2 text-sm">{t("Your name has been saved.")}</p>}
         </div>
       </Card>
+      {username && !demo && <ChangePassword />}
       <PushNotifications />
       <Card title={t("Delete your account")} action={<IconButton icon="remove" tone="danger" aria-label={t("Delete your account")} onClick={() => setDeleting(true)} />}>
         <p>{t("Permanently delete your account and its personal data.")}</p>
@@ -144,5 +147,60 @@ export function ProfileSettings() {
         </Card>
       )}
     </>
+  );
+}
+
+/** Username accounts have no email sign-in, so they keep their password here. */
+function ChangePassword() {
+  const { t } = useLocale();
+  const { client } = useAuth();
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    setSaved(false);
+    const problem = passwordProblem(password) || (password !== confirmation ? "The passwords do not match." : null);
+    if (problem) {
+      setError(t(problem));
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const { error: updateError } = await client.auth.updateUser({ password });
+      if (updateError) throw updateError;
+      setPassword("");
+      setConfirmation("");
+      setSaved(true);
+    } catch (failure) {
+      setError(t("Unable to change your password: {error}", { error: t(failureMessage(failure)) }));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card title={t("Change password")}>
+      <form onSubmit={save} className="space-y-4" aria-busy={saving}>
+        <label className="block">{t("New password")}
+          <input type="password" autoComplete="new-password" required minLength={8} value={password} disabled={saving}
+            onChange={(event) => { setPassword(event.target.value); setSaved(false); }}
+            className="mt-1 block min-h-12 w-full rounded border border-slate-300 p-2" />
+        </label>
+        <label className="block">{t("Repeat new password")}
+          <input type="password" autoComplete="new-password" required value={confirmation} disabled={saving}
+            onChange={(event) => { setConfirmation(event.target.value); setSaved(false); }}
+            className="mt-1 block min-h-12 w-full rounded border border-slate-300 p-2" />
+        </label>
+        <Button type="submit" disabled={saving}>{t(saving ? "Saving…" : "Change password")}</Button>
+        {error && <p role="alert">{error}</p>}
+        {saved && <p role="status">{t("Your password has been changed.")}</p>}
+      </form>
+    </Card>
   );
 }

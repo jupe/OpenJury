@@ -11,6 +11,7 @@ import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
 import IconButton, { Icon, IconLink } from "@/components/IconButton";
 import { statusLabel } from "@/components/CompetitionStatus";
+import { accountLabel } from "@/lib/usernames";
 
 // Sign-in links always return to /dashboard, so an invite opened while signed
 // out is remembered here and resumed from the dashboard.
@@ -32,6 +33,11 @@ function writePendingInvite(token: string | null) {
   } catch {
     // Without storage the invite link simply has to be opened again.
   }
+}
+
+/** Drops a remembered invite, e.g. once its group has been joined another way. */
+export function forgetPendingInvite() {
+  writePendingInvite(null);
 }
 
 export function RememberInvite({ token }: { token: string }) {
@@ -100,7 +106,7 @@ export function InviteAcceptance({ token }: { token: string }) {
   if (!invite) {
     return (
       <Card title={t("Invite unavailable")}>
-        {error ? <p role="alert">{error}</p> : <p>{t("This invite link is invalid or has been revoked. Ask a group admin for a new one.")}</p>}
+        {error ? <p role="alert">{error}</p> : <p>{t("This invite link is invalid or has expired. Ask a group admin for a new one.")}</p>}
         <ButtonLink href="/dashboard">{t("Go to your groups")}</ButtonLink>
       </Card>
     );
@@ -124,10 +130,10 @@ export function InviteAcceptance({ token }: { token: string }) {
 
 type Member = { user_id: string; email: string; display_name?: string; role: "admin" | "member" };
 type EmailInvite = { email: string; created_at: string };
-type InviteLink = { id: string; token: string; created_at: string };
+type InviteLink = { id: string; token: string; created_at: string; expires_at: string };
 
 export function GroupMembers({ groupId }: { groupId: string }) {
-  const { t } = useLocale();
+  const { t, formatDateTime } = useLocale();
   const { client, session } = useAuth();
   const [members, setMembers] = useState<Member[]>([]);
   const [emailInvites, setEmailInvites] = useState<EmailInvite[]>([]);
@@ -240,6 +246,21 @@ export function GroupMembers({ groupId }: { groupId: string }) {
     }
   }
 
+  async function share(link: InviteLink) {
+    const url = inviteUrl(link.token);
+    const text = t("Join our group on OpenJury:");
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "OpenJury", text, url });
+        return;
+      }
+    } catch (failure) {
+      // Closing the share sheet is not an error.
+      if (failure instanceof DOMException && failure.name === "AbortError") return;
+    }
+    window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`, "_blank", "noopener,noreferrer");
+  }
+
   const adminCount = members.filter((member) => member.role === "admin").length;
   const inviteUrl = (token: string) => `${window.location.origin}/invite/${token}`;
 
@@ -274,8 +295,8 @@ export function GroupMembers({ groupId }: { groupId: string }) {
                   </span>
                 </td>
                 <td className="break-words py-1 pr-2 text-slate-900">
-                  {member.display_name?.trim() || member.email}{self && ` (${t("you")})`}
-                  {member.display_name?.trim() && <span className="block text-sm break-all text-slate-500">{member.email}</span>}
+                  {member.display_name?.trim() || accountLabel(member.email)}{self && ` (${t("you")})`}
+                  {member.display_name?.trim() && <span className="block text-sm break-all text-slate-500">{accountLabel(member.email)}</span>}
                 </td>
                 <td className="py-1">
                   <div className="flex justify-end">
@@ -351,11 +372,13 @@ export function GroupMembers({ groupId }: { groupId: string }) {
                 <div className="flex items-center gap-1">
                   <input readOnly aria-label={t("Invite link")} value={inviteUrl(link.token)} onFocus={(event) => event.target.select()} className="block min-h-12 min-w-0 flex-1 rounded border border-slate-300 p-2 font-mono" />
                   <IconButton icon={copied === link.id ? "save" : "copy"} aria-label={t(copied === link.id ? "Copied" : "Copy link")} onClick={() => void copy(link)} />
+                  <IconButton icon="share" aria-label={t("Share link")} onClick={() => void share(link)} />
                   <IconButton icon="remove" tone="danger" disabled={!!working} aria-label={t("Revoke link")} onClick={() => {
                     if (!window.confirm(t("Revoke this invite link? People who have not joined yet can no longer use it."))) return;
                     void act(link.id, "revoke link", () => client.rpc("revoke_group_invite", { p_invite_id: link.id }));
                   }} />
                 </div>
+                {link.expires_at && <p className="text-xs text-slate-500">{t("Works until {date}.", { date: formatDateTime(link.expires_at) })}</p>}
                 <details>
                   <summary className="min-h-12 cursor-pointer py-3 font-medium text-indigo-700">{t("Show QR code")}</summary>
                   <div className="space-y-2">
@@ -365,7 +388,7 @@ export function GroupMembers({ groupId }: { groupId: string }) {
                 </details>
               </div>
             ))}
-            <p className="text-xs text-slate-500">{t("Anyone signed in who opens a link joins as a member.")}</p>
+            <p className="text-xs text-slate-500">{t("Anyone who opens a link can join as a member, or create an account with a username first. Links work for 7 days.")}</p>
           </div>
         </div>
       </details>
@@ -446,8 +469,8 @@ export function PlatformGroups() {
                         <div>
                           <dt className="inline font-medium">{t("Created by")}: </dt>
                           <dd className="inline">
-                            {group.creator_name || group.creator_email}
-                            {group.creator_name && group.creator_email && <span className="block">{group.creator_email}</span>}
+                            {group.creator_name || accountLabel(group.creator_email)}
+                            {group.creator_name && group.creator_email && <span className="block">{accountLabel(group.creator_email)}</span>}
                           </dd>
                         </div>
                       )}

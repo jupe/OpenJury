@@ -6,6 +6,7 @@ import { useAuth } from "@/components/AuthBoundary";
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
 import { useLocale } from "@/lib/i18n";
+import { accountLabel } from "@/lib/usernames";
 
 export const demoDeletionMessage = "Account deletion is unavailable in the demo because there is no backend storage to delete.";
 
@@ -68,7 +69,7 @@ export default function DeleteAccountDialog({ account, onCancel, onDeleted }: {
         <h2 id={titleId} className="text-lg font-semibold">{t("Delete account permanently?")}</h2>
         <div className="break-words">
           {account.display_name && <p className="font-semibold">{account.display_name}</p>}
-          <p>{account.email || t("No email address")}</p>
+          <p>{accountLabel(account.email) || t("No email address")}</p>
         </div>
         <div id={descriptionId} className="space-y-2">
           <p>{t("This cannot be undone. The account and its entries, media, votes, memberships, and invites will be permanently removed.")}</p>

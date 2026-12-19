@@ -1220,13 +1220,15 @@ test("password sign-in is hidden unless enabled", async ({ page }) => {
   await configure(page);
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Sign in to OpenJury" })).toBeVisible();
-  await expect(page.getByLabel("Password")).toHaveCount(0);
+  // Only the username form, collapsed by default, asks for a password.
+  await expect(page.getByRole("button", { name: "Sign in with password" })).toHaveCount(0);
+  await expect(page.getByLabel("Password")).toBeHidden();
 });
 
 test("preview password sign-in uses the seeded account", async ({ page }) => {
   await configure(page, false, true);
   await page.goto("/");
-  const form = page.locator("form").filter({ has: page.getByLabel("Password") });
+  const form = page.locator("form").filter({ has: page.getByRole("button", { name: "Sign in with password" }) });
   await form.getByRole("textbox", { name: "Email address" }).fill("admin@openjury.test");
   await form.getByLabel("Password").fill("preview-secret");
   const requestPromise = page.waitForRequest((request) => request.url().includes("/auth/v1/token"));
@@ -2922,11 +2924,11 @@ test("email delivery errors stay visible and preserve the address for retry", as
   for (const rpc of ["get_group_email_invites", "get_group_invite_links"]) {
     await page.route(`${supabaseURL}/rest/v1/rpc/${rpc}`, (route) => route.fulfill({ json: [] }));
   }
-  let responseMode: "delivery-failure" | "success" | "registered" = "delivery-failure";
+  let responseMode: "delivery-failure" | "success" | "already-member" = "delivery-failure";
   await page.route(`**/api/groups/${groupId}/invite`, (route) => route.fulfill({
-    status: responseMode === "delivery-failure" ? 502 : responseMode === "registered" ? 409 : 200,
+    status: responseMode === "delivery-failure" ? 502 : responseMode === "already-member" ? 409 : 200,
     json: responseMode === "delivery-failure" ? { invited: true, error: "Invitation saved, but email delivery failed. Please retry." }
-      : responseMode === "registered" ? { error: "This email is already registered. Use an invite link instead." }
+      : responseMode === "already-member" ? { error: "This person is already a member of this group." }
         : { invited: true, emailSent: true },
   }));
   await page.goto(`/group/${groupId}`);
@@ -2942,13 +2944,13 @@ test("email delivery errors stay visible and preserve the address for retry", as
   await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("main").getByRole("status")).toContainText("Invitation email sent to retry@example.com.");
 
-  responseMode = "registered";
-  await address.fill("registered@example.com");
+  responseMode = "already-member";
+  await address.fill("member@example.com");
   await page.getByRole("button", { name: "Invite", exact: true }).click();
   // Shown inside the invite form, not below the invite links.
   await expect(page.locator("form").filter({ has: address }).getByRole("alert"))
-    .toContainText("This email is already registered. Use an invite link instead.");
-  await expect(address).toHaveValue("registered@example.com");
+    .toContainText("This person is already a member of this group.");
+  await expect(address).toHaveValue("member@example.com");
 });
 
 for (const locale of ["en", "fi"] as const) {
@@ -3030,11 +3032,114 @@ test("invite links survive sign-in and let members join the group", async ({ pag
   await expect(page).toHaveURL(new RegExp(`/group/${groupId}$`));
 });
 
+test("people without an account create a username account from an invite link and land in the group @mobile", async ({ page }) => {
+  const token = "e".repeat(64);
+  await configure(page, false);
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_invite_preview`, (route) => route.fulfill({
+    json: [{ group_name: "Baking club", expires_at: "2026-12-31T12:00:00Z" }],
+  }));
+  const registrations: unknown[] = [];
+  let taken = true;
+  await page.route(`**/api/invite/${token}/register`, (route) => {
+    registrations.push(route.request().postDataJSON());
+    if (taken) {
+      taken = false;
+      return route.fulfill({ status: 409, json: { error: "This username is already taken." } });
+    }
+    return route.fulfill({ json: { registered: true, groupId } });
+  });
+  const signIns: unknown[] = [];
+  await page.route(`${supabaseURL}/auth/v1/token**`, (route) => {
+    signIns.push(route.request().postDataJSON());
+    return route.fulfill({ json: session(userId, "robin@users.openjury.invalid") });
+  });
+
+  await page.goto(`/invite/${token}`);
+  await expect(page.getByRole("heading", { name: "Join Baking club" })).toBeVisible();
+  await expect(page.getByText("No email is needed.", { exact: false })).toBeVisible();
+  // Existing sign-in stays available below.
+  await expect(page.getByRole("button", { name: "Send sign-in link" })).toBeVisible();
+
+  await page.getByRole("textbox", { name: "Your name" }).fill("Robin Park");
+  await page.getByRole("textbox", { name: "Username" }).first().fill("Robin");
+  await page.getByLabel("Password", { exact: true }).first().fill("correct horse");
+  await page.getByLabel("Repeat password").fill("correct hors");
+  await page.getByRole("button", { name: "Create account and join" }).click();
+  await expect(page.getByText("The passwords do not match.")).toBeVisible();
+  expect(registrations).toEqual([]);
+
+  await page.getByLabel("Repeat password").fill("correct horse");
+  await page.getByRole("button", { name: "Create account and join" }).click();
+  await expect(page.getByText("This username is already taken.")).toBeVisible();
+  await page.getByRole("button", { name: "Create account and join" }).click();
+  await expect(page).toHaveURL(new RegExp(`/group/${groupId}$`));
+  expect(registrations).toEqual([
+    { username: "robin", password: "correct horse", displayName: "Robin Park" },
+    { username: "robin", password: "correct horse", displayName: "Robin Park" },
+  ]);
+  expect(signIns).toEqual([expect.objectContaining({ email: "robin@users.openjury.invalid", password: "correct horse" })]);
+  expect(await page.evaluate(() => localStorage.getItem("openjury:pending-invite"))).toBeNull();
+});
+
+test("expired invite links offer no account creation", async ({ page }) => {
+  await configure(page, false);
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_invite_preview`, (route) => route.fulfill({ json: [] }));
+  await page.goto(`/invite/${"f".repeat(64)}`);
+  await expect(page.getByText("This invite link is invalid or has expired. Ask a group admin for a new one.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create account and join" })).toHaveCount(0);
+});
+
+test("username accounts sign in with username and password and are shown by username", async ({ page }) => {
+  await configure(page, false);
+  let body: Record<string, unknown> | undefined;
+  await page.route(`${supabaseURL}/auth/v1/token**`, (route) => {
+    body = route.request().postDataJSON();
+    return route.fulfill({ json: session(userId, "robin@users.openjury.invalid") });
+  });
+  await page.goto("/dashboard");
+  await page.getByText("Sign in with username").click();
+  await page.getByRole("textbox", { name: "Username" }).fill(" Robin ");
+  await page.getByLabel("Password", { exact: true }).fill("correct horse");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Account (@robin)" })).toBeVisible();
+  expect(body).toMatchObject({ email: "robin@users.openjury.invalid", password: "correct horse" });
+});
+
+test("invite links can be shared and show when they expire", async ({ page }) => {
+  await configure(page, true);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "share", {
+      value: (data: ShareData) => { (window as unknown as { shared: ShareData }).shared = data; return Promise.resolve(); },
+    });
+  });
+  await page.route(`${supabaseURL}/rest/v1/rpc/**`, (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1);
+    if (name === "get_group_members") return route.fulfill({ json: [
+      { user_id: userId, email: "member@example.com", role: "admin" },
+      { user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", email: "robin@users.openjury.invalid", display_name: "Robin Park", role: "member" },
+    ] });
+    if (name === "get_group_email_invites") return route.fulfill({ json: [] });
+    if (name === "get_group_invite_links") return route.fulfill({ json: [
+      { id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", token: "a".repeat(64), created_at: "2026-10-04T10:00:00Z", expires_at: "2026-10-11T10:00:00Z" },
+    ] });
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(`/group/${groupId}`);
+  await expect(page.getByText("@robin")).toBeVisible();
+  await expect(page.getByText("robin@users.openjury.invalid")).toHaveCount(0);
+  await page.getByText("Invite people").click();
+  await expect(page.getByText(/Works until/)).toBeVisible();
+  await page.getByRole("button", { name: "Share link" }).click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { shared?: ShareData }).shared)).toEqual({
+    title: "OpenJury", text: "Join our group on OpenJury:", url: expect.stringMatching(new RegExp(`/invite/${"a".repeat(64)}$`)),
+  });
+});
+
 test("revoked invite links explain what to do", async ({ page }) => {
   await configure(page, true);
   await page.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => route.fulfill({ json: [] }));
   await page.goto(`/invite/${"c".repeat(64)}`);
-  await expect(page.getByText(/invalid or has been revoked/)).toBeVisible();
+  await expect(page.getByText(/invalid or has expired/)).toBeVisible();
   await expect(page.getByRole("link", { name: "Go to your groups" })).toHaveAttribute("href", "/dashboard");
 });
 

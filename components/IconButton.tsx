@@ -33,6 +33,8 @@ const paths = {
   disqualify: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM6 6l12 12",
   reinstate: "M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12",
   undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12",
+  share: "M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7",
+  key: "M15 9a4 4 0 1 0-3.9 4.9L9 16H7v2H5v2H3v-3l6.1-6.1A4 4 0 0 0 15 9Zm1-1h.01",
 };
 
 export type IconName = keyof typeof paths;

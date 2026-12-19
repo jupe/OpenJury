@@ -186,14 +186,28 @@ Migration `12_roles_and_invites.sql` adds the [roles](architecture.md#roles):
   identity is not exposed to ordinary members by this RPC.
   and become a group admin with `platform_admin_join_group()`; all other admin
   checks are unchanged.
-- `group_invites` holds revocable link tokens; `accept_group_invite(token)` joins
-  as a member. `group_email_invites` holds addresses that
-  `claim_group_invites()` turns into memberships once that confirmed address
-  signs in. Email invitations are rejected for addresses that already have a
-  confirmed account; invite links can be used to invite those people instead.
-  Unconfirmed accounts, created when someone requests a sign-in link and never
-  opens it, can still be invited by email. Repeating
-  an invitation for a pending address is allowed so its email can be resent.
+- `group_invites` holds revocable link tokens that expire seven days after
+  creation (`expires_at`, migration 37); `accept_group_invite(token)` joins as a
+  member. `group_email_invites` holds addresses that `claim_group_invites()`
+  turns into memberships once that confirmed address signs in. Registered
+  accounts can be invited by email too and join on their next visit (migration
+  36); only addresses of current members are rejected. Repeating an invitation
+  for a pending address is allowed so its email can be resent.
+- Platform admins add an existing account to any group directly, as member or
+  admin, with `platform_admin_add_group_member()` (migration 36), without
+  joining the group themselves. A pending email invitation for that address is
+  fulfilled at the same time.
+- Invite links can also create accounts (migration 37). `get_invite_preview(token)`
+  shows the group's name to anyone holding the token, also before sign-in. The
+  server route `/api/invite/[token]/register` creates a confirmed Auth account
+  with the service role for a username, then calls the service-role-only
+  `register_invited_account()`, which records the username in
+  `account_usernames` (unique, lowercase) and joins the group; on failure the
+  route deletes the new account. Username accounts sign in with a password at
+  the reserved address `<username>@users.openjury.invalid`, which receives no
+  mail, can never match a real address, platform admin, or email invitation,
+  and is skipped by competition start emails. Platform admins can set a new
+  password for these accounts through `/api/account/password`.
 - Group admins list members with `get_group_members()`, change roles with
   `set_group_member_role()`, and remove members with `remove_group_member()`.
   Membership-management RPCs keep at least one admin; account deletion is an

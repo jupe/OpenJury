@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { usernameFromEmail } from "@/lib/usernames";
 import { describeMailError, mailConfiguration, mailer, sendMail, type MailConfig } from "@/lib/mailer";
 
 export const runtime = "nodejs";
@@ -59,7 +60,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ gro
   try {
     const body = await request.json();
     email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
-    if (email.length > 320 || !/^[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+$/.test(email)) {
+    // Username accounts' reserved addresses receive no mail; add them with an invite link instead.
+    if (email.length > 320 || !/^[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+$/.test(email) || usernameFromEmail(email)) {
       return json({ error: "Enter a valid email address" }, 400);
     }
   } catch {
@@ -105,7 +107,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ gro
         : error.code === "P0001" ? 409 : 502;
       return json({ error: status === 403 ? "Group administrator access required"
         : status === 400 ? "Enter a valid email address"
-          : status === 409 ? "This email is already registered. Use an invite link instead."
+          : status === 409 ? "This person is already a member of this group."
             : "Unable to invite member" }, status);
     }
     invited = true;
