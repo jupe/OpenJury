@@ -1,9 +1,16 @@
 import { readFile } from "node:fs/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { test as base, expect } from "@playwright/test";
 import { PGlite, type Results } from "@electric-sql/pglite";
 import { migratedSnapshot } from "./database-snapshot";
 
 export { expect };
+
+// Loading a 40 MB snapshot leaves garbage that a later full collection would
+// reclaim in the middle of some test; collect it up front instead.
+setFlagsFromString("--expose-gc");
+const collectGarbage = runInNewContext("gc") as () => void;
 
 export type Role = "authenticated" | "anon" | "service_role";
 
@@ -76,6 +83,7 @@ export const test = base.extend<{ db: TestDatabase }, { database: PGlite }>({
       await db.exec("select 1/0").catch(() => undefined);
       await db.owner();
     });
+    collectGarbage();
     await provide(pg);
     await pg.close();
   }, { scope: "worker" }],
@@ -120,6 +128,7 @@ export function databaseTests() {
   const bodies: ((args: { db: TestDatabase }) => Promise<unknown>)[] = [];
   test.beforeAll(async ({ database }) => {
     for (const body of bodies) await warmUp(database, (db) => body({ db }).catch(() => undefined));
+    collectGarbage();
   });
   const register = ((title: string, ...rest: unknown[]) => {
     bodies.push(rest.at(-1) as (typeof bodies)[number]);

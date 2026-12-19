@@ -316,7 +316,7 @@ test("claim failures, lost acknowledgements and pending leases preserve retry ou
 });
 
 test("drain bounds delivery count and request time while preserving pending work", {
-  annotation: { type: "budget", description: "100ms: drives the real 50-delivery cap, 150 RPCs through supabase-js" },
+  annotation: { type: "budget", description: "150ms: drives the real 50-delivery cap, 150 RPCs through supabase-js" },
 }, async () => {
   extraClaims = 100; complete = false;
   expect(await (await send()).json()).toEqual({ notificationsSent: false });
