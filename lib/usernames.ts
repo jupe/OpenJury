@@ -2,6 +2,7 @@
 // Supabase Auth identifies accounts by email, so each username maps to an
 // address on a reserved domain (RFC 2606) that can never receive mail or match
 // a real address, a platform admin, or an email invitation.
+// Keep in step with public.username_email_domain() in migration 37.
 export const USERNAME_EMAIL_DOMAIN = "users.openjury.invalid";
 
 /** 3–30 characters: lowercase letters, digits, and . _ - inside, never at the ends. */

@@ -82,6 +82,8 @@ services:
       GOTRUE_JWT_SECRET: ${JWT_SECRET:-}
       GOTRUE_JWT_ISSUER: ${SUPABASE_URL:-}
       GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      # Matches lib/usernames.ts; also applies to password changes made in Profile.
+      GOTRUE_PASSWORD_MIN_LENGTH: "8"
       GOTRUE_MAILER_AUTOCONFIRM: "false"
       GOTRUE_SECURITY_MANUAL_LINKING_ENABLED: "true"
       GOTRUE_EXTERNAL_GOOGLE_ENABLED: ${AUTH_GOOGLE_ENABLED:-false}

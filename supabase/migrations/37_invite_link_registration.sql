@@ -88,6 +88,22 @@ as $$
   where invite.token = p_token and invite.revoked_at is null and invite.expires_at > now();
 $$;
 
+-- Username accounts sign in at <username>@<this domain>. The domain is reserved
+-- (RFC 2606) and receives no mail. Keep in step with lib/usernames.ts.
+create function public.username_email_domain()
+returns text
+language sql
+immutable
+set search_path = ''
+as $$ select 'users.openjury.invalid'::text $$;
+
+create function public.is_username_account_email(p_email text)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$ select lower(btrim(p_email)) like '%@' || public.username_email_domain() $$;
+
 -- Usernames of accounts created from invite links. Each is also the local part
 -- of the account's reserved sign-in address, which Auth keeps unique too.
 create table public.account_usernames (
@@ -121,7 +137,7 @@ begin
   end if;
   if not exists (
     select 1 from auth.users as account
-    where account.id = p_user_id and lower(account.email) = normalized_username || '@users.openjury.invalid'
+    where account.id = p_user_id and lower(account.email) = normalized_username || '@' || public.username_email_domain()
   ) then
     raise exception 'Account not found' using errcode = '22023';
   end if;
@@ -144,7 +160,7 @@ language plpgsql
 set search_path = ''
 as $$
 begin
-  if lower(new.email) like '%@users.openjury.invalid' then
+  if public.is_username_account_email(new.email) then
     return null;
   end if;
   return new;
@@ -159,6 +175,8 @@ revoke all on function public.get_group_invite_links(uuid), public.get_invite_pr
   public.register_invited_account(text, uuid, text), public.skip_username_account_email()
   from public, anon, authenticated, service_role;
 grant execute on function public.get_group_invite_links(uuid) to authenticated;
+grant execute on function public.username_email_domain(), public.is_username_account_email(text)
+  to anon, authenticated, service_role;
 grant execute on function public.get_invite_preview(text) to anon, authenticated, service_role;
 grant execute on function public.register_invited_account(text, uuid, text) to service_role;
 

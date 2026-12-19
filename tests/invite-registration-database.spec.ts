@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { PGlite } from "@electric-sql/pglite";
 import { readdir, readFile } from "node:fs/promises";
+import { USERNAME_EMAIL_DOMAIN } from "../lib/usernames";
 
 test("invite links expire, preview without sign-in, and register unique usernames", async () => {
   test.setTimeout(120_000);
@@ -27,6 +28,10 @@ test("invite links expire, preview without sign-in, and register unique username
       insert into public.group_members values ('${group}','${admin}','admin');
       insert into public.competitions(id,group_id,name,event_type) values ('${competition}','${group}','Bake-off','live');
     `);
+    // The database and the app agree on the reserved domain.
+    expect((await db.query("select public.username_email_domain() d")).rows[0]).toEqual({ d: USERNAME_EMAIL_DOMAIN });
+    expect((await db.query("select public.is_username_account_email(' Robin@USERS.openjury.invalid ') a, public.is_username_account_email('robin@openjury.invalid') b")).rows[0])
+      .toEqual({ a: true, b: false });
     await as("authenticated", admin);
     const token = (await db.query<{ token: string }>("select public.create_group_invite($1) token", [group])).rows[0].token;
     const links = (await db.query<{ expires_at: Date; created_at: Date }>("select * from public.get_group_invite_links($1)", [group])).rows;
