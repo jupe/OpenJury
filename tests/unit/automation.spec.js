@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
@@ -65,6 +65,35 @@ for (const [cacheHit, dependencies, rebuild, pulls, builds] of [
     }
   });
 }
+
+test("the CI image key ignores package.json scripts that installation never runs", shell, () => {
+  const action = readFileSync(resolve(".github/actions/ci-images/action.yml"), "utf8");
+  const keyScript = action.split("run: |")[1].split("registry=")[0];
+  const directory = mkdtempSync(join(tmpdir(), "openjury-ci-key-"));
+  try {
+    for (const file of [".nvmrc", "package-lock.json", "deploy/proxmox/requirements.txt", "Dockerfile.ci",
+      "Dockerfile.ci.dockerignore", ".github/actions/ci-images/action.yml"]) {
+      mkdirSync(join(directory, file, ".."), { recursive: true });
+      cpSync(file, join(directory, file));
+    }
+    const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+    const variants = [
+      manifest,
+      { ...manifest, scripts: { ...manifest.scripts, "test:new": "playwright test" } },
+      { ...manifest, devDependencies: { ...manifest.devDependencies, "left-pad": "1.3.0" } },
+      { ...manifest, scripts: { ...manifest.scripts, postinstall: "node setup.js" } },
+    ];
+    const script = variants.map((variant, index) => `cp package-${index}.json package.json\n${keyScript}\necho "$key"`).join("\n");
+    variants.forEach((variant, index) => writeFileSync(join(directory, `package-${index}.json`), JSON.stringify(variant)));
+    const keys = execFileSync("bash", ["-e", "-c", script], { cwd: directory, encoding: "utf8" }).trim().split("\n");
+    expect(keys).toHaveLength(4);
+    expect(keys.every((key) => /^[a-f0-9]{64}$/.test(key))).toBe(true);
+    expect(keys[1]).toBe(keys[0]);
+    expect(new Set([keys[0], keys[2], keys[3]]).size).toBe(3);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 function workflowJob(workflow, name) {
   return workflow.split(`\n  ${name}:\n`)[1].split(/\n  [a-z-]+:\n/)[0];

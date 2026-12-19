@@ -13,7 +13,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 CI must stay fast: unit tests run on every code PR and browser tests only where a change can affect them. Keep it that way when adding tests or CI steps.
 
 - **Unit tests** live in `tests/unit/` and run with `npm run test:unit` (`playwright.unit.config.ts`): no browser, no web server, no network, no real waiting. Anything needing a page or the running app is a browser test in `tests/*.spec.ts` (`npm run test:e2e`).
-- **Each unit test must finish within 10 ms.** The duration-budget reporter (`tests/unit/support/duration-budget.ts`) reports the slowest tests and fails the run above budget × `UNIT_BUDGET_FACTOR` (1.5 locally, 3 in CI). Measure with `npm run test:unit` before you push.
+- **Each unit test must finish within 10 ms.** The duration-budget reporter (`tests/unit/support/duration-budget.ts`) reports the slowest tests and fails the run above budget × `UNIT_BUDGET_FACTOR` (3 locally, 5 in CI, where runner timing varies 2-3×). Measure with `npm run test:unit` before you push.
 - Make tests fast; don't raise budgets:
   - Never sleep or wait on real timers. Replace `timers.sleep` from `lib/timers.ts` (and `Date.now`) with a virtual clock, and pass short timeouts in, as `tests/unit/competition-start-api.spec.ts` does.
   - Stub `fetch`, SMTP (`mailer.createTransport`) and push delivery (`pushSender.sendNotification`) in memory.

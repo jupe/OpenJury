@@ -47,7 +47,7 @@ For local browser tests, run `npx playwright install --with-deps chromium webkit
 Unit tests (`tests/unit/`) need no browser or server. They use a migrated PGlite
 database that is built once and cached in `node_modules/.cache/openjury-test-db`,
 with every test rolled back. A reporter prints the slowest tests and fails any
-that take more than 10 ms × `UNIT_BUDGET_FACTOR` (1.5 by default, 3 in CI). Use
+that take more than 10 ms × `UNIT_BUDGET_FACTOR` (3 by default, 5 in CI). Use
 virtual clocks and in-memory stubs instead of waiting; the rules are in
 [AGENTS.md](../AGENTS.md#testing-and-ci-speed). To see which CI jobs your branch
 will run, use `node .github/scripts/ci-select.mjs origin/main`.

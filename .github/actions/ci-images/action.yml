@@ -35,9 +35,15 @@ runs:
         PREPARE_WORKSPACE: ${{ inputs.prepare-workspace }}
       run: |
         set -euo pipefail
-        key="$(sha256sum .nvmrc package.json package-lock.json \
+        # Only what installation reads from package.json: editing other scripts
+        # must not invalidate the images and cost every job a ~2 minute rebuild.
+        manifest="$(jq -S '{dependencies, devDependencies, optionalDependencies, peerDependencies,
+          overrides, packageManager, engines, workspaces, scripts: ((.scripts // {})
+          | with_entries(select(.key | test("^((pre|post)?install|prepare)$"))))}' package.json)"
+        inputs="$(sha256sum .nvmrc package-lock.json \
           deploy/proxmox/requirements.txt Dockerfile.ci Dockerfile.ci.dockerignore \
-          .github/actions/ci-images/action.yml | sha256sum | cut -d ' ' -f 1)"
+          .github/actions/ci-images/action.yml)"
+        key="$(printf '%s\n%s\n' "$inputs" "$manifest" | sha256sum | cut -d ' ' -f 1)"
         registry="ghcr.io/${GITHUB_REPOSITORY,,}-ci"
         for target in tools dependencies; do
           if [[ "$target" == dependencies && "$INCLUDE_DEPENDENCIES" != true ]]; then

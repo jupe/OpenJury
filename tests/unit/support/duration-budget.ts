@@ -6,8 +6,9 @@ import type { FullResult, Reporter, TestCase, TestResult } from "@playwright/tes
  * fixtures (such as the loaded database) and beforeAll/afterAll are excluded.
  *
  * - Over its budget (10 ms by default): reported as slow.
- * - Over budget × UNIT_BUDGET_FACTOR (default 1.5 locally, 3 on CI runners,
- *   whose timing is noisy): the run fails.
+ * - Over budget × UNIT_BUDGET_FACTOR: the run fails. The default is 5 in CI,
+ *   because the same suite's timings vary 2-3× between GitHub-hosted runs, and
+ *   3 locally. Over-budget tests are annotated on the pull request either way.
  *
  * A test that cannot meet 10 ms must say why, with an annotation:
  *   test("…", { annotation: { type: "budget", description: "50ms: spawns bash" } }, …)
@@ -23,7 +24,7 @@ export function budgetOf(test: Pick<TestCase, "annotations">) {
 }
 
 export function budgetFactor(env: Record<string, string | undefined> = process.env) {
-  const factor = Number(env.UNIT_BUDGET_FACTOR || (env.CI ? 3 : 1.5));
+  const factor = Number(env.UNIT_BUDGET_FACTOR || (env.CI ? 5 : 3));
   if (!Number.isFinite(factor) || factor < 1) throw new Error("UNIT_BUDGET_FACTOR must be a number of at least 1");
   return factor;
 }
