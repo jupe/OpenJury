@@ -526,6 +526,33 @@ test("small phone forms, long names and landscape stay usable @mobile", async ({
   }
 });
 
+test("competition card details wrap inside the card on phones (fi) @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.addInitScript(() => localStorage.setItem("openjury:locale", "fi"));
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: secondId, name: "DIY Fails", event_type: "remote", submission_type: "photo", status: "submission",
+      submission_deadline: null, voting_deadline: null,
+      competition_participants: [{ role: "participant" }],
+    }],
+  }));
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto(`/group/${groupId}`);
+    const card = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "DIY Fails" }) });
+    // The labels are separated, not run together.
+    await expect(card).toContainText("Etätapahtuma · Kuvaehdotukset");
+    const overflow = await card.evaluate((item) => {
+      const box = item.getBoundingClientRect();
+      return Array.from(item.querySelectorAll("*")).filter((child) => {
+        const inner = child.getBoundingClientRect();
+        return inner.width > 0 && (inner.right > box.right + 0.5 || inner.left < box.left - 0.5);
+      }).map((child) => child.textContent);
+    });
+    expect(overflow).toEqual([]);
+  }
+});
+
 test("group admins can rename and remove groups", async ({ page }) => {
   await configure(page, true);
   const renames: unknown[] = [];
