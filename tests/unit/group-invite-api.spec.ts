@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { mailer } from "../lib/mailer";
-import { POST } from "../app/api/groups/[groupId]/invite/route";
+import { mailer } from "../../lib/mailer";
+import { POST } from "../../app/api/groups/[groupId]/invite/route";
 
 test.describe.configure({ mode: "serial" });
 
@@ -34,7 +34,7 @@ const serviceKey = "private-service-test-key";
 const linkToken = "private-invitation-test-token";
 const emailCode = "084219";
 
-test.beforeEach(() => {
+function mock() {
   previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
   Object.assign(process.env, env);
   calls = [];
@@ -91,14 +91,27 @@ test.beforeEach(() => {
     }
     throw new Error(`Unexpected upstream: ${url}`);
   };
-});
+}
 
-test.afterEach(() => {
+function restore() {
   globalThis.fetch = originalFetch;
   mailer.createTransport = originalCreateTransport;
   for (const name of Object.keys(env)) {
     if (previous[name] === undefined) delete process.env[name];
     else process.env[name] = previous[name];
+  }
+}
+
+test.beforeEach(mock);
+test.afterEach(restore);
+// The first call into a route loads and compiles its code paths (~50 ms); pay
+// for that once per worker here, where it does not count towards a test's budget.
+test.beforeAll(async () => {
+  mock();
+  try {
+    await request();
+  } finally {
+    restore();
   }
 });
 

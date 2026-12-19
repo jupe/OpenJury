@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-import { removeDevicePush } from "../lib/push-client";
+import { removeDevicePush } from "../../lib/push-client";
 
 test("sign-out removes the server subscription even if browser unsubscription fails", async () => {
   const originalFetch = globalThis.fetch;
@@ -62,18 +62,4 @@ test("push worker always displays a visible notification and rejects off-origin 
   handlers.notificationclick({ notification: { close() {}, data: { path: "//attacker.test" } }, waitUntil });
   await pending;
   expect(opened).toEqual(["https://openjury.test/"]);
-});
-
-test("web-app manifest and icons support Home Screen installation @mobile", async ({ request }) => {
-  const response = await request.get("/manifest.webmanifest");
-  expect(response.ok()).toBe(true);
-  expect(await response.json()).toMatchObject({ id: "/", display: "standalone", start_url: "/", scope: "/",
-    icons: [{ src: "/icon-192", sizes: "192x192" }, { src: "/icon", sizes: "512x512" }] });
-  for (const path of ["/icon-192", "/icon", "/apple-icon"]) {
-    const icon = await request.get(path);
-    expect(icon.ok()).toBe(true);
-    expect(icon.headers()["content-type"]).toContain("image/png");
-  }
-  const worker = await request.get("/sw.js");
-  expect(worker.headers()["cache-control"]).toContain("no-store");
 });

@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
-import { GET, POST as subscribe, DELETE } from "../app/api/push/subscriptions/route";
-import { POST as drain } from "../app/api/competitions/[competitionId]/push/route";
-import { POST as dispatch } from "../app/api/push/dispatch/route";
-import { notification, pushSender, validEndpoint, validSubscription } from "../lib/web-push";
+import { GET, POST as subscribe, DELETE } from "../../app/api/push/subscriptions/route";
+import { POST as drain } from "../../app/api/competitions/[competitionId]/push/route";
+import { POST as dispatch } from "../../app/api/push/dispatch/route";
+import { notification, pushSender, validEndpoint, validSubscription } from "../../lib/web-push";
 
 test.describe.configure({ mode: "serial" });
 const competitionId = "11111111-1111-4111-8111-111111111111";
@@ -36,7 +36,7 @@ let originalNow: typeof Date.now;
 let scheduled: boolean;
 let dispatcherListCalls: number;
 
-test.beforeEach(() => {
+function mock() {
   previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
   Object.assign(process.env, env);
   calls = []; rpcError = null; authStatus = 200; providerStatus = 201;
@@ -94,15 +94,30 @@ test.beforeEach(() => {
     if (rpc === "competition_push_sent") return Response.json(complete);
     throw new Error(`Unexpected upstream ${path}`);
   };
-});
+}
 
-test.afterEach(() => {
+function restore() {
   globalThis.fetch = originalFetch;
   pushSender.sendNotification = originalSend;
   Date.now = originalNow;
   for (const name of Object.keys(env)) {
     if (previous[name] === undefined) delete process.env[name];
     else process.env[name] = previous[name];
+  }
+}
+
+test.beforeEach(mock);
+test.afterEach(restore);
+// The first call into a route loads and compiles its code paths (~50 ms); pay
+// for that once per worker here, where it does not count towards a test's budget.
+test.beforeAll(async () => {
+  mock();
+  try {
+    await send();
+    await subscribe(request({ subscription, locale: "en" }));
+    await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  } finally {
+    restore();
   }
 });
 
@@ -300,7 +315,9 @@ test("claim failures, lost acknowledgements and pending leases preserve retry ou
   expect(deliveries).toBe(1);
 });
 
-test("drain bounds delivery count and request time while preserving pending work", async () => {
+test("drain bounds delivery count and request time while preserving pending work", {
+  annotation: { type: "budget", description: "150ms: drives the real 50-delivery cap, 150 RPCs through supabase-js" },
+}, async () => {
   extraClaims = 100; complete = false;
   expect(await (await send()).json()).toEqual({ notificationsSent: false });
   expect(deliveries).toBe(50);

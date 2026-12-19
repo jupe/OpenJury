@@ -1,18 +1,19 @@
 import { expect, test } from "@playwright/test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
-import { assessDiff, hasRequiredProtection, latestReviews, mergeMinorPRs } from "../.github/scripts/minor-pr.mjs";
-import { notifyDeployment } from "../.github/scripts/deployment-feedback.mjs";
-import { shouldRunChecks } from "../.github/scripts/ci-changes.mjs";
+import { assessDiff, hasRequiredProtection, latestReviews, mergeMinorPRs } from "../../.github/scripts/minor-pr.mjs";
+import { notifyDeployment } from "../../.github/scripts/deployment-feedback.mjs";
 
 const repo = { owner: "jupe", repo: "OpenJury" };
 const fullName = "jupe/OpenJury";
 const sha = "a".repeat(40);
 const context = { repo, serverUrl: "https://github.com", runId: 123 };
 const core = { info() {}, warning() {} };
+// These tests run real workflow shell steps in bash, with docker stubbed out.
+const shell = { annotation: { type: "budget", description: "50ms: runs a workflow step in a bash child process" } };
 
 for (const [cacheHit, dependencies, rebuild, pulls, builds] of [
   ["true", "true", "false", 2, 0],
@@ -20,7 +21,7 @@ for (const [cacheHit, dependencies, rebuild, pulls, builds] of [
   ["true", "false", "false", 1, 0],
   ["true", "true", "true", 0, 2],
 ]) {
-  test(`CI image preparation: hit=${cacheHit}, dependencies=${dependencies}, rebuild=${rebuild}`, () => {
+  test(`CI image preparation: hit=${cacheHit}, dependencies=${dependencies}, rebuild=${rebuild}`, shell, () => {
     const directory = mkdtempSync(join(tmpdir(), "openjury-ci-images-"));
     const output = join(directory, "output");
     const log = join(directory, "docker.log");
@@ -65,12 +66,68 @@ for (const [cacheHit, dependencies, rebuild, pulls, builds] of [
   });
 }
 
+test("the CI image key ignores package.json scripts that installation never runs", shell, () => {
+  const action = readFileSync(resolve(".github/actions/ci-images/action.yml"), "utf8");
+  const keyScript = action.split("run: |")[1].split("registry=")[0];
+  const directory = mkdtempSync(join(tmpdir(), "openjury-ci-key-"));
+  try {
+    for (const file of [".nvmrc", "package-lock.json", "deploy/proxmox/requirements.txt", "Dockerfile.ci",
+      "Dockerfile.ci.dockerignore", ".github/actions/ci-images/action.yml"]) {
+      mkdirSync(join(directory, file, ".."), { recursive: true });
+      cpSync(file, join(directory, file));
+    }
+    const manifest = JSON.parse(readFileSync("package.json", "utf8"));
+    const variants = [
+      manifest,
+      { ...manifest, scripts: { ...manifest.scripts, "test:new": "playwright test" } },
+      { ...manifest, devDependencies: { ...manifest.devDependencies, "left-pad": "1.3.0" } },
+      { ...manifest, scripts: { ...manifest.scripts, postinstall: "node setup.js" } },
+    ];
+    const script = variants.map((variant, index) => `cp package-${index}.json package.json\n${keyScript}\necho "$key"`).join("\n");
+    variants.forEach((variant, index) => writeFileSync(join(directory, `package-${index}.json`), JSON.stringify(variant)));
+    const keys = execFileSync("bash", ["-e", "-c", script], { cwd: directory, encoding: "utf8" }).trim().split("\n");
+    expect(keys).toHaveLength(4);
+    expect(keys.every((key) => /^[a-f0-9]{64}$/.test(key))).toBe(true);
+    expect(keys[1]).toBe(keys[0]);
+    expect(new Set([keys[0], keys[2], keys[3]]).size).toBe(3);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+function workflowJob(workflow, name) {
+  return workflow.split(`\n  ${name}:\n`)[1].split(/\n  [a-z-]+:\n/)[0];
+}
+
 test("CI and deployment smoke tests reuse tools without installing packages on cache hits", () => {
-  for (const file of ["ci.yml", "deploy.yml"]) {
-    const workflow = readFileSync(resolve(".github/workflows", file), "utf8");
-    expect(workflow).toContain("uses: ./.github/actions/ci-images");
-    expect(workflow).toContain("--env PLAYWRIGHT_BASE_URL");
-    expect(workflow).not.toMatch(/setup-node|npm install|npm ci|playwright install|pipx run/);
+  const deploy = readFileSync(resolve(".github/workflows/deploy.yml"), "utf8");
+  const ci = readFileSync(resolve(".github/workflows/ci.yml"), "utf8");
+  // Browser tests and deployment checks run in the prebuilt tools image.
+  for (const job of [deploy, workflowJob(ci, "build"), workflowJob(ci, "deploy")]) {
+    expect(job).toContain("uses: ./.github/actions/ci-images");
+    expect(job).not.toMatch(/setup-node|npm install|npm ci|playwright install|pipx run/);
+  }
+  expect(deploy).toContain("--env PLAYWRIGHT_BASE_URL");
+  expect(workflowJob(ci, "build")).toContain("--env PLAYWRIGHT_BASE_URL");
+  // The prebuilt images are private: pulls must be signed in, or every job rebuilds them.
+  for (const name of ["build", "deploy"]) {
+    const job = workflowJob(ci, name);
+    const signIn = workflowStep(job, "Sign in to read prebuilt CI images");
+    expect(signIn).toContain("DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth");
+    expect(signIn).toContain("--password-stdin");
+    expect(workflowStep(job, "Prepare prebuilt CI images")).toContain("DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth");
+    const signOut = workflowStep(job, "Sign out of the image registry");
+    expect(signOut).toContain("if: always()");
+    expect(signOut).toContain('rm -rf "$DOCKER_CONFIG"');
+    // Signed out before the pull request's code is built (the deploy job builds nothing).
+    expect(job.indexOf("Sign out of the image registry")).toBeLessThan(job.indexOf("Build production image") >>> 0);
+  }
+  // Browserless jobs install the locked dependencies from the npm cache instead.
+  for (const name of ["static", "unit"]) {
+    const job = workflowJob(ci, name);
+    expect(job).toContain("cache: npm");
+    expect(job).toContain("npm ci --no-audit --no-fund");
+    expect(job).not.toMatch(/npm install (?!--global)|playwright install|pipx run|ci-images/);
   }
   const publisher = readFileSync(resolve(".github/workflows/ci-images.yml"), "utf8");
   expect(publisher).toContain("if: github.ref == 'refs/heads/main'");
@@ -119,7 +176,7 @@ test("main release handoff does not depend on artifact storage or bypass checks"
 for (const workflow of ["ci.yml", "release.yml"]) {
   for (const failure of ["", "revision", "pull", "push", "digest"]) {
     if (workflow === "ci.yml" && failure === "pull") continue;
-    test(`${workflow} tested image promotion fails closed: ${failure || "success"}`, () => {
+    test(`${workflow} tested image promotion fails closed: ${failure || "success"}`, shell, () => {
       const directory = mkdtempSync(join(tmpdir(), "openjury-release-"));
       const output = join(directory, "output");
       const log = join(directory, "docker.log");
@@ -197,71 +254,43 @@ for (const workflow of ["ci.yml", "release.yml"]) {
   }
 }
 
-for (const eventName of ["pull_request", "merge_group"]) {
-  test(`${eventName} skips only documentation-only or empty diffs`, () => {
-    const event = { eventName, baseSha: "b".repeat(40), headSha: sha };
-    for (const files of [[], ["README.md"], ["docs/ci-cd.md", "docs/nested/guide.md", "LICENSE"]]) {
-      expect(shouldRunChecks(event, () => files.join("\0") + "\0")).toBe(false);
-    }
-    for (const file of [
-      "app/page.tsx", "components/Button.tsx", "lib/supabase.ts", "public/logo.svg",
-      "package.json", "package-lock.json", ".nvmrc", "Dockerfile", ".dockerignore",
-      "next.config.ts", "tsconfig.json", "eslint.config.mjs", "postcss.config.mjs",
-      "tests/automation.spec.js", "playwright.config.ts", "supabase/migrations/01_initial_schema.sql",
-      "deploy/compose.yml", ".github/workflows/ci.yml", ".github/scripts/ci-changes.mjs",
-      "app/content.md", "docs/example.js", "unknown-file", "a\nb.js",
-    ]) {
-      expect(shouldRunChecks(event, () => `README.md\0${file}\0`)).toBe(true);
-    }
-  });
-}
-
-test("CI compares full revisions with NUL-separated paths and both sides of renames", () => {
-  const event = { eventName: "pull_request", baseSha: "b".repeat(40), headSha: sha };
-  const git = (command, args, options) => {
-    expect(command).toBe("git");
-    expect(args).toEqual(["diff", "--name-only", "--no-renames", "-z", event.baseSha, sha, "--"]);
-    expect(options).toEqual({ encoding: "utf8" });
-    return "app/page.tsx\0docs/page.md\0";
-  };
-  expect(shouldRunChecks(event, git)).toBe(true);
-  expect(shouldRunChecks(event, () => Array(500).fill("docs/guide.md\0").join("") + "app/page.tsx\0")).toBe(true);
-});
-
-test("main pushes always build and diff failures cannot become successful skips", () => {
-  const fail = () => { throw new Error("Comparison unavailable"); };
-  expect(shouldRunChecks({ eventName: "push" }, fail)).toBe(true);
-  expect(() => shouldRunChecks({ eventName: "pull_request" }, fail)).toThrow("comparison revision");
-  expect(() => shouldRunChecks({
-    eventName: "merge_group", baseSha: "b".repeat(40), headSha: sha,
-  }, fail)).toThrow("Comparison unavailable");
-});
-
-test("required CI status accepts only a successful build or a confirmed documentation skip", () => {
+test("required CI status needs every selected job to pass and every other job to be skipped", shell, () => {
   const workflow = readFileSync(resolve(".github/workflows/ci.yml"), "utf8");
-  const checks = workflow.slice(workflow.indexOf("\n  checks:")).split("\n  preview:")[0];
-  expect(checks).toContain("needs: [changes, build]");
+  const checks = workflowJob(workflow, "checks");
+  expect(checks).toContain("needs: [changes, static, unit, deploy, build]");
   expect(checks).toContain("if: always()");
-  expect(workflow).toContain("if: needs.changes.outputs.build == 'true'");
+  for (const job of ["static", "unit", "deploy"]) {
+    expect(workflowJob(workflow, job)).toContain(`if: needs.changes.outputs.${job} == 'true'`);
+  }
+  expect(workflowJob(workflow, "build")).toContain("if: needs.changes.outputs.ui != 'none'");
   expect(workflow).not.toMatch(/paths(-ignore)?:/);
   const script = checks.split("run: |")[1];
-  for (const [changes, required, build, passes] of [
-    ["success", "true", "success", true],
-    ["success", "false", "skipped", true],
-    ["failure", "", "skipped", false],
-    ["cancelled", "", "skipped", false],
-    ["success", "true", "failure", false],
-    ["success", "true", "cancelled", false],
-    ["success", "true", "skipped", false],
-    ["success", "", "skipped", false],
-    ["success", "false", "failure", false],
-  ]) {
-    const run = () => execFileSync("bash", ["-e", "-c", script], {
-      env: { ...process.env, CHANGES_RESULT: changes, BUILD_REQUIRED: required, BUILD_RESULT: build },
-    });
-    if (passes) expect(run).not.toThrow();
-    else expect(run).toThrow();
-  }
+  const passing = {
+    CHANGES_RESULT: "success", STATIC_SELECTED: "true", STATIC_RESULT: "success", UNIT_SELECTED: "true",
+    UNIT_RESULT: "success", DEPLOY_SELECTED: "false", DEPLOY_RESULT: "skipped", UI_LEVEL: "smoke", BUILD_RESULT: "success",
+  };
+  const passes = [{}, { UI_LEVEL: "none", BUILD_RESULT: "skipped", STATIC_SELECTED: "false", STATIC_RESULT: "skipped" },
+    { UI_LEVEL: "chromium" }, { UI_LEVEL: "all" }];
+  const fails = [
+    // The selection itself failed or was cancelled: its outputs are empty.
+    { CHANGES_RESULT: "failure" }, { CHANGES_RESULT: "cancelled" },
+    { CHANGES_RESULT: "failure", STATIC_SELECTED: "", UNIT_SELECTED: "", DEPLOY_SELECTED: "", UI_LEVEL: "",
+      STATIC_RESULT: "skipped", UNIT_RESULT: "skipped", BUILD_RESULT: "skipped" },
+    // A selected job failed, was cancelled, or did not run.
+    { STATIC_RESULT: "failure" }, { UNIT_RESULT: "cancelled" }, { UNIT_RESULT: "skipped" },
+    { BUILD_RESULT: "failure" }, { BUILD_RESULT: "skipped" },
+    // An unselected job ran anyway and failed, or the selection is unreadable.
+    { DEPLOY_RESULT: "failure" }, { DEPLOY_RESULT: "success" }, { DEPLOY_SELECTED: "" },
+    { UI_LEVEL: "none" }, { UI_LEVEL: "", BUILD_RESULT: "skipped" }, { UI_LEVEL: "unknown" },
+  ];
+  // One bash process runs every case in its own `set -e` subshell, as Actions would.
+  const quote = (value) => `'${value.replace(/'/g, "'\\''")}'`;
+  const cases = [...passes, ...fails].map((overrides) => {
+    const env = Object.entries({ ...passing, ...overrides }).map(([name, value]) => `export ${name}=${quote(value)}`);
+    return `(set -e\n${env.join("\n")}\n${script}\n) >/dev/null 2>&1; echo $?`;
+  });
+  const results = execFileSync("bash", ["-c", cases.join("\n")], { encoding: "utf8" }).trim().split("\n");
+  expect(results).toEqual([...passes.map(() => "0"), ...fails.map(() => "1")]);
 });
 
 test("PR CI includes trusted preview orchestration after checks with fork and docs skips", () => {

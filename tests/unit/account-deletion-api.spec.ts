@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { DELETE } from "../app/api/account/route";
+import { DELETE } from "../../app/api/account/route";
 
 test.describe.configure({ mode: "serial" });
 const id = "22222222-2222-4222-8222-222222222222";
@@ -24,7 +24,7 @@ const request = (userId: unknown = id, token = true) => new Request("https://app
   body: JSON.stringify({ userId }),
 });
 
-test.beforeEach(() => {
+function mock() {
   previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
   Object.assign(process.env, env);
   calls = []; authStatus = 200; authorized = true; cleanupFails = false; finalFails = false;
@@ -60,13 +60,26 @@ test.beforeEach(() => {
     }
     throw new Error(`Unexpected request ${path}`);
   };
-});
+}
 
-test.afterEach(() => {
+function restore() {
   globalThis.fetch = originalFetch;
   for (const name of Object.keys(env)) {
     if (previous[name] === undefined) delete process.env[name];
     else process.env[name] = previous[name];
+  }
+}
+
+test.beforeEach(mock);
+test.afterEach(restore);
+// The first call into a route loads and compiles its code paths (~50 ms); pay
+// for that once per worker here, where it does not count towards a test's budget.
+test.beforeAll(async () => {
+  mock();
+  try {
+    await DELETE(request());
+  } finally {
+    restore();
   }
 });
 

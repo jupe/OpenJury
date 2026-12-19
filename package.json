@@ -9,7 +9,9 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test:e2e": "playwright test",
-    "test:smoke": "playwright test --grep @smoke"
+    "test:smoke": "playwright test --grep @smoke",
+    "test:unit": "playwright test -c playwright.unit.config.ts",
+    "test": "npm run test:unit && npm run test:e2e"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.10",

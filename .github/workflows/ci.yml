@@ -20,63 +20,131 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      build: ${{ steps.changes.outputs.build }}
+      static: ${{ steps.select.outputs.static }}
+      unit: ${{ steps.select.outputs.unit }}
+      deploy: ${{ steps.select.outputs.deploy }}
+      ui: ${{ steps.select.outputs.ui }}
+      ui-args: ${{ steps.select.outputs.ui-args }}
     steps:
       - name: Check out comparison history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Determine whether CI is needed
-        id: changes
+      # Pull requests run only what their paths can affect; everything else runs
+      # all jobs. Rules and their tests: .github/scripts/ci-select.mjs, docs/ci-cd.md.
+      - name: Select jobs for the changed paths
+        id: select
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.sha }}
         with:
           script: |
-            const { shouldRunChecks } = await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/ci-changes.mjs`);
-            const build = shouldRunChecks({
-              eventName: context.eventName,
-              baseSha: process.env.BASE_SHA,
-              headSha: process.env.HEAD_SHA,
-            });
-            core.setOutput('build', build);
-            if (!build) core.info('Only documentation changed; skipping build and tests.');
+            const { changedFiles, playwrightArgs, selectJobs, summary } =
+              await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/ci-select.mjs`);
+            const files = context.eventName === 'pull_request'
+              ? changedFiles({ baseSha: process.env.BASE_SHA, headSha: process.env.HEAD_SHA }) : [];
+            const selection = selectJobs({ eventName: context.eventName, files });
+            for (const job of ['static', 'unit', 'deploy', 'ui']) core.setOutput(job, String(selection[job]));
+            core.setOutput('ui-args', JSON.stringify(selection.ui === 'none' ? [] : playwrightArgs(selection)));
+            await core.summary.addRaw(summary(selection)).write();
 
-  build:
-    name: Build and test
+  static:
+    name: Lint and type check
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.static == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    outputs:
-      preview-artifact: ${{ steps.upload_image_ref.outcome == 'success' && format('image-ref-{0}', github.run_id) || steps.upload_tested_image.outcome == 'success' && format('image-{0}', github.run_id) || '' }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js with the npm cache
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install locked dependencies
+        run: |
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          npm ci --no-audit --no-fund
+      - name: Lint
+        run: npm run lint
+      - name: Type check
+        run: npm run typecheck
+
+  unit:
+    name: Unit tests
+    needs: changes
+    if: needs.changes.outputs.unit == 'true'
+    runs-on: ubuntu-24.04
+    # Unit tests take seconds; a hang must not hold the required check for long.
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js with the npm cache
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install locked dependencies
+        run: |
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          npm ci --no-audit --no-fund
+      - name: Restore the migrated test database
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/openjury-test-db
+          key: openjury-test-db-${{ hashFiles('lib/demo/supabaseShim.sql', 'supabase/migrations/**', 'package-lock.json') }}
+      # Fails when a test exceeds its duration budget × UNIT_BUDGET_FACTOR.
+      - name: Run unit tests within their duration budgets
+        run: npm run test:unit
+
+  deploy:
+    name: Deployment configuration
+    needs: changes
+    if: needs.changes.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
-      # Publish tested main images and separate same-repository PR preview images.
-      packages: write
+      packages: read
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # The prebuilt images are private: unauthenticated pulls fail, and both
+      # images would be rebuilt (~2 minutes). Credentials stay in a job-local file.
+      - name: Sign in to read prebuilt CI images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin \
+            || echo "::notice::Could not sign in to GHCR; CI images are built locally on a cache miss."
+
       - name: Prepare prebuilt CI images
         id: ci-images
         uses: ./.github/actions/ci-images
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
         with:
-          dependencies: 'true'
+          prepare-workspace: 'false'
 
-      - name: Lint
+      - name: Sign out of the image registry
+        if: always()
         env:
-          CI_TOOLS: ${{ steps.ci-images.outputs.tools }}
-        run: docker run --rm --volume "$PWD:/workspace" "$CI_TOOLS" npm run lint
-
-      - name: Type check
-        env:
-          CI_TOOLS: ${{ steps.ci-images.outputs.tools }}
-        run: docker run --rm --volume "$PWD:/workspace" "$CI_TOOLS" npm run typecheck
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+        run: |
+          docker logout ghcr.io || true
+          rm -rf "$DOCKER_CONFIG"
 
       - name: Validate deployment configuration
         run: |
@@ -103,6 +171,50 @@ jobs:
             -i deploy/proxmox/inventory.example.yml deploy/proxmox/provision.yml --syntax-check
           docker run --rm --volume "$PWD:/workspace" "$CI_TOOLS" ansible-playbook \
             -i deploy/proxmox/inventory.example.yml deploy/proxmox/guests.yml --syntax-check
+
+  build:
+    name: Build and test
+    needs: changes
+    if: needs.changes.outputs.ui != 'none'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      preview-artifact: ${{ steps.upload_image_ref.outcome == 'success' && format('image-ref-{0}', github.run_id) || steps.upload_tested_image.outcome == 'success' && format('image-{0}', github.run_id) || '' }}
+    permissions:
+      contents: read
+      # Publish tested main images and separate same-repository PR preview images.
+      packages: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The prebuilt images are private: unauthenticated pulls fail, and both
+      # images would be rebuilt (~2 minutes). Credentials stay in a job-local file.
+      - name: Sign in to read prebuilt CI images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin \
+            || echo "::notice::Could not sign in to GHCR; CI images are built locally on a cache miss."
+
+      - name: Prepare prebuilt CI images
+        id: ci-images
+        uses: ./.github/actions/ci-images
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+        with:
+          dependencies: 'true'
+
+      - name: Sign out of the image registry
+        if: always()
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+        run: |
+          docker logout ghcr.io || true
+          rm -rf "$DOCKER_CONFIG"
 
       - name: Build production image
         env:
@@ -133,13 +245,25 @@ jobs:
           exit 1
 
       - name: Test production image
+        shell: bash
         run: |
+          # Projects and specs chosen by the changes job; empty runs everything.
+          mapfile -t selected < <(jq -r '.[]' <<< "$UI_ARGS")
+          started=$SECONDS
           docker run --rm --init --network host --ipc host \
             --volume "$PWD:/workspace" --env PLAYWRIGHT_BASE_URL \
-            "$CI_TOOLS" npm run test:e2e
+            "$CI_TOOLS" npm run test:e2e -- "${selected[@]}"
+          elapsed=$((SECONDS - started))
+          printf '### Browser tests\n`%s` took %ss (soft budget %ss)\n' \
+            "${selected[*]:-all projects}" "$elapsed" "$UI_BUDGET_SECONDS" >> "$GITHUB_STEP_SUMMARY"
+          if (( elapsed > UI_BUDGET_SECONDS )); then
+            echo "::warning::Browser tests took ${elapsed}s, over the ${UI_BUDGET_SECONDS}s soft budget. See docs/ci-cd.md."
+          fi
         env:
           CI_TOOLS: ${{ steps.ci-images.outputs.tools }}
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
+          UI_ARGS: ${{ needs.changes.outputs.ui-args }}
+          UI_BUDGET_SECONDS: ${{ needs.changes.outputs.ui == 'all' && '240' || '150' }}
 
       - name: Publish tested main image
         id: main-image
@@ -246,24 +370,41 @@ jobs:
 
   checks:
     name: checks
-    needs: [changes, build]
+    needs: [changes, static, unit, deploy, build]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require successful checks or a documentation-only skip
+      - name: Require every selected job to pass and every other job to be skipped
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
-          BUILD_REQUIRED: ${{ needs.changes.outputs.build }}
+          STATIC_SELECTED: ${{ needs.changes.outputs.static }}
+          STATIC_RESULT: ${{ needs.static.result }}
+          UNIT_SELECTED: ${{ needs.changes.outputs.unit }}
+          UNIT_RESULT: ${{ needs.unit.result }}
+          DEPLOY_SELECTED: ${{ needs.changes.outputs.deploy }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          UI_LEVEL: ${{ needs.changes.outputs.ui }}
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
-          test "$CHANGES_RESULT" = success
-          if [ "$BUILD_REQUIRED" = true ]; then
-            test "$BUILD_RESULT" = success
-          else
-            test "$BUILD_REQUIRED" = false
-            test "$BUILD_RESULT" = skipped
-          fi
+          require() {
+            if [[ "$2" == true && "$3" == success ]] || [[ "$2" == false && "$3" == skipped ]]; then
+              echo "$1: selected=$2, result=$3"
+            else
+              echo "::error::$1: selected=${2:-unknown}, result=${3:-unknown}"
+              return 1
+            fi
+          }
+          require "Detect relevant changes" true "$CHANGES_RESULT"
+          require "Lint and type check" "$STATIC_SELECTED" "$STATIC_RESULT"
+          require "Unit tests" "$UNIT_SELECTED" "$UNIT_RESULT"
+          require "Deployment configuration" "$DEPLOY_SELECTED" "$DEPLOY_RESULT"
+          case "$UI_LEVEL" in
+            none) build=false ;;
+            smoke|chromium|all) build=true ;;
+            *) build=invalid ;;
+          esac
+          require "Build and test" "$build" "$BUILD_RESULT"
 
   preview:
     name: PR preview

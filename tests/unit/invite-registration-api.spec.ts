@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { POST as register } from "../app/api/invite/[token]/register/route";
-import { POST as setPassword } from "../app/api/account/password/route";
-import { resetRateLimits } from "../lib/rate-limit";
+import { POST as register } from "../../app/api/invite/[token]/register/route";
+import { POST as setPassword } from "../../app/api/account/password/route";
+import { resetRateLimits } from "../../lib/rate-limit";
 
 test.describe.configure({ mode: "serial" });
 
@@ -26,7 +26,7 @@ let logs: string[];
 let originalLog: typeof console.info;
 let originalError: typeof console.error;
 
-test.beforeEach(() => {
+function mock() {
   previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
   Object.assign(process.env, env);
   resetRateLimits();
@@ -67,15 +67,29 @@ test.beforeEach(() => {
     }
     throw new Error(`Unexpected upstream: ${method} ${url}`);
   };
-});
+}
 
-test.afterEach(() => {
+function restore() {
   globalThis.fetch = originalFetch;
   console.info = originalLog;
   console.error = originalError;
   for (const name of Object.keys(env)) {
     if (previous[name] === undefined) delete process.env[name];
     else process.env[name] = previous[name];
+  }
+}
+
+test.beforeEach(mock);
+test.afterEach(restore);
+// The first call into a route loads and compiles its code paths (~50 ms); pay
+// for that once per worker here, where it does not count towards a test's budget.
+test.beforeAll(async () => {
+  mock();
+  try {
+    await registration();
+    await passwordRequest({ userId: "00000000-0000-4000-8000-000000000000", password: "correct horse" });
+  } finally {
+    restore();
   }
 });
 
@@ -153,7 +167,9 @@ test("expired links, taken usernames, and failed joins leave no account behind",
   }
 });
 
-test("limits attempts per connecting address and needs the service role", async () => {
+test("limits attempts per connecting address and needs the service role", {
+  annotation: { type: "budget", description: "40ms: drives the real 30-attempt limit through the route" },
+}, async () => {
   createStatus = 422;
   for (let attempt = 0; attempt < 30; attempt++) expect((await registration()).status).toBe(409);
   expect((await registration()).status).toBe(429);
