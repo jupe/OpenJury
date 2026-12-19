@@ -13,7 +13,7 @@ const sha = "a".repeat(40);
 const context = { repo, serverUrl: "https://github.com", runId: 123 };
 const core = { info() {}, warning() {} };
 // These tests run real workflow shell steps in bash, with docker stubbed out.
-const shell = { annotation: { type: "budget", description: "150ms: runs a workflow step in a bash child process" } };
+const shell = { annotation: { type: "budget", description: "50ms: runs a workflow step in a bash child process" } };
 
 for (const [cacheHit, dependencies, rebuild, pulls, builds] of [
   ["true", "true", "false", 2, 0],

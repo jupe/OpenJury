@@ -92,10 +92,10 @@ test.beforeAll(async ({ database }) => {
   });
 });
 
-test("subscriptions belong to their owner, are capped at five, and accept only push-service endpoints", async ({ db }) => {
+test("members manage only their own subscriptions and cannot read the delivery queue", async ({ db }) => {
   await seed(db);
   await save(db);
-  await save(db, "https://fcm.googleapis.com/wp/second");
+  await save(db, "https://fcm.googleapis.com/wp/second", auth, false);
   await db.query("select public.delete_my_push_subscription($1)", ["https://fcm.googleapis.com/wp/second"]);
   for (const sql of ["select * from public.web_push_subscriptions", "select * from public.claim_competition_push($1)",
     "select * from public.pending_competition_push_dispatch()", "select public.authorize_competition_push($1)",
@@ -105,13 +105,24 @@ test("subscriptions belong to their owner, are capped at five, and accept only p
   await db.as(outsider);
   await expect(save(db, endpoint, auth, false)).rejects.toThrow("Endpoint unavailable");
   await db.query("select public.delete_my_push_subscription($1)", [endpoint]);
-  for (let i = 2; i <= 5; i++) await save(db, `https://web.push.apple.com/${i}`);
-  await expect(save(db, "https://web.push.apple.com/6")).rejects.toThrow("Subscription limit");
-  await save(db);
+  expect(await subscriptions(db)).toBe(1);
+});
+
+test("a member keeps at most five subscriptions, and may refresh an existing one", async ({ db }) => {
+  await seed(db);
+  await db.as(member);
+  for (let i = 1; i <= 5; i++) await save(db, `https://web.push.apple.com/${i}`, auth, false);
+  await expect(save(db, "https://web.push.apple.com/6", auth, false)).rejects.toThrow("Subscription limit");
+  await save(db, "https://web.push.apple.com/1", refreshedAuth, false);
+});
+
+test("only push-service endpoints are accepted", async ({ db }) => {
+  await seed(db);
+  await db.as(member);
   for (const url of ["https://evil.test/x", "https://web.push.apple.com:8443/x", "https://user@web.push.apple.com/x", "https://push.apple.com/x",
     "https://fcm.googleapis.com.evil.test/fcm/send/x", "https://fcm.googleapis.com:8443/fcm/send/x",
     "https://user@fcm.googleapis.com/wp/x", "https://fcm.googleapis.com/other/x", "https://fcm.googleapis.com/wp/"]) {
-    await expect(save(db, url)).rejects.toThrow("Invalid subscription");
+    await expect(save(db, url, auth, false)).rejects.toThrow("Invalid subscription");
   }
 });
 

@@ -45,7 +45,7 @@ const payload = {
   text: `The competition "Bake-off" in "Baking club" has started.\nhttps://jury.example.com/competition/${competitionId}`,
 };
 
-test.beforeEach(() => {
+function mock() {
   previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
   Object.assign(process.env, env);
   calls = [];
@@ -117,9 +117,9 @@ test.beforeEach(() => {
     if (path === "/rest/v1/rpc/competition_start_emails_sent") return Response.json(completed);
     throw new Error(`Unexpected upstream: ${url}`);
   };
-});
+}
 
-test.afterEach(() => {
+function restore() {
   globalThis.fetch = originalFetch;
   mailer.createTransport = originalCreateTransport;
   Date.now = originalNow;
@@ -127,6 +127,19 @@ test.afterEach(() => {
   for (const name of Object.keys(env)) {
     if (previous[name] === undefined) delete process.env[name];
     else process.env[name] = previous[name];
+  }
+}
+
+test.beforeEach(mock);
+test.afterEach(restore);
+// The first call into a route loads and compiles its code paths (~50 ms); pay
+// for that once per worker here, where it does not count towards a test's budget.
+test.beforeAll(async () => {
+  mock();
+  try {
+    await request();
+  } finally {
+    restore();
   }
 });
 

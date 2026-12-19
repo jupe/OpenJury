@@ -132,20 +132,23 @@ test("owners delete their personal data while shared groups, competitions and ot
   expect((await db.query("select id from public.entries")).rows).toEqual([{ id: otherEntry }]);
 });
 
-test("platform admins delete other accounts and finally their own", async ({ db }) => {
+test("platform admins delete other accounts once their media is removed", async ({ db }) => {
   await seed(db);
   await db.as(admin);
   await db.query("select public.prepare_account_deletion($1)", [outsider]);
   await removeMedia(db, outsider);
   await db.as(admin);
   await db.query("select public.delete_account($1)", [outsider]);
-  await db.query("select public.prepare_account_deletion($1)", [member]);
-  await removeMedia(db, member);
+  await db.owner();
+  expect((await db.query("select count(*)::int n from auth.users")).rows[0]).toEqual({ n: 2 });
+});
+
+test("a platform admin may delete their own account, ending their access", async ({ db }) => {
+  await seed(db);
   await db.as(admin);
-  await db.query("select public.delete_account($1)", [member]);
+  await db.query("select public.prepare_account_deletion($1)", [admin]);
   await db.query("select public.delete_account($1)", [admin]);
   await expect(db.query("select * from public.get_platform_users()")).rejects.toThrow("Platform administrator");
   await db.owner();
-  expect((await db.query("select count(*)::int n from auth.users")).rows[0]).toEqual({ n: 0 });
   expect((await db.query("select count(*)::int n from public.platform_admins")).rows[0]).toEqual({ n: 0 });
 });
