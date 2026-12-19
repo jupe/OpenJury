@@ -193,6 +193,25 @@ Migration `12_roles_and_invites.sql` adds the [roles](architecture.md#roles):
   accounts can be invited by email too and join on their next visit (migration
   36); only addresses of current members are rejected. Repeating an invitation
   for a pending address is allowed so its email can be resent.
+- Invite links have optional controls (migration 39). `create_group_invite(group,
+  max_uses, requires_approval)` sets a join limit (1–10000, none by default) and
+  whether new members need approval; the one-argument call still works.
+  `use_group_invite(token)` joins (`joined`), queues a request (`pending`), or
+  reports an existing membership (`member`); `accept_group_invite(token)` is
+  kept for older clients and follows the same rules. Joining locks the link
+  row, so concurrent joins cannot pass the limit. A use is counted only when
+  someone becomes a new member, directly or when an admin approves them;
+  members and waiting requests do not count. A full link stops admitting
+  people and taking requests, but waiting requests stay and admins may still
+  approve them. New username accounts registered through an approval link wait
+  the same way. `group_join_requests` holds waiting requests: admins list them
+  with `get_group_join_requests()` and decide with
+  `approve_group_join_request()` / `decline_group_join_request()`; requesters
+  see theirs with `get_my_group_join_requests()` and may
+  `withdraw_group_join_request()`. Becoming a member any other way settles a
+  request. `group_members.joined_via_invite_id` records the link each member
+  joined through, shown by `get_group_members()` and kept after the link is
+  revoked or expires, so a leaked link can be identified.
 - Platform admins add an existing account to any group directly, as member or
   admin, with `platform_admin_add_group_member()` (migration 36), without
   joining the group themselves. A pending email invitation for that address is
