@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
+import { invitePreviewText, previewLocale } from "@/lib/invite-preview";
 import { InvitePageContent } from "@/components/InviteRegistration";
 import { LocalizedText } from "@/lib/i18n";
 
@@ -28,9 +30,10 @@ async function inviteGroupName(token: string) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { token } = await params;
-  const groupName = await inviteGroupName(token);
-  const title = groupName ? `Join ${groupName} on OpenJury` : "Join a group on OpenJury";
-  const description = "Open the link to join the group and take part in its competitions.";
+  const [groupName, requestHeaders] = await Promise.all([inviteGroupName(token), headers()]);
+  const text = invitePreviewText[previewLocale(requestHeaders.get("accept-language"))];
+  const title = groupName ? text.named(groupName) : text.unnamed;
+  const description = text.description;
   return {
     title,
     description,

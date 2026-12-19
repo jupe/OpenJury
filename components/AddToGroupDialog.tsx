@@ -10,6 +10,11 @@ import { accountLabel } from "@/lib/usernames";
 
 type GroupOption = { id: string; name: string };
 
+function filterGroups(groups: GroupOption[], search: string) {
+  const query = search.trim().toLocaleLowerCase();
+  return query ? groups.filter((group) => group.name.toLocaleLowerCase().includes(query)) : groups;
+}
+
 /** Lets a platform admin add an existing account to any group it is not in yet. */
 export default function AddToGroupDialog({ account, onCancel, onAdded }: {
   account: { id: string; email: string | null; display_name: string | null; groups: { id: string }[] };
@@ -23,6 +28,7 @@ export default function AddToGroupDialog({ account, onCancel, onAdded }: {
   const [groups, setGroups] = useState<GroupOption[] | null>(null);
   const [groupId, setGroupId] = useState("");
   const [role, setRole] = useState<"member" | "admin">("member");
+  const [search, setSearch] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
@@ -79,12 +85,25 @@ export default function AddToGroupDialog({ account, onCancel, onAdded }: {
         {!groups && !error && <p role="status">{t("Loading groups…")}</p>}
         {groups && (groups.length ? <>
           <label className="block">
+            <span className="font-medium">{t("Search groups")}</span>
+            <input type="search" value={search} disabled={pending} autoComplete="off"
+              onChange={(event) => {
+                const value = event.target.value;
+                setSearch(value);
+                // Keep a visible group selected while the list narrows.
+                const visible = filterGroups(groups, value);
+                if (!visible.some((group) => group.id === groupId)) setGroupId(visible[0]?.id ?? "");
+              }}
+              className="mt-1 block min-h-12 w-full rounded border border-slate-300 p-2" />
+          </label>
+          <label className="block">
             <span className="font-medium">{t("Group")}</span>
-            <select value={groupId} onChange={(event) => setGroupId(event.target.value)} disabled={pending}
+            <select value={groupId} onChange={(event) => setGroupId(event.target.value)} disabled={pending || !filterGroups(groups, search).length}
               className="mt-1 block min-h-12 w-full rounded border border-slate-300 p-2">
-              {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+              {filterGroups(groups, search).map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
             </select>
           </label>
+          {!filterGroups(groups, search).length && <p role="status">{t("No groups match your search.")}</p>}
           <fieldset>
             <legend className="font-medium">{t("Role")}</legend>
             <div className="mt-1 flex flex-wrap gap-4">

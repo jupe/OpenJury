@@ -14,6 +14,7 @@ import SocialProviderIcon from "@/components/SocialProviderIcon";
 import { useLocale } from "@/lib/i18n";
 import { removeDevicePush } from "@/lib/push-client";
 import { accountLabel, isValidUsername, normalizeUsername, usernameEmail } from "@/lib/usernames";
+import { readLastSignIn, rememberSignIn, type LastSignIn } from "@/lib/sign-in-memory";
 
 // Supabase Auth refuses a new sign-in email to the same address for 60 seconds
 // (GOTRUE_SMTP_MAX_FREQUENCY), and each new link invalidates the previous one.
@@ -66,6 +67,9 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
   const [usernamePassword, setUsernamePassword] = useState("");
+  const [lastSignIn, setLastSignIn] = useState<LastSignIn | null>(null);
+  // Null until the visitor opens or closes the username section themselves.
+  const [usernameToggled, setUsernameToggled] = useState<boolean | null>(null);
   const [code, setCode] = useState("");
   const [verifyingCode, setVerifyingCode] = useState(false);
   const [pending, setPending] = useState(false);
@@ -108,6 +112,10 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
   }, [client, session, pathname]);
 
   useEffect(() => {
+    if (session && !demo && !session.access_token.startsWith("demo-")) rememberSignIn(session);
+  }, [session, demo]);
+
+  useEffect(() => {
     if (cooldown <= 0) return;
     const timer = window.setTimeout(() => setCooldown((seconds) => seconds - 1), 1000);
     return () => window.clearTimeout(timer);
@@ -123,6 +131,10 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
       if (!active) return;
       const hash = new URLSearchParams(window.location.hash.slice(1));
       const query = new URLSearchParams(window.location.search);
+      // Read after hydration: the server cannot know what this device remembers.
+      const remembered = readLastSignIn();
+      setLastSignIn(remembered);
+      if (remembered?.method === "username") setUsername((current) => current || remembered.username);
       const invitedEmail = hash.get("email");
       if (invitedEmail) {
         setEmail(invitedEmail);
@@ -411,6 +423,9 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
                   <Button key={provider.id} variant="secondary" className="relative w-full px-12" disabled={pending} onClick={() => signInWithProvider(provider)}>
                     <span className="absolute left-4"><SocialProviderIcon provider={provider.id} /></span>
                     <span>{t("Sign in with {provider}", { provider: provider.name })}</span>
+                    {lastSignIn?.method === "provider" && lastSignIn.provider === provider.id && (
+                      <span className="absolute right-4 text-xs font-normal text-slate-500">{t("Last used")}</span>
+                    )}
                   </Button>
                 ))}
               </div>
@@ -438,7 +453,9 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
             <Button type="submit" disabled={pending || !email.trim() || !code.trim()}>{t(verifyingCode ? "Signing in…" : "Sign in with code")}</Button>
           </form>}
           {!demo && (
-            <details className="group mt-6 border-t border-slate-200 pt-2">
+            <details className="group mt-6 border-t border-slate-200 pt-2"
+              open={usernameToggled ?? (appMode || lastSignIn?.method === "username")}
+              onToggle={(event) => setUsernameToggled(event.currentTarget.open)}>
               <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 font-semibold text-slate-900 [&::-webkit-details-marker]:hidden">
                 {t("Sign in with username")}
                 <svg aria-hidden viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-5 text-slate-500 transition-transform group-open:rotate-180">

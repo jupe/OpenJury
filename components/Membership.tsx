@@ -12,6 +12,7 @@ import Card from "@/components/Card";
 import IconButton, { Icon, IconLink } from "@/components/IconButton";
 import { statusLabel } from "@/components/CompetitionStatus";
 import { accountLabel } from "@/lib/usernames";
+import { usePlatformAdminStatus } from "@/components/PlatformAdmin";
 
 // Sign-in links always return to /dashboard, so an invite opened while signed
 // out is remembered here and resumed from the dashboard.
@@ -129,12 +130,13 @@ export function InviteAcceptance({ token }: { token: string }) {
 }
 
 type Member = { user_id: string; email: string; display_name?: string; role: "admin" | "member" };
-type EmailInvite = { email: string; created_at: string };
+type EmailInvite = { email: string; created_at: string; registered?: boolean };
 type InviteLink = { id: string; token: string; created_at: string; expires_at: string };
 
-export function GroupMembers({ groupId }: { groupId: string }) {
+export function GroupMembers({ groupId, groupName }: { groupId: string; groupName?: string }) {
   const { t, formatDateTime } = useLocale();
   const { client, session } = useAuth();
+  const platformAdmin = usePlatformAdminStatus() === "authorized";
   const [members, setMembers] = useState<Member[]>([]);
   const [emailInvites, setEmailInvites] = useState<EmailInvite[]>([]);
   const [links, setLinks] = useState<InviteLink[]>([]);
@@ -248,7 +250,7 @@ export function GroupMembers({ groupId }: { groupId: string }) {
 
   async function share(link: InviteLink) {
     const url = inviteUrl(link.token);
-    const text = t("Join our group on OpenJury:");
+    const text = groupName ? t("Join {group} on OpenJury:", { group: groupName }) : t("Join our group on OpenJury:");
     try {
       if (navigator.share) {
         await navigator.share({ title: "OpenJury", text, url });
@@ -329,7 +331,7 @@ export function GroupMembers({ groupId }: { groupId: string }) {
                   <Icon name="pending" />
                 </span>
               </td>
-              <td className="break-all py-1 pr-2 text-slate-500">{pending.email} · {t("waiting to sign in")}</td>
+              <td className="break-all py-1 pr-2 text-slate-500">{pending.email} · {t(pending.registered ? "joins on next visit" : "waiting to sign in")}</td>
               <td className="py-1">
                 <div className="flex justify-end">
                   {!session.access_token.startsWith("demo-") && <IconButton icon="retry" disabled={!!working} aria-label={t("Resend invite to {email}", { email: pending.email })} onClick={() => void sendAndReportInvitation(pending.email, pending.email)} />}
@@ -342,6 +344,7 @@ export function GroupMembers({ groupId }: { groupId: string }) {
         </tbody>
       </table>
 
+      {platformAdmin && <AddExistingMember groupId={groupId} onAdded={refresh} />}
       <details className="group border-t border-slate-200 pt-2">
         <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 font-semibold text-slate-900 [&::-webkit-details-marker]:hidden">
           {t("Invite people")}
@@ -601,5 +604,84 @@ export function CompetitionRole({
       )}
       {error && <p role="alert">{error}</p>}
     </Card>
+  );
+}
+
+type FoundAccount = { user_id: string; display_name: string | null; email: string | null; is_member: boolean };
+
+/** Platform admins add an existing account by its exact username or email. */
+function AddExistingMember({ groupId, onAdded }: { groupId: string; onAdded: () => void }) {
+  const { t } = useLocale();
+  const { client } = useAuth();
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<FoundAccount | null | undefined>(undefined);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [added, setAdded] = useState("");
+
+  async function find(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !query.trim()) return;
+    setPending(true);
+    setError("");
+    setAdded("");
+    try {
+      const { data, error: findError } = await client.rpc("find_account_for_group", { p_group_id: groupId, p_query: query.trim() });
+      if (findError) throw findError;
+      setFound(((data || []) as FoundAccount[])[0] ?? null);
+    } catch (failure) {
+      setFound(undefined);
+      setError(t("Unable to find the account: {error}", { error: t(failureMessage(failure)) }));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function add(account: FoundAccount) {
+    if (pending) return;
+    setPending(true);
+    setError("");
+    try {
+      const { error: addError } = await client.rpc("platform_admin_add_group_member", { p_group_id: groupId, p_user_id: account.user_id });
+      if (addError) throw addError;
+      setAdded(t("{name} was added to the group.", { name: account.display_name || accountLabel(account.email) }));
+      setFound(undefined);
+      setQuery("");
+      onAdded();
+    } catch (failure) {
+      setError(t("Unable to add to group: {error}", { error: t(failureMessage(failure)) }));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2 border-t border-slate-200 pt-4">
+      <h3 className="font-semibold text-slate-900">{t("Add an existing account")}</h3>
+      <form onSubmit={find} aria-busy={pending} className="flex items-center gap-1">
+        <input type="text" autoCapitalize="none" spellCheck={false} maxLength={320} aria-label={t("Username or email")}
+          aria-describedby="add-existing-hint" placeholder={t("@username or email")} value={query} disabled={pending}
+          onChange={(event) => { setQuery(event.target.value); setFound(undefined); setAdded(""); }}
+          className="block min-h-12 min-w-0 flex-1 rounded border border-slate-300 p-2" />
+        <Button type="submit" variant="secondary" disabled={pending || !query.trim()}>{t("Find")}</Button>
+      </form>
+      <p id="add-existing-hint" className="text-xs text-slate-500">{t("Platform admin: enter an exact username or email. They join right away, without an invitation.")}</p>
+      {found === null && <p role="status">{t("No account matches exactly.")}</p>}
+      {found && (
+        <div className="flex items-center gap-2">
+          <p className="min-w-0 flex-1 break-words">
+            {found.display_name && <span className="block font-semibold text-slate-900">{found.display_name}</span>}
+            <span className="block text-sm text-slate-500">{accountLabel(found.email)}</span>
+          </p>
+          {found.is_member ? <span className="text-sm">{t("Already a member")}</span> : (
+            <IconButton icon="invite" tone="primary" disabled={pending}
+              aria-label={t("Add {name} to the group", { name: found.display_name || accountLabel(found.email) })}
+              onClick={() => void add(found)} />
+          )}
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {added && <p role="status">{added}</p>}
+    </div>
   );
 }
