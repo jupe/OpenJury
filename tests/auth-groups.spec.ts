@@ -3076,10 +3076,7 @@ test("people without an account create a username account from an invite link an
     return route.fulfill({ json: { registered: true, groupId } });
   });
   const signIns: unknown[] = [];
-  await page.route(`${supabaseURL}/auth/v1/token**`, (route) => {
-    signIns.push(route.request().postDataJSON());
-    return route.fulfill({ json: session(userId, "robin@users.openjury.invalid") });
-  });
+  await routeUsernameSignIn(page, signIns);
 
   await page.goto(`/invite/${token}`);
   await expect(page.getByRole("heading", { name: "Join Baking club" })).toBeVisible();
@@ -3104,7 +3101,8 @@ test("people without an account create a username account from an invite link an
     { username: "robin", password: "correct horse", displayName: "Robin Park" },
     { username: "robin", password: "correct horse", displayName: "Robin Park" },
   ]);
-  expect(signIns).toEqual([expect.objectContaining({ email: "robin@users.openjury.invalid", password: "correct horse" })]);
+  // Signed in through the server, which resolves the username.
+  expect(signIns).toEqual([{ username: "robin", password: "correct horse" }]);
   expect(await page.evaluate(() => localStorage.getItem("openjury:pending-invite"))).toBeNull();
   // A one-time tip explains how to keep using OpenJury as an app.
   const tip = page.getByRole("heading", { name: "Use OpenJury as an app" });
@@ -3134,11 +3132,30 @@ test("expired invite links offer no account creation", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Create account and join" })).toHaveCount(0);
 });
 
-test("username accounts sign in with username and password and are shown by username", async ({ page }) => {
+/** A token supabase-js accepts in setSession: only its payload is read in the browser. */
+function fakeJwt(user: string, appMetadata: Record<string, unknown> = {}) {
+  const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return [part({ alg: "HS256", typ: "JWT" }),
+    part({ sub: user, aud: "authenticated", role: "authenticated", exp: Math.floor(Date.now() / 1000) + 3600, app_metadata: appMetadata }),
+    Buffer.from("test-signature").toString("base64url")].join(".");
+}
+
+async function routeUsernameSignIn(page: Page, requests: unknown[], user: Record<string, unknown> = {}) {
+  const account = { ...session(userId, "robin@users.openjury.invalid").user, user_metadata: { username: "robin" }, ...user };
+  await page.route("**/api/auth/username-sign-in", (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { access_token: fakeJwt(userId), refresh_token: "username-refresh" } });
+  });
+  await page.route(`${supabaseURL}/auth/v1/user`, (route) => route.fulfill({ json: account }));
+}
+
+test("username accounts sign in through the server and are shown by username", async ({ page }) => {
   await configure(page, false);
-  let body: Record<string, unknown> | undefined;
+  const requests: unknown[] = [];
+  const directSignIns: unknown[] = [];
+  await routeUsernameSignIn(page, requests);
   await page.route(`${supabaseURL}/auth/v1/token**`, (route) => {
-    body = route.request().postDataJSON();
+    directSignIns.push(route.request().postDataJSON());
     return route.fulfill({ json: session(userId, "robin@users.openjury.invalid") });
   });
   await page.goto("/dashboard");
@@ -3147,7 +3164,9 @@ test("username accounts sign in with username and password and are shown by user
   await page.getByLabel("Password", { exact: true }).fill("correct horse");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Account (@robin)" })).toBeVisible();
-  expect(body).toMatchObject({ email: "robin@users.openjury.invalid", password: "correct horse" });
+  expect(requests).toEqual([{ username: "robin", password: "correct horse" }]);
+  // The browser never signs in with an address it would have to know.
+  expect(directSignIns).toEqual([]);
 
   // Next time this device opens the username form, prefilled, and keeps no password.
   expect(await page.evaluate(() => localStorage.getItem("openjury:last-sign-in"))).toBe('{"method":"username","username":"robin"}');
@@ -3170,6 +3189,103 @@ test("the web sign-in keeps the username form closed until used, and marks the l
   await page.goto("/dashboard");
   await expect(page.getByRole("button", { name: /Sign in with GitHub/ })).toContainText("Last used");
   await expect(page.getByRole("textbox", { name: "Username" })).toBeHidden();
+});
+
+test("username sign-in reports failures and falls back without server configuration", async ({ page }) => {
+  await configure(page, false);
+  let configured = true;
+  await page.route("**/api/auth/username-sign-in", (route) => configured
+    ? route.fulfill({ status: 400, json: { error: "Invalid login credentials" } })
+    : route.fulfill({ status: 503, json: { error: "Username sign-in is not configured" } }));
+  let direct: Record<string, unknown> | undefined;
+  await page.route(`${supabaseURL}/auth/v1/token**`, (route) => {
+    direct = route.request().postDataJSON();
+    return route.fulfill({ json: session(userId, "robin@users.openjury.invalid") });
+  });
+  await page.goto("/dashboard");
+  await page.getByText("Sign in with username").click();
+  await page.getByRole("textbox", { name: "Username" }).fill("robin");
+  await page.getByLabel("Password", { exact: true }).fill("wrong password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByText("Unable to sign in: Invalid login credentials")).toBeVisible();
+  configured = false;
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Account (@robin)" })).toBeVisible();
+  expect(direct).toMatchObject({ email: "robin@users.openjury.invalid", password: "wrong password" });
+});
+
+test("an admin-set password must be replaced before using the app @mobile", async ({ page }) => {
+  await configure(page, false);
+  const flagged = { ...session(userId, "robin@users.openjury.invalid"), access_token: fakeJwt(userId, { must_change_password: true }) };
+  flagged.user = { ...flagged.user, app_metadata: { must_change_password: true } } as typeof flagged.user;
+  await page.addInitScript((value) => localStorage.setItem("sb-foundation-auth-token", JSON.stringify(value)), flagged);
+  let changed = false;
+  const changes: unknown[] = [];
+  await page.route("**/api/account/password/required", (route) => {
+    changes.push(route.request().postDataJSON());
+    expect(route.request().headers().authorization).toBe(["Bearer", flagged.access_token].join(" "));
+    changed = true;
+    return route.fulfill({ json: { updated: true } });
+  });
+  await page.route(`${supabaseURL}/auth/v1/token**`, (route) => route.fulfill({
+    json: { ...session(userId, "robin@users.openjury.invalid"), access_token: fakeJwt(userId) },
+  }));
+  await page.route(`${supabaseURL}/auth/v1/user`, (route) => route.fulfill({
+    json: { ...flagged.user, app_metadata: { must_change_password: !changed } },
+  }));
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
+  // Nothing of the app is reachable until then.
+  await expect(page.getByText("Baking club")).toHaveCount(0);
+  await page.getByLabel("New password", { exact: true }).fill("my own secret");
+  await page.getByLabel("Repeat new password").fill("my own secret");
+  await page.getByRole("button", { name: "Save new password" }).click();
+  await expect(page.getByRole("heading", { name: "Choose a new password" })).toHaveCount(0);
+  await expect(page.getByText("Baking club").first()).toBeVisible();
+  expect(changes).toEqual([{ password: "my own secret" }]);
+});
+
+test("username accounts add a verified email in Profile and keep their username", async ({ page }) => {
+  await configure(page, false);
+  const reserved = { ...session(userId, "robin@users.openjury.invalid") };
+  reserved.user = { ...reserved.user, user_metadata: { username: "robin", display_name: "Robin Park" } } as typeof reserved.user;
+  await page.addInitScript((value) => localStorage.setItem("sb-foundation-auth-token", JSON.stringify(value)), reserved);
+  let email = "robin@users.openjury.invalid";
+  const requests: Array<{ method: string; body: unknown }> = [];
+  await page.route("**/api/account/email", (route) => {
+    const method = route.request().method();
+    requests.push({ method, body: route.request().postDataJSON() });
+    if (method === "POST") return route.fulfill({ json: { sent: true } });
+    const { code } = route.request().postDataJSON();
+    if (code !== "246810") return route.fulfill({ status: 400, json: { error: "The code is not correct." } });
+    email = "robin@example.com";
+    return route.fulfill({ json: { updated: true, email } });
+  });
+  await page.route(`${supabaseURL}/auth/v1/user`, (route) => route.fulfill({ json: { ...reserved.user, email } }));
+  await page.route(`${supabaseURL}/auth/v1/token**`, (route) => route.fulfill({
+    json: { ...reserved, user: { ...reserved.user, email: "robin@example.com" } },
+  }));
+  await page.goto("/profile");
+  const details = page.getByRole("definition");
+  await expect(details.filter({ hasText: "robin" }).first()).toBeVisible();
+  await expect(page.getByText("Not added")).toBeVisible();
+  await expect(page.getByText("robin@users.openjury.invalid")).toHaveCount(0);
+  await page.getByRole("textbox", { name: "Email address" }).fill("Robin@Example.com");
+  await page.getByRole("button", { name: "Send code" }).click();
+  await expect(page.getByText("We sent a code to robin@example.com.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Confirmation code" }).fill("111111");
+  await page.getByRole("button", { name: "Confirm email" }).click();
+  await expect(page.getByText("The code is not correct.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Confirmation code" }).fill("246810");
+  await page.getByRole("button", { name: "Confirm email" }).click();
+  await expect(page.getByText("robin@example.com", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send code" })).toHaveCount(0);
+  await expect(page.getByText("Username", { exact: true })).toBeVisible();
+  expect(requests).toEqual([
+    { method: "POST", body: { email: "Robin@Example.com" } },
+    { method: "PUT", body: { code: "111111" } },
+    { method: "PUT", body: { code: "246810" } },
+  ]);
 });
 
 test("invite links can be shared and show when they expire", async ({ page }) => {

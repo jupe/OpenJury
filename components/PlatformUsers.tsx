@@ -18,6 +18,7 @@ type PlatformUser = {
   created_at: string;
   last_active_at: string | null;
   groups: { id: string; name: string; role: "admin" | "member" }[];
+  username?: string | null;
 };
 
 const pageSize = 100;
@@ -101,6 +102,7 @@ export default function PlatformUsers() {
                 <td className="break-words py-3 pr-2">
                   {user.display_name && <p className="font-semibold text-slate-900">{user.display_name}</p>}
                   <p>{accountLabel(user.email) || t("No email address")}</p>
+                  {user.username && !usernameFromEmail(user.email) && <p className="text-sm text-slate-500">@{user.username}</p>}
                   <dl className="mt-2 space-y-1 text-sm">
                     <div><dt className="inline font-medium">{t("Created")}: </dt><dd className="inline"><time dateTime={user.created_at}>{formatDateTime(user.created_at)}</time></dd></div>
                     <div><dt className="inline font-medium">{t("Last active")}: </dt><dd className="inline">{user.last_active_at ? <time dateTime={user.last_active_at}>{formatDateTime(user.last_active_at)}</time> : t("No activity recorded")}</dd></div>
@@ -114,7 +116,7 @@ export default function PlatformUsers() {
                   <IconButton icon="invite"
                     aria-label={t("Add {name} to a group", { name: user.display_name || accountLabel(user.email) || t("Unnamed account") })}
                     onClick={() => setAdding(user)} />
-                  {usernameFromEmail(user.email) && !demo && <IconButton icon="key"
+                  {(user.username || usernameFromEmail(user.email)) && !demo && <IconButton icon="key"
                     aria-label={t("Set a new password for {name}", { name: user.display_name || accountLabel(user.email) })}
                     onClick={() => setResetting(user)} />}
                   <IconButton icon="remove" tone="danger" disabled={demo}

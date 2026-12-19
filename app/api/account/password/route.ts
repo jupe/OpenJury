@@ -1,10 +1,11 @@
-import { passwordProblem, usernameFromEmail } from "@/lib/usernames";
+import { passwordProblem } from "@/lib/usernames";
 import { backendConfiguration, bearer, boundedBody, json, pushClient, uuidPattern } from "@/lib/web-push";
 
 export const runtime = "nodejs";
 
-// Username accounts have no email to recover a password with, so a platform
-// admin sets a new one and passes it on. Email accounts recover by email.
+// Username accounts may have no email to recover a password with, so a
+// platform admin sets a temporary one and passes it on; the owner must replace
+// it when they next sign in. Email accounts recover by email.
 export async function POST(request: Request) {
   const token = bearer(request);
   if (!token) return json({ error: "Authentication required" }, 401);
@@ -29,12 +30,15 @@ export async function POST(request: Request) {
     const { data: isAdmin, error: adminError } = await client.rpc("is_platform_admin");
     if (adminError || isAdmin !== true) return json({ error: "Platform administrator access required" }, 403);
     const admin = pushClient(config.url, config.serviceKey!);
-    const { data: target, error: targetError } = await admin.auth.admin.getUserById(userId);
-    if (targetError || !target.user) return json({ error: "Account not found" }, 404);
-    if (!usernameFromEmail(target.user.email)) {
+    const { data: username, error: usernameError } = await admin.rpc("get_account_username", { p_user_id: userId });
+    if (usernameError) throw new Error("Lookup failed");
+    if (typeof username !== "string" || !username) {
       return json({ error: "Only username accounts get a password from an admin. Others reset it by email." }, 409);
     }
-    const { error: updateError } = await admin.auth.admin.updateUserById(userId, { password });
+    // The admin knows this password, so the owner must replace it at their next sign-in.
+    const { error: updateError } = await admin.auth.admin.updateUserById(userId, {
+      password, app_metadata: { must_change_password: true },
+    });
     if (updateError) return json({ error: "Unable to set the password. Please try again." }, 502);
     return json({ updated: true });
   } catch {

@@ -13,8 +13,10 @@ import DemoToolbar from "@/components/DemoToolbar";
 import SocialProviderIcon from "@/components/SocialProviderIcon";
 import { useLocale } from "@/lib/i18n";
 import { removeDevicePush } from "@/lib/push-client";
-import { accountLabel, isValidUsername, normalizeUsername, usernameEmail } from "@/lib/usernames";
+import { accountLabel, isValidUsername, normalizeUsername } from "@/lib/usernames";
 import { readLastSignIn, rememberSignIn, type LastSignIn } from "@/lib/sign-in-memory";
+import { signInWithUsername as requestUsernameSession } from "@/lib/username-sign-in";
+import RequiredPasswordChange from "@/components/RequiredPasswordChange";
 
 // Supabase Auth refuses a new sign-in email to the same address for 60 seconds
 // (GOTRUE_SMTP_MAX_FREQUENCY), and each new link invalidates the previous one.
@@ -316,9 +318,9 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
     setActionError("");
     setMessage("");
     try {
-      const { error } = await client.auth.signInWithPassword({ email: usernameEmail(name), password: usernamePassword });
+      const error = await requestUsernameSession(client, name, usernamePassword);
       if (!mounted.current || revision.current !== requestRevision) return;
-      if (error) setActionError(t("Unable to sign in: {error}", { error: t(error.message) }));
+      if (error) setActionError(t("Unable to sign in: {error}", { error: t(error) }));
     } catch {
       if (mounted.current && revision.current === requestRevision) setActionError(t("Unable to sign in. Please try again."));
     } finally {
@@ -406,7 +408,10 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
               accountSlot,
             )}
             {signingOut ? <p role="status">{t("Signing out…")}</p> : (
-              <div key={`${session.user.id}:${session.access_token}`} className="space-y-6">{children}</div>
+              <div key={`${session.user.id}:${session.access_token}`} className="space-y-6">
+                {!demo && session.user.app_metadata?.must_change_password === true
+                  ? <RequiredPasswordChange client={client} /> : children}
+              </div>
             )}
           </PlatformAdminProvider>
         </AuthContext.Provider>

@@ -28,7 +28,10 @@ export function ProfileSettings() {
   const [linkError, setLinkError] = useState("");
   const [deleting, setDeleting] = useState(false);
   const providers = demo ? [] : getEnabledSocialProviders();
-  const username = usernameFromEmail(session.user.email);
+  // Set when the account was created from an invite link; kept after an email is added.
+  const metadataUsername = typeof session.user.user_metadata.username === "string" ? session.user.user_metadata.username : "";
+  const username = usernameFromEmail(session.user.email) || metadataUsername;
+  const hasRealEmail = !!session.user.email && !usernameFromEmail(session.user.email);
 
   async function linkProvider(provider: SocialProvider) {
     if (linking || !providers.some(({ id }) => id === provider.id)) return;
@@ -87,9 +90,14 @@ export function ProfileSettings() {
       <Breadcrumbs items={[{ label: t("Dashboard"), href: "/dashboard" }, { label: t("Profile") }]} />
       <Card title={t("Account details")}>
         <dl>
-          <dt className="text-sm font-semibold text-slate-900">{t(username ? "Username" : "Email address")}</dt>
-          <dd className="break-all">{username || session.user.email || session.user.id}</dd>
+          {username && <>
+            <dt className="text-sm font-semibold text-slate-900">{t("Username")}</dt>
+            <dd className="mb-3 break-all">{username}</dd>
+          </>}
+          <dt className="text-sm font-semibold text-slate-900">{t("Email address")}</dt>
+          <dd className="break-all">{hasRealEmail ? session.user.email : username ? t("Not added") : session.user.id}</dd>
         </dl>
+        {username && !hasRealEmail && !demo && <AddEmail />}
         <div className="mt-4 border-t border-slate-100 pt-4">
           {editing ? (
             <form onSubmit={saveName} onKeyDown={(event) => { if (event.key === "Escape" && !saving) cancelEditing(); }} aria-busy={saving}>
@@ -202,5 +210,89 @@ function ChangePassword() {
         {saved && <p role="status">{t("Your password has been changed.")}</p>}
       </form>
     </Card>
+  );
+}
+
+/** Username accounts may add an email, for recovery and notifications, with an emailed code. */
+function AddEmail() {
+  const { t } = useLocale();
+  const { client } = useAuth();
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [sentTo, setSentTo] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function call(method: "POST" | "PUT", body: object) {
+    const { data, error: sessionError } = await client.auth.getSession();
+    if (sessionError || !data.session?.access_token) throw new Error("Authentication required");
+    const response = await fetch("/api/account/email", {
+      method,
+      headers: { Authorization: ["Bearer", data.session.access_token].join(" "), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Unable to add the email. Please try again.");
+    return result;
+  }
+
+  async function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !email.trim()) return;
+    setPending(true);
+    setError("");
+    try {
+      await call("POST", { email: email.trim() });
+      setSentTo(email.trim().toLowerCase());
+      setCode("");
+    } catch (failure) {
+      setError(t(failure instanceof Error ? failure.message : "Unable to send the code. Please try again."));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function confirm(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    setPending(true);
+    setError("");
+    try {
+      await call("PUT", { code: code.trim() });
+      // A fresh token carries the new address.
+      await client.auth.refreshSession();
+    } catch (failure) {
+      setError(t(failure instanceof Error ? failure.message : "Unable to add the email. Please try again."));
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="mt-4 border-t border-slate-100 pt-4">
+      <p className="text-sm font-semibold text-slate-900">{t("Add an email")}</p>
+      <p className="text-sm text-slate-600">{t("Optional. Lets you get email notifications and sign in with an email link. You keep signing in with your username too.")}</p>
+      {sentTo ? (
+        <form onSubmit={confirm} className="mt-2 space-y-3" aria-busy={pending}>
+          <p role="status">{t("We sent a code to {email}.", { email: sentTo })}</p>
+          <label className="block">{t("Confirmation code")}
+            <input type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} disabled={pending}
+              onChange={(event) => setCode(event.target.value)} className="mt-1 block min-h-12 w-full rounded border border-slate-300 p-2" />
+          </label>
+          <div className="flex flex-wrap gap-3">
+            <Button type="submit" disabled={pending || code.trim().length !== 6}>{t(pending ? "Saving…" : "Confirm email")}</Button>
+            <Button type="button" variant="secondary" disabled={pending} onClick={() => { setSentTo(""); setError(""); }}>{t("Use another email")}</Button>
+          </div>
+        </form>
+      ) : (
+        <form onSubmit={send} className="mt-2 space-y-3" aria-busy={pending}>
+          <label className="block">{t("Email address")}
+            <input type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} required maxLength={320} value={email} disabled={pending}
+              onChange={(event) => setEmail(event.target.value)} className="mt-1 block min-h-12 w-full rounded border border-slate-300 p-2" />
+          </label>
+          <Button type="submit" disabled={pending || !email.trim()}>{t(pending ? "Sending code…" : "Send code")}</Button>
+        </form>
+      )}
+      {error && <p role="alert" className="mt-2">{error}</p>}
+    </div>
   );
 }
