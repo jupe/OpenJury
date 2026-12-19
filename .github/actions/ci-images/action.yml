@@ -10,6 +10,11 @@ inputs:
   prepare-workspace:
     description: Link the preinstalled Node dependencies into the mounted workspace.
     default: 'true'
+  registry-token:
+    description: >-
+      Token that may read this repository's packages. The prebuilt images are
+      private: without it every pull fails and both images are rebuilt (~2 min).
+    default: ''
 outputs:
   tools:
     description: Local immutable tooling image ID.
@@ -33,8 +38,18 @@ runs:
         INCLUDE_DEPENDENCIES: ${{ inputs.dependencies }}
         REBUILD: ${{ inputs.rebuild }}
         PREPARE_WORKSPACE: ${{ inputs.prepare-workspace }}
+        REGISTRY_TOKEN: ${{ inputs.registry-token }}
       run: |
         set -euo pipefail
+        if [[ -n "${REGISTRY_TOKEN:-}" && "$REBUILD" != true ]]; then
+          # Credentials live only in this step's temporary configuration.
+          DOCKER_CONFIG="$(mktemp -d)"
+          export DOCKER_CONFIG
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
+          if ! printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "${GITHUB_ACTOR:-github-actions}" --password-stdin; then
+            echo "::notice::Could not sign in to the registry; images are built locally on a cache miss."
+          fi
+        fi
         key="$(sha256sum .nvmrc package.json package-lock.json \
           deploy/proxmox/requirements.txt Dockerfile.ci Dockerfile.ci.dockerignore \
           .github/actions/ci-images/action.yml | sha256sum | cut -d ' ' -f 1)"
