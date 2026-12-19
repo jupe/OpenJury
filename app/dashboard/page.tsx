@@ -1,6 +1,6 @@
 import AuthBoundary from "@/components/AuthBoundary";
 import { GroupList } from "@/components/Groups";
-import { ResumePendingInvite } from "@/components/Membership";
+import { MyJoinRequests, ResumePendingInvite } from "@/components/Membership";
 import { LocalizedText } from "@/lib/i18n";
 
 export default function DashboardPage() {
@@ -9,6 +9,7 @@ export default function DashboardPage() {
       <h1 className="text-3xl font-bold"><LocalizedText message="Your groups" /></h1>
       <AuthBoundary>
         <ResumePendingInvite />
+        <MyJoinRequests />
         <GroupList />
       </AuthBoundary>
     </>
