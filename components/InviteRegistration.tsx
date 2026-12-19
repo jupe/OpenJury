@@ -9,8 +9,9 @@ import Card from "@/components/Card";
 import { offerInstallTip } from "@/components/InstallTip";
 import { InviteAcceptance, RememberInvite, forgetPendingInvite } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
+import { signInWithUsername } from "@/lib/username-sign-in";
 import {
-  DISPLAY_NAME_MAX_LENGTH, isValidUsername, normalizeUsername, passwordProblem, usernameEmail,
+  DISPLAY_NAME_MAX_LENGTH, isValidUsername, normalizeUsername, passwordProblem,
 } from "@/lib/usernames";
 
 const INVITE_TOKEN = /^[0-9a-f]{64}$/;
@@ -84,7 +85,7 @@ function InviteRegistration({ token, client, demo }: { token: string; client: Su
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || !result.registered) throw new Error(result.error || "Unable to create your account. Please try again.");
-      const { error: signInError } = await client.auth.signInWithPassword({ email: usernameEmail(name), password });
+      const signInError = await signInWithUsername(client, name, password);
       if (signInError) throw new Error("Your account was created. Sign in with your username and password.");
       // Already a member: go straight to the group instead of back to this invite.
       forgetPendingInvite();
