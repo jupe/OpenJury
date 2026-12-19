@@ -41,9 +41,13 @@ test("group admins invite registered users and platform admins add them directly
       .rejects.toThrow("already a member");
     expect((await db.query("select email from public.get_group_email_invites($1)", [group])).rows)
       .toEqual([{ email: "robin@example.com" }]);
-    // The registered owner joins on their next visit.
+    // The registered owner is not added silently: they accept on the dashboard.
     await actor(registered);
-    expect((await db.query<{ n: number }>("select public.claim_group_invites() n")).rows[0].n).toBe(1);
+    expect((await db.query<{ n: number }>("select public.claim_group_invites() n")).rows[0].n).toBe(0);
+    expect((await db.query("select group_name, invited_by_name from public.get_my_group_invitations()")).rows)
+      .toEqual([{ group_name: "Club", invited_by_name: "lead@example.com" }]);
+    expect((await db.query<{ id: string }>("select public.accept_my_group_invitation($1) id", [group])).rows[0].id).toBe(group);
+    expect((await db.query("select * from public.get_my_group_invitations()")).rows).toEqual([]);
     expect(await members()).toEqual([
       { user_id: groupAdmin, role: "admin" }, { user_id: registered, role: "member" },
     ]);

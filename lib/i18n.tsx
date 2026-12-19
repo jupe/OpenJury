@@ -54,6 +54,15 @@ function updateLocale(locale: Locale) {
 }
 
 const finnish: Record<string, string> = {
+  "Invitations": "Kutsut",
+  "{name} invited you to {group}.": "{name} kutsui sinut ryhmään {group}.",
+  "You were invited to {group}.": "Sinut kutsuttiin ryhmään {group}.",
+  "Accept invitation to {group}": "Hyväksy kutsu ryhmään {group}",
+  "Decline invitation to {group}": "Hylkää kutsu ryhmään {group}",
+  "Accept": "Hyväksy",
+  "Decline": "Hylkää",
+  "Unable to answer the invitation: {error}": "Kutsuun vastaaminen epäonnistui: {error}",
+  "This invitation is no longer available.": "Tämä kutsu ei ole enää voimassa.",
   "Already have an account? Sign in below and you can join right after.": "Onko sinulla jo tili? Kirjaudu sisään alla, niin voit liittyä heti sen jälkeen.",
   "Anyone who opens a link can join as a member, or create an account with a username first. Links work for 7 days.": "Linkin avaaja voi liittyä jäseneksi tai luoda ensin tilin käyttäjätunnuksella. Linkit toimivat 7 päivää.",
   "At least 8 characters.": "Vähintään 8 merkkiä.",
