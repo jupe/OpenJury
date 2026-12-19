@@ -2903,6 +2903,7 @@ test("group admins manage members, email invites, and invite links", async ({ pa
     ] });
     if (name === "get_group_email_invites") return route.fulfill({ json: [{ email: "pending@example.com", created_at: "2026-10-04T10:00:00Z" }] });
     if (name === "get_group_invite_links") return route.fulfill({ json: links });
+    if (name === "get_group_join_requests") return route.fulfill({ json: [] });
     calls.push({ name, body });
     if (name === "create_group_invite") {
       links = [{ id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", token: "a".repeat(64), created_at: "2026-10-04T10:00:00Z" }];
@@ -3036,9 +3037,9 @@ test("invite links survive sign-in and let members join the group", async ({ pag
   await page.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => route.fulfill({
     json: [{ group_id: groupId, group_name: "Baking club", is_member: accepted }],
   }));
-  await page.route(`${supabaseURL}/rest/v1/rpc/accept_group_invite`, (route) => {
+  await page.route(`${supabaseURL}/rest/v1/rpc/use_group_invite`, (route) => {
     accepted = true;
-    return route.fulfill({ json: groupId });
+    return route.fulfill({ json: [{ group_id: groupId, status: "joined" }] });
   });
 
   await page.goto(`/invite/${token}`);
@@ -3160,6 +3161,92 @@ test("invite links can be shared and show when they expire", async ({ page }) =>
   await expect.poll(() => page.evaluate(() => (window as unknown as { shared?: ShareData }).shared)).toEqual({
     title: "OpenJury", text: "Join our group on OpenJury:", url: expect.stringMatching(new RegExp(`/invite/${"a".repeat(64)}$`)),
   });
+});
+
+test("links that need approval queue the request and show it as waiting @mobile", async ({ page }) => {
+  const token = "d".repeat(64);
+  let pending = false;
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => route.fulfill({
+    json: [{ group_id: groupId, group_name: "Baking club", is_member: false, is_pending: pending, requires_approval: true }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/use_group_invite`, (route) => {
+    pending = true;
+    return route.fulfill({ json: [{ group_id: groupId, status: "pending" }] });
+  });
+  let withdrawn: unknown;
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_group_join_requests`, (route) => route.fulfill({
+    json: withdrawn ? [] : [{ group_id: groupId, group_name: "Baking club", requested_at: "2026-10-04T10:00:00Z" }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/withdraw_group_join_request`, (route) => {
+    withdrawn = route.request().postDataJSON();
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto(`/invite/${token}`);
+  await expect(page.getByText("A group admin approves new members before they join.")).toBeVisible();
+  await page.getByRole("button", { name: "Request to join" }).click();
+  await expect(page.getByText(/waiting for a group admin's approval/)).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/invite/${token}$`));
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "Waiting for approval" })).toBeVisible();
+  await page.getByRole("button", { name: "Withdraw request to join Baking club" }).click();
+  await expect(page.getByRole("heading", { name: "Waiting for approval" })).toHaveCount(0);
+  expect(withdrawn).toEqual({ p_group_id: groupId });
+});
+
+test("group admins create limited or approval links, see their use, and decide on requests @mobile", async ({ page }) => {
+  const requester = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const created: unknown[] = [];
+  const decisions: Array<{ name: string; body: unknown }> = [];
+  let requests = [{ user_id: requester, email: "robin@users.openjury.invalid", display_name: "Robin Park",
+    requested_at: "2026-10-05T10:00:00Z", invite_created_at: "2026-10-04T10:00:00Z" }];
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/rpc/**`, (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    const body = route.request().postDataJSON();
+    if (name === "get_group_members") return route.fulfill({ json: [
+      { user_id: userId, email: "member@example.com", role: "admin" },
+      { user_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", email: "ana@example.com", display_name: "Ana", role: "member",
+        joined_via_invite_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", joined_via_invite_created_at: "2026-10-01T10:00:00Z", joined_via_invite_revoked: true },
+    ] });
+    if (name === "get_group_email_invites") return route.fulfill({ json: [] });
+    if (name === "get_group_join_requests") return route.fulfill({ json: requests });
+    if (name === "get_group_invite_links") return route.fulfill({ json: [
+      { id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", token: "a".repeat(64), created_at: "2026-10-04T10:00:00Z",
+        expires_at: "2026-10-11T10:00:00Z", max_uses: 10, use_count: 3, requires_approval: true },
+    ] });
+    if (name === "create_group_invite") {
+      created.push(body);
+      return route.fulfill({ json: "f".repeat(64) });
+    }
+    if (name === "approve_group_join_request" || name === "decline_group_join_request") {
+      decisions.push({ name, body });
+      requests = [];
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(`/group/${groupId}`);
+  await expect(page.getByText(/Joined via a link created .*no longer active/)).toBeVisible();
+  await expect(page.getByText("Wants to join").first()).toBeVisible();
+  await page.getByRole("button", { name: "Approve Robin Park" }).click();
+  await expect(page.getByRole("button", { name: "Approve Robin Park" })).toHaveCount(0);
+  expect(decisions).toEqual([{ name: "approve_group_join_request", body: { p_group_id: groupId, p_user_id: requester } }]);
+
+  await page.getByText("Invite people").click();
+  await expect(page.getByText("3 of 10 used · Admin approval required")).toBeVisible();
+  await page.getByRole("spinbutton", { name: "Join limit" }).fill("0");
+  await expect(page.getByRole("button", { name: "Create invite link" })).toBeDisabled();
+  await page.getByRole("spinbutton", { name: "Join limit" }).fill("25");
+  await page.getByRole("combobox", { name: "Who joins" }).selectOption("approval");
+  await page.getByRole("button", { name: "Create invite link" }).click();
+  await expect.poll(() => created).toEqual([{ p_group_id: groupId, p_max_uses: 25, p_requires_approval: true }]);
+  await expect(page.getByRole("spinbutton", { name: "Join limit" })).toHaveValue("");
+  // Default links send only the group, as before.
+  await page.getByRole("button", { name: "Create invite link" }).click();
+  await expect.poll(() => created.length).toBe(2);
+  expect(created[1]).toEqual({ p_group_id: groupId });
+  await expectPhoneLayout(page);
 });
 
 test("revoked invite links explain what to do", async ({ page }) => {

@@ -58,7 +58,7 @@ export function ResumePendingInvite() {
   return null;
 }
 
-type InviteDetails = { group_id: string; group_name: string; is_member: boolean };
+type InviteDetails = { group_id: string; group_name: string; is_member: boolean; is_pending?: boolean; requires_approval?: boolean };
 
 export function InviteAcceptance({ token }: { token: string }) {
   const { t } = useLocale();
@@ -93,9 +93,16 @@ export function InviteAcceptance({ token }: { token: string }) {
     setJoining(true);
     setError("");
     try {
-      const { data, error: joinError } = await client.rpc("accept_group_invite", { p_token: token });
+      const { data, error: joinError } = await client.rpc("use_group_invite", { p_token: token });
       if (joinError) throw joinError;
-      router.push(`/group/${encodeURIComponent(String(data))}`);
+      const result = ((data || []) as { group_id: string; status: string }[])[0];
+      if (!result) throw new Error("This invite link is invalid or has expired.");
+      if (result.status === "pending") {
+        setInvite({ ...invite!, is_pending: true });
+        setJoining(false);
+        return;
+      }
+      router.push(`/group/${encodeURIComponent(result.group_id)}`);
     } catch (failure) {
       setError(t("Unable to join the group: {error}", { error: t(failureMessage(failure)) }));
       setJoining(false);
@@ -119,18 +126,90 @@ export function InviteAcceptance({ token }: { token: string }) {
       </Card>
     );
   }
+  if (invite.is_pending) {
+    return (
+      <Card title={invite.group_name}>
+        <p role="status">{t("Your request to join is waiting for a group admin's approval. The group appears in your groups once it is approved.")}</p>
+        <ButtonLink href="/dashboard">{t("Go to your groups")}</ButtonLink>
+      </Card>
+    );
+  }
   return (
     <Card title={t("Join {group}", { group: invite.group_name })}>
       <p>{t("You have been invited to this group. After joining, you can take part in its competitions as a participant or as audience.")}</p>
+      {invite.requires_approval && <p>{t("A group admin approves new members before they join.")}</p>}
       {error && <p role="alert">{error}</p>}
-      <Button disabled={joining} onClick={() => void join()}>{t(joining ? "Joining…" : "Join group")}</Button>
+      <Button disabled={joining} onClick={() => void join()}>{t(joining ? "Joining…" : invite.requires_approval ? "Request to join" : "Join group")}</Button>
     </Card>
   );
 }
 
-type Member = { user_id: string; email: string; display_name?: string; role: "admin" | "member" };
+/** Waiting join requests of the signed-in account, shown on the dashboard. */
+export function MyJoinRequests() {
+  const { t, formatDateTime } = useLocale();
+  const { client } = useAuth();
+  const [requests, setRequests] = useState<{ group_id: string; group_name: string; requested_at: string }[]>([]);
+  const [error, setError] = useState("");
+  const [working, setWorking] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const { data, error: listError } = await client.rpc("get_my_group_join_requests");
+        if (active && !listError && Array.isArray(data)) setRequests(data);
+      } catch {
+        // Requests are informational; the dashboard works without them.
+      }
+    })();
+    return () => { active = false; };
+  }, [client]);
+
+  async function withdraw(groupId: string) {
+    if (working) return;
+    setWorking(groupId);
+    setError("");
+    try {
+      const { error: withdrawError } = await client.rpc("withdraw_group_join_request", { p_group_id: groupId });
+      if (withdrawError) throw withdrawError;
+      setRequests((current) => current.filter((request) => request.group_id !== groupId));
+    } catch (failure) {
+      setError(t("Unable to withdraw the request: {error}", { error: t(failureMessage(failure)) }));
+    } finally {
+      setWorking("");
+    }
+  }
+
+  if (!requests.length) return null;
+  return (
+    <Card title={t("Waiting for approval")}>
+      <ul className="space-y-2">
+        {requests.map((request) => (
+          <li key={request.group_id} className="flex items-center justify-between gap-2">
+            <span className="min-w-0 break-words">
+              <span className="block font-semibold text-slate-900">{request.group_name}</span>
+              <span className="block text-sm text-slate-500">{t("Requested {date}", { date: formatDateTime(request.requested_at) })}</span>
+            </span>
+            <IconButton icon="cancel" tone="danger" disabled={!!working}
+              aria-label={t("Withdraw request to join {group}", { group: request.group_name })} onClick={() => void withdraw(request.group_id)} />
+          </li>
+        ))}
+      </ul>
+      {error && <p role="alert">{error}</p>}
+    </Card>
+  );
+}
+
+type Member = {
+  user_id: string; email: string; display_name?: string; role: "admin" | "member";
+  joined_via_invite_id?: string | null; joined_via_invite_created_at?: string | null; joined_via_invite_revoked?: boolean | null;
+};
+type JoinRequest = { user_id: string; email: string; display_name?: string | null; requested_at: string; invite_created_at?: string | null };
 type EmailInvite = { email: string; created_at: string };
-type InviteLink = { id: string; token: string; created_at: string; expires_at: string };
+type InviteLink = {
+  id: string; token: string; created_at: string; expires_at: string;
+  max_uses?: number | null; use_count?: number; requires_approval?: boolean;
+};
 
 export function GroupMembers({ groupId }: { groupId: string }) {
   const { t, formatDateTime } = useLocale();
@@ -138,6 +217,9 @@ export function GroupMembers({ groupId }: { groupId: string }) {
   const [members, setMembers] = useState<Member[]>([]);
   const [emailInvites, setEmailInvites] = useState<EmailInvite[]>([]);
   const [links, setLinks] = useState<InviteLink[]>([]);
+  const [requests, setRequests] = useState<JoinRequest[]>([]);
+  const [linkLimit, setLinkLimit] = useState("");
+  const [linkApproval, setLinkApproval] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -156,10 +238,12 @@ export function GroupMembers({ groupId }: { groupId: string }) {
     let active = true;
     void (async () => {
       try {
-        const [memberResult, emailResult, linkResult] = await Promise.all([
+        const [memberResult, emailResult, linkResult, requestResult] = await Promise.all([
           client.rpc("get_group_members", { p_group_id: groupId }),
           client.rpc("get_group_email_invites", { p_group_id: groupId }),
           client.rpc("get_group_invite_links", { p_group_id: groupId }),
+          // Optional: without it, the card still manages members and links.
+          Promise.resolve(client.rpc("get_group_join_requests", { p_group_id: groupId })).catch(() => ({ data: [], error: null })),
         ]);
         if (!active) return;
         const failure = memberResult.error || emailResult.error || linkResult.error;
@@ -171,6 +255,7 @@ export function GroupMembers({ groupId }: { groupId: string }) {
         setMembers((memberResult.data || []) as Member[]);
         setEmailInvites((emailResult.data || []) as EmailInvite[]);
         setLinks((linkResult.data || []) as InviteLink[]);
+        setRequests(!requestResult.error && Array.isArray(requestResult.data) ? requestResult.data as JoinRequest[] : []);
       } catch {
         if (active) setError(t("Unable to load members. Please try again."));
       } finally {
@@ -246,6 +331,22 @@ export function GroupMembers({ groupId }: { groupId: string }) {
     }
   }
 
+  const limitValue = linkLimit.trim() ? Number(linkLimit) : null;
+  const validLimit = limitValue === null || (Number.isInteger(limitValue) && limitValue >= 1 && limitValue <= 10000);
+
+  async function createLink() {
+    if (!validLimit) return;
+    // Only options that differ from the defaults are sent, so older backends keep working.
+    const options = {
+      ...(limitValue !== null ? { p_max_uses: limitValue } : {}),
+      ...(linkApproval ? { p_requires_approval: true } : {}),
+    };
+    if (await act("link", "create invite link", () => client.rpc("create_group_invite", { p_group_id: groupId, ...options }))) {
+      setLinkLimit("");
+      setLinkApproval(false);
+    }
+  }
+
   async function share(link: InviteLink) {
     const url = inviteUrl(link.token);
     const text = t("Join our group on OpenJury:");
@@ -297,6 +398,9 @@ export function GroupMembers({ groupId }: { groupId: string }) {
                 <td className="break-words py-1 pr-2 text-slate-900">
                   {member.display_name?.trim() || accountLabel(member.email)}{self && ` (${t("you")})`}
                   {member.display_name?.trim() && <span className="block text-sm break-all text-slate-500">{accountLabel(member.email)}</span>}
+                  {member.joined_via_invite_created_at && <span className="block text-xs text-slate-500">
+                    {t(member.joined_via_invite_revoked ? "Joined via a link created {date}, no longer active" : "Joined via a link created {date}", { date: formatDateTime(member.joined_via_invite_created_at) })}
+                  </span>}
                 </td>
                 <td className="py-1">
                   <div className="flex justify-end">
@@ -339,6 +443,30 @@ export function GroupMembers({ groupId }: { groupId: string }) {
               </td>
             </tr>
           ))}
+          {requests.map((request) => {
+            const name = request.display_name?.trim() || accountLabel(request.email);
+            return (
+              <tr key={`request-${request.user_id}`} className="border-b border-slate-100 last:border-0">
+                <td className="py-1">
+                  <span role="img" aria-label={t("Wants to join")} title={t("Wants to join")} className="inline-flex size-9 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                    <Icon name="pending" />
+                  </span>
+                </td>
+                <td className="break-words py-1 pr-2 text-slate-900">
+                  {name}
+                  <span className="block text-sm text-slate-500">{t("Wants to join")}{request.invite_created_at ? ` · ${t("via a link created {date}", { date: formatDateTime(request.invite_created_at) })}` : ""}</span>
+                </td>
+                <td className="py-1">
+                  <div className="flex justify-end">
+                    <IconButton icon="save" disabled={!!working} aria-label={t("Approve {name}", { name })} onClick={() => void act(`request-${request.user_id}`, "approve request", () =>
+                      client.rpc("approve_group_join_request", { p_group_id: groupId, p_user_id: request.user_id }))} />
+                    <IconButton icon="cancel" tone="danger" disabled={!!working} aria-label={t("Decline {name}", { name })} onClick={() => void act(`request-${request.user_id}`, "decline request", () =>
+                      client.rpc("decline_group_join_request", { p_group_id: groupId, p_user_id: request.user_id }))} />
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
 
@@ -364,8 +492,27 @@ export function GroupMembers({ groupId }: { groupId: string }) {
           <div className="space-y-2 border-t border-slate-100 pt-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-semibold text-slate-900">{t("Invite links")}</h3>
-              <IconButton icon="addLink" disabled={!!working} aria-label={t(working === "link" ? "Creating…" : "Create invite link")} onClick={() => void act("link", "create invite link", () =>
-                client.rpc("create_group_invite", { p_group_id: groupId }))} />
+              <IconButton icon="addLink" disabled={!!working || !validLimit} aria-label={t(working === "link" ? "Creating…" : "Create invite link")} onClick={() => void createLink()} />
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="block text-sm font-medium text-slate-700">{t("Join limit")}
+                <input type="number" inputMode="numeric" min={1} max={10000} step={1} placeholder={t("No limit")} value={linkLimit}
+                  onChange={(event) => setLinkLimit(event.target.value)} aria-invalid={!validLimit}
+                  className="mt-1 block h-12 w-full rounded border border-slate-300 p-2 text-base" />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">{t("Who joins")}
+                {/* Without appearance-none, WebKit ignores the select's height. */}
+                <span className="relative mt-1 block">
+                  <select value={linkApproval ? "approval" : "anyone"} onChange={(event) => setLinkApproval(event.target.value === "approval")}
+                    className="block h-12 w-full appearance-none rounded border border-slate-300 bg-white p-2 pr-9 text-base">
+                    <option value="anyone">{t("Anyone with the link")}</option>
+                    <option value="approval">{t("After admin approval")}</option>
+                  </select>
+                  <svg aria-hidden viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="pointer-events-none absolute right-3 top-1/2 size-5 -translate-y-1/2 text-slate-500">
+                    <path d="m5 7.5 5 5 5-5" />
+                  </svg>
+                </span>
+              </label>
             </div>
             {links.map((link) => (
               <div key={link.id} className="space-y-2">
@@ -379,6 +526,11 @@ export function GroupMembers({ groupId }: { groupId: string }) {
                   }} />
                 </div>
                 {link.expires_at && <p className="text-xs text-slate-500">{t("Works until {date}.", { date: formatDateTime(link.expires_at) })}</p>}
+                {(link.use_count !== undefined || link.requires_approval) && <p className="text-xs text-slate-500">
+                  {link.max_uses ? t("{used} of {max} used", { used: link.use_count ?? 0, max: link.max_uses })
+                    : t("Used {count} times", { count: link.use_count ?? 0 })}
+                  {link.requires_approval && ` · ${t("Admin approval required")}`}
+                </p>}
                 <details>
                   <summary className="min-h-12 cursor-pointer py-3 font-medium text-indigo-700">{t("Show QR code")}</summary>
                   <div className="space-y-2">

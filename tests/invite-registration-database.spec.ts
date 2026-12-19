@@ -51,8 +51,8 @@ test("invite links expire, preview without sign-in, and register unique username
     await as("service_role");
     await expect(db.query("select public.register_invited_account($1,$2,$3)", [token, robin, "someone-else"]))
       .rejects.toThrow("Account not found");
-    expect((await db.query<{ id: string }>("select public.register_invited_account($1,$2,$3) id", [token, robin, " Robin "])).rows[0].id)
-      .toBe(group);
+    expect((await db.query("select * from public.register_invited_account($1,$2,$3)", [token, robin, " Robin "])).rows)
+      .toEqual([{ group_id: group, status: "joined" }]);
     // A username is registered once, and stays unique even if Auth allowed a second account.
     await expect(db.query("select public.register_invited_account($1,$2,$3)", [token, robin, "robin"]))
       .rejects.toThrow("already taken");

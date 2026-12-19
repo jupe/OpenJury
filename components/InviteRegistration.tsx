@@ -27,7 +27,7 @@ export function InvitePageContent({ token }: { token: string }) {
   );
 }
 
-type Preview = { group_name: string; expires_at: string };
+type Preview = { group_name: string; expires_at: string; requires_approval?: boolean };
 
 function InviteRegistration({ token, client, demo }: { token: string; client: SupabaseClient; demo: boolean }) {
   const { t, formatDateTime } = useLocale();
@@ -85,6 +85,8 @@ function InviteRegistration({ token, client, demo }: { token: string; client: Su
       if (!response.ok || !result.registered) throw new Error(result.error || "Unable to create your account. Please try again.");
       const { error: signInError } = await client.auth.signInWithPassword({ email: usernameEmail(name), password });
       if (signInError) throw new Error("Your account was created. Sign in with your username and password.");
+      // Waiting for approval: this page now shows the request's state once signed in.
+      if (result.pending) return;
       // Already a member: go straight to the group instead of back to this invite.
       forgetPendingInvite();
       router.replace(`/group/${encodeURIComponent(String(result.groupId))}`);
@@ -106,6 +108,7 @@ function InviteRegistration({ token, client, demo }: { token: string; client: Su
     <Card title={t("Join {group}", { group: preview.group_name })}>
       <p>{t("New to OpenJury? Create an account to join. No email is needed.")}</p>
       <p className="text-sm text-slate-600">{t("This invite link works until {date}.", { date: formatDateTime(preview.expires_at) })}</p>
+      {preview.requires_approval && <p className="text-sm text-slate-600">{t("A group admin approves new members before they join.")}</p>}
       {demo ? <p>{t("Creating accounts is unavailable in the demo. Pick a demo person in the toolbar below.")}</p> : (
         <form onSubmit={register} className="space-y-4" aria-busy={pending} noValidate>
           <label className="block">{t("Your name")}
