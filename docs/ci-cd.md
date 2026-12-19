@@ -119,7 +119,41 @@ each in through the database fixture once it passes.
 
 ### Measurements
 
-MEASUREMENTS_PLACEHOLDER
+Measured in December 2026 on GitHub-hosted `ubuntu-24.04` runners.
+
+**Before:** one `Build and test` job ran everything for every non-documentation
+pull request.
+- Time to a green `checks` was 326–489 s, about 410 s typically, whether a PR
+  touched the UI, a deployment file or a single test.
+- The steps took:
+  - CI image preparation: 118–134 s, always a rebuild, because unauthenticated
+    pulls of the private images failed;
+  - lint and type check: 11 s;
+  - image build: 25–35 s;
+  - browser tests in three projects: 152–202 s.
+- The 160 browserless tests had a median of 6 ms and a maximum of 6.2 s, with
+  65 tests over 10 ms. The four database scenarios each replayed every migration
+  (4–6 s each), and SMTP pacing really slept (1.2 s).
+
+**After** (PR #134; its own runs still rebuild the CI images, because it changes
+the cache key):
+
+| Pull request touches | Jobs | Time to `checks` |
+| --- | --- | --- |
+| Documentation only | none | ~15 s |
+| Unit tests, automation scripts, other workflows | lint/type check + unit | ~50 s |
+| `deploy/` | unit + deployment configuration | ~2 min (image rebuild) |
+| App, UI, CI definition, dependencies | everything | 342 s with an image rebuild |
+
+- Unit job: 25 s in total, 7 s of it the tests. 212 tests ran with a median of
+  1 ms and a maximum of 70 ms (the annotated drain-cap test); 5 tests were over
+  10 ms, the slowest at 17 ms, and none over the failure threshold.
+- Lint/type check job: 35 s.
+- Once main publishes images for the new key, every job that pulls them skips
+  the ~2 minute rebuild. Only the download of uncached layers remains, which has
+  not been measured yet.
+- Pull requests whose changes are limited to `lib/` or migrations also skip the
+  Android and iPhone projects.
 
 ## Prebuilt CI environment
 
