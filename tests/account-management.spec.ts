@@ -151,6 +151,7 @@ test("platform admins add an existing account directly to a group it is not in @
   await page.route(`${supabaseURL}/rest/v1/rpc/get_platform_groups`, (route) => route.fulfill({ json: [
     { id: groupId, name: "Baking club", member_count: 2, admin_count: 1, my_role: null },
     { id: choirId, name: "Choir", member_count: 5, admin_count: 1, my_role: null },
+    { id: "33333333-3333-4333-8333-333333333333", name: "Chess club", member_count: 3, admin_count: 1, my_role: null },
   ] }));
   let fail = true;
   await page.route(`${supabaseURL}/rest/v1/rpc/platform_admin_add_group_member`, (route) => {
@@ -166,7 +167,15 @@ test("platform admins add an existing account directly to a group it is not in @
   const dialog = page.getByRole("dialog", { name: "Add to group" });
   const group = dialog.getByRole("combobox", { name: "Group" });
   // Groups the account already belongs to are not offered.
+  await expect(group.locator("option")).toHaveText(["Chess club", "Choir"]);
+  // The list narrows as the admin types, keeping a visible group selected.
+  const search = dialog.getByRole("searchbox", { name: "Search groups" });
+  await search.fill("zzz");
+  await expect(dialog.getByText("No groups match your search.")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Add to group" })).toBeDisabled();
+  await search.fill("CHO");
   await expect(group.locator("option")).toHaveText(["Choir"]);
+  await expect(group).toHaveValue(choirId);
   await dialog.getByRole("radio", { name: "Group admin" }).check();
   await dialog.getByRole("button", { name: "Add to group" }).click();
   await expect(dialog.getByRole("alert")).toContainText("This person is already a member of this group.");

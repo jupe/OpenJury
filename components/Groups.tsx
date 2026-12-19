@@ -12,6 +12,7 @@ import AddButton from "@/components/AddButton";
 import Button from "@/components/Button";
 import IconButton, { Icon } from "@/components/IconButton";
 import Card from "@/components/Card";
+import InstallTip from "@/components/InstallTip";
 import { useLocale } from "@/lib/i18n";
 
 type Group = { id: string; name: string };
@@ -320,6 +321,7 @@ export function GroupDetails({ id }: { id: string }) {
   if (!group) return <Card title={t("Group not found or access denied")}><p>{t("This group does not exist, or you are not a member.")}</p><Link href="/dashboard" className="underline">{t("Back to your groups")}</Link></Card>;
   return (
     <>
+      <InstallTip />
       {overview && <GroupStats overview={overview} />}
       {isAdmin && (
         <>
@@ -357,7 +359,7 @@ export function GroupDetails({ id }: { id: string }) {
         </>
       )}
       <GroupPodium groupId={id} />
-      {isAdmin && <GroupMembers groupId={id} />}
+      {isAdmin && <GroupMembers groupId={id} groupName={group?.name} />}
       <CompetitionManager groupId={id} />
     </>
   );

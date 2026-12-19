@@ -3106,6 +3106,24 @@ test("people without an account create a username account from an invite link an
   ]);
   expect(signIns).toEqual([expect.objectContaining({ email: "robin@users.openjury.invalid", password: "correct horse" })]);
   expect(await page.evaluate(() => localStorage.getItem("openjury:pending-invite"))).toBeNull();
+  // A one-time tip explains how to keep using OpenJury as an app.
+  const tip = page.getByRole("heading", { name: "Use OpenJury as an app" });
+  await expect(tip).toBeVisible();
+  await expect(page.getByText("then use @robin and your password")).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss tip" }).click();
+  await expect(tip).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Members" }).or(page.getByRole("heading", { name: "Baking club" })).first()).toBeVisible();
+  await expect(tip).toHaveCount(0);
+});
+
+test("the install tip is not offered inside the installed app", async ({ page }) => {
+  await configureAppMode(page);
+  await configure(page, true);
+  await page.addInitScript(() => localStorage.setItem("openjury:install-tip", "robin"));
+  await page.goto(`/group/${groupId}`);
+  await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Use OpenJury as an app" })).toHaveCount(0);
 });
 
 test("expired invite links offer no account creation", async ({ page }) => {
@@ -3130,6 +3148,28 @@ test("username accounts sign in with username and password and are shown by user
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Account (@robin)" })).toBeVisible();
   expect(body).toMatchObject({ email: "robin@users.openjury.invalid", password: "correct horse" });
+
+  // Next time this device opens the username form, prefilled, and keeps no password.
+  expect(await page.evaluate(() => localStorage.getItem("openjury:last-sign-in"))).toBe('{"method":"username","username":"robin"}');
+  await page.evaluate(() => localStorage.removeItem("sb-foundation-auth-token"));
+  await page.reload();
+  await expect(page.getByRole("textbox", { name: "Username" })).toHaveValue("robin");
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
+});
+
+test("the installed app opens the username form by default", async ({ page }) => {
+  await configureAppMode(page);
+  await configure(page, false);
+  await page.goto("/dashboard");
+  await expect(page.getByRole("textbox", { name: "Username" })).toBeVisible();
+});
+
+test("the web sign-in keeps the username form closed until used, and marks the last social provider", async ({ page }) => {
+  await configure(page, false, false, ["github"]);
+  await page.addInitScript(() => localStorage.setItem("openjury:last-sign-in", '{"method":"provider","provider":"github"}'));
+  await page.goto("/dashboard");
+  await expect(page.getByRole("button", { name: /Sign in with GitHub/ })).toContainText("Last used");
+  await expect(page.getByRole("textbox", { name: "Username" })).toBeHidden();
 });
 
 test("invite links can be shared and show when they expire", async ({ page }) => {
@@ -3145,7 +3185,10 @@ test("invite links can be shared and show when they expire", async ({ page }) =>
       { user_id: userId, email: "member@example.com", role: "admin" },
       { user_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", email: "robin@users.openjury.invalid", display_name: "Robin Park", role: "member" },
     ] });
-    if (name === "get_group_email_invites") return route.fulfill({ json: [] });
+    if (name === "get_group_email_invites") return route.fulfill({ json: [
+      { email: "kim@example.com", created_at: "2026-10-04T10:00:00Z", registered: true },
+      { email: "new@example.com", created_at: "2026-10-04T10:00:00Z", registered: false },
+    ] });
     if (name === "get_group_invite_links") return route.fulfill({ json: [
       { id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", token: "a".repeat(64), created_at: "2026-10-04T10:00:00Z", expires_at: "2026-10-11T10:00:00Z" },
     ] });
@@ -3154,12 +3197,67 @@ test("invite links can be shared and show when they expire", async ({ page }) =>
   await page.goto(`/group/${groupId}`);
   await expect(page.getByText("@robin")).toBeVisible();
   await expect(page.getByText("robin@users.openjury.invalid")).toHaveCount(0);
+  await expect(page.getByText("kim@example.com · joins on next visit")).toBeVisible();
+  await expect(page.getByText("new@example.com · waiting to sign in")).toBeVisible();
+  // Adding existing accounts directly is for platform admins only.
+  await expect(page.getByRole("heading", { name: "Add an existing account" })).toHaveCount(0);
   await page.getByText("Invite people").click();
   await expect(page.getByText(/Works until/)).toBeVisible();
   await page.getByRole("button", { name: "Share link" }).click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { shared?: ShareData }).shared)).toEqual({
-    title: "OpenJury", text: "Join our group on OpenJury:", url: expect.stringMatching(new RegExp(`/invite/${"a".repeat(64)}$`)),
+    title: "OpenJury", text: "Join Baking club on OpenJury:", url: expect.stringMatching(new RegExp(`/invite/${"a".repeat(64)}$`)),
   });
+});
+
+test("platform admins add an existing account to a group by exact username or email @mobile", async ({ page }) => {
+  await configure(page, true);
+  const robinId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  let members = [{ user_id: userId, email: "member@example.com", role: "admin" }];
+  const lookups: unknown[] = [];
+  const additions: unknown[] = [];
+  await page.route(`${supabaseURL}/rest/v1/rpc/**`, (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1);
+    const body = route.request().postDataJSON();
+    if (name === "is_platform_admin") return route.fulfill({ json: true });
+    if (name === "get_group_members") return route.fulfill({ json: members });
+    if (name === "find_account_for_group") {
+      lookups.push(body);
+      return route.fulfill({ json: body.p_query === "@robin"
+        ? [{ user_id: robinId, display_name: "Robin Park", email: "robin@users.openjury.invalid", is_member: members.length > 1 }] : [] });
+    }
+    if (name === "platform_admin_add_group_member") {
+      additions.push(body);
+      members = [...members, { user_id: robinId, email: "robin@users.openjury.invalid", role: "member" }];
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(`/group/${groupId}`);
+  const box = page.getByRole("textbox", { name: "Username or email" });
+  await box.fill("rob");
+  await page.getByRole("button", { name: "Find", exact: true }).click();
+  await expect(page.getByText("No account matches exactly.")).toBeVisible();
+  await box.fill("@robin");
+  await page.getByRole("button", { name: "Find", exact: true }).click();
+  await page.getByRole("button", { name: "Add Robin Park to the group" }).click();
+  await expect(page.getByText("Robin Park was added to the group.")).toBeVisible();
+  await expect(page.getByRole("table").getByText("@robin")).toBeVisible();
+  expect(lookups).toEqual([{ p_group_id: groupId, p_query: "rob" }, { p_group_id: groupId, p_query: "@robin" }]);
+  expect(additions).toEqual([{ p_group_id: groupId, p_user_id: robinId }]);
+  // Someone already in the group is not offered again.
+  await box.fill("@robin");
+  await page.getByRole("button", { name: "Find", exact: true }).click();
+  await expect(page.getByText("Already a member")).toBeVisible();
+  await expectPhoneLayout(page);
+});
+
+test("invite link previews follow the requester's language", async ({ page }) => {
+  const path = `/invite/${"d".repeat(64)}`;
+  const finnish = await (await page.request.get(path, { headers: { "accept-language": "fi-FI,fi;q=0.9,en;q=0.8" } })).text();
+  expect(finnish).toContain("<title>Liity ryhmään OpenJuryssa</title>");
+  expect(finnish).toContain("Avaa linkki liittyäksesi ryhmään");
+  const english = await (await page.request.get(path, { headers: { "accept-language": "sv-SE,de;q=0.5" } })).text();
+  expect(english).toContain("<title>Join a group on OpenJury</title>");
 });
 
 test("revoked invite links explain what to do", async ({ page }) => {

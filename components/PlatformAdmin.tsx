@@ -47,6 +47,11 @@ export function PlatformAdminProvider({ children }: { children: ReactNode }) {
   return <PlatformAdminContext.Provider value={status}>{children}</PlatformAdminContext.Provider>;
 }
 
+/** Whether the signed-in account is a platform admin, as last verified. */
+export function usePlatformAdminStatus() {
+  return useContext(PlatformAdminContext);
+}
+
 export function PlatformAdminBoundary({ children }: { children: ReactNode }) {
   const status = useContext(PlatformAdminContext);
   const { t } = useLocale();

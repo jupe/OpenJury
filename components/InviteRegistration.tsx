@@ -6,6 +6,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import AuthBoundary from "@/components/AuthBoundary";
 import Button from "@/components/Button";
 import Card from "@/components/Card";
+import { offerInstallTip } from "@/components/InstallTip";
 import { InviteAcceptance, RememberInvite, forgetPendingInvite } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
 import {
@@ -87,6 +88,7 @@ function InviteRegistration({ token, client, demo }: { token: string; client: Su
       if (signInError) throw new Error("Your account was created. Sign in with your username and password.");
       // Already a member: go straight to the group instead of back to this invite.
       forgetPendingInvite();
+      offerInstallTip(name);
       router.replace(`/group/${encodeURIComponent(String(result.groupId))}`);
     } catch (failure) {
       setError(t(failure instanceof Error ? failure.message : "Unable to create your account. Please try again."));
