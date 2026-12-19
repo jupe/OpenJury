@@ -114,7 +114,7 @@ test("rejects missing sessions and invalid IDs or addresses before upstream call
   expect((await request("valid@example.com", "")).status).toBe(401);
   expect((await request("valid@example.com", "session", "invalid")).status).toBe(400);
   expect((await request("valid@example.com", "session", groupId, "{")).status).toBe(400);
-  for (const email of [null, 42, "", "invalid", "a@b.com\nbcc@evil.com", "a".repeat(321) + "@example.com"]) {
+  for (const email of [null, 42, "", "invalid", "a@b.com\nbcc@evil.com", "a".repeat(321) + "@example.com", "robin@users.openjury.invalid"]) {
     expect((await request(email)).status).toBe(400);
   }
   expect(calls).toEqual([]);
@@ -150,7 +150,7 @@ test("authentication and RPC permissions gate email delivery without leaking err
     expect(response.status).toBe(status);
     if (code === "P0001") {
       expect(await response.json()).toEqual({
-        error: "This email is already registered. Use an invite link instead.",
+        error: "This person is already a member of this group.",
       });
       continue;
     }

@@ -13,6 +13,7 @@ import IconButton, { Icon, IconLink } from "@/components/IconButton";
 import ImageLightbox from "@/components/ImageLightbox";
 import Toast, { type ToastMessage } from "@/components/Toast";
 import { StatusBadge, nextTransition, previousTransition } from "@/components/CompetitionStatus";
+import { accountLabel } from "@/lib/usernames";
 import { CompetitionRole, type CompetitionRoleName } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
 
@@ -1002,7 +1003,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                 place: result.rank as PodiumPlace,
                 name: result.title,
                 detail: <>
-                  <span className="block">{result.creator_name || t("Participant")}</span>
+                  <span className="block">{accountLabel(result.creator_name) || t("Participant")}</span>
                   {result.score !== null && <span className="block">{formatPoints(result.score, locale)} {t("points")}</span>}
                 </>,
               }))} />
@@ -1016,7 +1017,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                     <span className="winner-badge"><Icon name="trophy" className="size-4" />{t("Winner:")}</span>
                   )}
                   <h2 className="font-semibold">{t("Rank {rank}: {title}", { rank: result.rank, title: result.title })}</h2>
-                  <p>{t("Submitted by {name}", { name: result.creator_name || t("Participant") })}</p>
+                  <p>{t("Submitted by {name}", { name: accountLabel(result.creator_name) || t("Participant") })}</p>
                   {result.media_keys && result.media_keys.length > 0 && (
                     <MediaGallery client={client} mediaKeys={result.media_keys} label={`${result.title} image`} />
                   )}
@@ -1040,7 +1041,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                   <ol className="list-inside list-decimal">
                     {publishedCategoryResults.filter((result) => result.category_id === categoryId).map((result, index) => (
                       <li key={`${categoryId}:${index}`} className={result.rank === 1 ? "category-winner font-semibold text-amber-800" : ""}>
-                        {result.rank === 1 ? `${t("Winner:")} ` : ""}{result.title} ({result.creator_name})
+                        {result.rank === 1 ? `${t("Winner:")} ` : ""}{result.title} ({accountLabel(result.creator_name)})
                         {" — "}{formatPoints(result.score, locale)} {t("points")}
                       </li>
                     ))}
