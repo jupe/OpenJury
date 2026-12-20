@@ -390,6 +390,11 @@ function MediaGallery({
   );
 }
 
+/** Two ballots for one entry match when every category has the same score; key order is ignored. */
+function sameScores(a: Record<string, string>, b: Record<string, string>) {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => (a[key] ?? "0") === (b[key] ?? "0"));
+}
+
 export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const { t, formatDateTime, locale } = useLocale();
   const { client, session } = useAuth();
@@ -417,9 +422,17 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const [title, setTitle] = useState("");
   const [submissionText, setSubmissionText] = useState("");
   const [newFiles, setNewFiles] = useState<File[]>([]);
-  // What the last load showed for this competition. A realtime reload, such as
-  // after an admin edits the details, keeps fields the member has changed since.
-  const loaded = useRef<{ id: string; title: string; text: string; ballots: Record<number, Record<string, string>> } | null>(null);
+  // The saved values the form last started from for this competition, moved
+  // on by this tab's own saves. A realtime reload, such as after an admin edits
+  // the details, keeps fields the member has changed since.
+  const loaded = useRef<{
+    id: string;
+    title: string;
+    text: string;
+    // Ballot drafts are kept only while the same ballot stays open.
+    ballotEntries: string | null;
+    ballots: Record<number, Record<string, string>>;
+  } | null>(null);
   const [removedKeys, setRemovedKeys] = useState<string[]>([]);
   const [cleanupKeys, setCleanupKeys] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -532,16 +545,22 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         }),
         {},
       );
+      // Entry numbers are reassigned when voting restarts, so a draft only
+      // carries over while the ballot stays open on the same entries.
+      const ballotEntries = isBallotOpen
+        ? ((blind.data || []) as BlindEntry[]).map((entry) => entry.entry_number).sort((a, b) => a - b).join(",")
+        : null;
+      const sameBallot = ballotEntries !== null && previous?.ballotEntries === ballotEntries;
       setBallotScores((current) => {
-        if (!previous) return saved;
+        if (!sameBallot) return saved;
         const merged = { ...saved };
         for (const [entry, scores] of Object.entries(current)) {
-          if (JSON.stringify(scores) !== JSON.stringify(previous.ballots[Number(entry)] ?? {})) merged[Number(entry)] = scores;
+          if (!sameScores(scores, previous.ballots[Number(entry)] ?? {})) merged[Number(entry)] = scores;
         }
         return merged;
       });
       setSavedBallots(saved);
-      loaded.current = { id: competitionId, title: ownTitle, text: ownText, ballots: saved };
+      loaded.current = { id: competitionId, title: ownTitle, text: ownText, ballotEntries, ballots: saved };
     } catch {
       setError({ message: "Unable to load competition submissions. Please try again." });
     } finally {
@@ -621,6 +640,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     setSaveMessage("");
     let entryId = submission?.id || null;
     const uploaded: string[] = [];
+    // The fields as sent; edits typed during the request stay unsaved.
+    const sent = { title, text: submissionText };
+    const acknowledge = () => {
+      if (loaded.current?.id === competitionId) loaded.current = { ...loaded.current, ...sent };
+    };
     try {
       if (competition.submission_type === "text") {
         const { data: savedEntryId, error: saveTextError } = await client.rpc("save_text_submission", {
@@ -636,6 +660,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           media_keys: [],
           submission_text: submissionText.trim(),
         });
+        acknowledge();
         setSaveMessage(t("Thanks for taking part! Your entry has been saved."));
         return;
       }
@@ -676,6 +701,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       if (saveError) throw saveError;
 
       setSubmission({ id: savedEntryId, title: title.trim(), media_keys: desiredKeys, submission_text: null });
+      acknowledge();
       setRemovedKeys([]);
       setNewFiles([]);
       if (fileInput.current) fileInput.current.value = "";
@@ -737,6 +763,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         });
         if (ballotError) throw ballotError;
         setSavedBallots((current) => ({ ...current, [entryNumber]: scores }));
+        if (loaded.current?.id === competitionId) {
+          loaded.current = { ...loaded.current, ballots: { ...loaded.current.ballots, [entryNumber]: scores } };
+        }
         setToast({ id: Date.now(), text: t("Vote recorded · Entry {number}", { number: entryNumber }), tone: "success" });
       } catch {
         setToast({ id: Date.now(), text: t("Couldn't save your vote for Entry {number}. Select a score to try again.", { number: entryNumber }), tone: "error" });
