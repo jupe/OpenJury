@@ -518,7 +518,6 @@ const finnish: Record<string, string> = {
   "This competition is no longer open to new participants or audience.": "Tähän kilpailuun ei voi enää liittyä osallistujaksi tai yleisöön.",
   "Switch to participant": "Vaihda osallistujaksi",
   "Switch to audience": "Vaihda yleisöksi",
-  "Switch role": "Vaihda roolia",
   "Unable to join: {error}": "Liittyminen epäonnistui: {error}",
   "Roles are fixed once voting starts.": "Roolit lukitaan äänestyksen alkaessa.",
   "You have submitted an entry, so you stay a participant.": "Olet lähettänyt ehdotuksen, joten pysyt osallistujana.",

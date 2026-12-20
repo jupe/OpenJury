@@ -748,11 +748,12 @@ export function CompetitionRole({
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-slate-900">{t(role === "participant" ? "You are taking part as a participant." : "You are taking part as audience.")}</p>
             <p className="text-sm">{t(summary(role))}</p>
+            {/* A role that can no longer change is explained, not offered as a dead button. */}
+            {fixedReason && <p className="mt-1 text-sm text-slate-500">{t(fixedReason)}</p>}
           </div>
           {available.map((next) => (
             <IconButton key={next} icon="swap" disabled={working} aria-label={t(next === "participant" ? "Switch to participant" : "Switch to audience")} onClick={() => void choose(next)} />
           ))}
-          {fixedReason && <IconButton icon="swap" disabled aria-label={t("Switch role")} title={t(fixedReason)} />}
         </div>
       ) : available.length ? (
         <div className="grid gap-3 sm:grid-cols-2">
