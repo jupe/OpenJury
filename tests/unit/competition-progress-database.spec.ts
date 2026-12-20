@@ -27,9 +27,9 @@ async function seed(db: TestDatabase) {
     insert into public.groups(id,name,created_by) values ('${group}','Club','${admin}'),('${otherGroup}','Other','${outsider}');
     insert into public.group_members values ('${group}','${admin}','admin'),('${group}','${ana}','member'),
       ('${group}','${ben}','member'),('${group}','${viewer}','member'),('${otherGroup}','${outsider}','admin');
-    insert into public.competitions(id,group_id,name,event_type,allow_participant_voting) values
-      ('${voting}','${group}','Bake-off','remote',true),('${draft}','${group}','Next one','live',false),
-      ('${elsewhere}','${otherGroup}','Not ours','live',false);
+    insert into public.competitions(id,group_id,name,event_type,allow_participant_voting,status) values
+      ('${voting}','${group}','Bake-off','remote',true,'voting'),('${draft}','${group}','Next one','live',false,'draft'),
+      ('${elsewhere}','${otherGroup}','Not ours','live',false,'draft');
     insert into public.categories(id,competition_id,name) values ('${category}','${voting}','Taste');
     insert into public.competition_participants(competition_id,user_id,role) values
       ('${voting}','${ana}','participant'),('${voting}','${ben}','participant'),('${voting}','${viewer}','audience');
@@ -43,15 +43,22 @@ async function seed(db: TestDatabase) {
 const progress = (db: TestDatabase) => db.query(
   "select * from public.get_group_competition_progress($1) order by competition_id", [group]);
 
-test("every group member sees totals for each of the group's competitions", async ({ db }) => {
+const votingTotals = { competition_id: voting, joined_count: 3, participant_count: 2, submitted_count: 2, complete_ballot_count: 2, eligible_voter_count: 3 };
+
+test("every group member sees totals for each of the group's competitions that left draft", async ({ db }) => {
   await seed(db);
   await db.as(viewer);
+  expect((await progress(db)).rows).toEqual([votingTotals]);
+});
+
+test("group admins also see their drafts' totals, and the admin panel counts the same way", async ({ db }) => {
+  await seed(db);
+  await db.as(admin);
   expect((await progress(db)).rows).toEqual([
-    { competition_id: voting, joined_count: 3, participant_count: 2, submitted_count: 2, complete_ballot_count: 2, eligible_voter_count: 3 },
+    votingTotals,
     { competition_id: draft, joined_count: 0, participant_count: 0, submitted_count: 0, complete_ballot_count: 0, eligible_voter_count: 0 },
   ]);
   // The admin panel counts the same way.
-  await db.as(admin);
   expect((await db.query("select * from public.get_admin_competition_participation_progress($1)", [voting])).rows)
     .toEqual([{ joined_count: 3, participant_count: 2, submitted_count: 2, complete_ballot_count: 2, eligible_voter_count: 3 }]);
 });

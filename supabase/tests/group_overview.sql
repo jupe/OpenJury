@@ -41,9 +41,10 @@ begin
      or overview.my_role <> 'member'
      or overview.member_count <> 2
      or overview.admin_count <> 1
-     or overview.competition_count <> 4
-     or overview.active_competition_count <> 2 then
-    raise exception 'Unexpected group overview: %', overview;
+     or overview.competition_count <> 3
+     or overview.active_competition_count <> 2
+     or overview.draft_competition_count <> 0 then
+    raise exception 'Unexpected group overview (members do not count drafts): %', overview;
   end if;
 end;
 $$;
@@ -53,6 +54,10 @@ do $$
 begin
   if (select my_role from public.get_my_groups()) <> 'admin' then
     raise exception 'Group creator was not reported as admin';
+  end if;
+  if (select competition_count from public.get_my_groups()) <> 4
+     or (select draft_competition_count from public.get_my_groups()) <> 1 then
+    raise exception 'Admins count drafts, also apart';
   end if;
 end;
 $$;

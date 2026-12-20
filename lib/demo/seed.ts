@@ -120,6 +120,6 @@ export async function seedDemo(database: DemoDatabase) {
   await call(robin, "join_competition", { p_competition_id: garden, p_role: "participant" });
   await submit(sam, garden, "Flower-filled balcony", ["flower-balcony.jpg"]);
 
-  // Draft: only admins see it until submissions open.
+  // Draft: only admins see it until submissions open (migration 47).
   await competition("Autumn Karaoke Night", "music", "live", [inDays(20), inDays(21)], [["Vocals", 5], ["Stage presence", 5]]);
 }

@@ -515,7 +515,7 @@ test("small phone forms, long names and landscape stay usable @mobile", async ({
   for (const viewport of [{ width: 320, height: 568 }, { width: 360, height: 640 }, { width: 640, height: 360 }]) {
     await page.setViewportSize(viewport);
     await page.goto("/dashboard");
-    await page.getByRole("button", { name: "New group" }).click();
+    await page.getByRole("button", { name: "Create a group" }).click();
     await expect(page.getByRole("textbox", { name: "Group name" })).toBeVisible();
     await expectPhoneLayout(page);
     await page.goto(`/group/${groupId}`);
@@ -1762,7 +1762,7 @@ test("signed-in dashboard lists RLS groups and creates a group via RPC", async (
   });
   await page.goto("/dashboard");
   await expect(page.getByRole("link", { name: "Baking club" })).toHaveAttribute("href", `/group/${groupId}`);
-  await page.getByRole("button", { name: "New group" }).click();
+  await page.getByRole("button", { name: "Create a group" }).click();
   await page.getByRole("textbox", { name: "Group name" }).fill("  New community  ");
   await page.getByRole("button", { name: "Create group", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/group/${secondId}$`));
@@ -1781,7 +1781,7 @@ test("dashboard and group lobby show member and competition counts @mobile", asy
   }] }));
 
   await page.goto("/dashboard");
-  const group = page.getByRole("table", { name: "Groups", exact: true }).getByRole("row").filter({ hasText: "Baking club" });
+  const group = page.getByRole("list", { name: "Groups", exact: true }).getByRole("listitem").filter({ hasText: "Baking club" });
   await expect(group.getByRole("link", { name: "Baking club" })).toBeVisible();
   await expect(group.getByText("1 member", { exact: true })).toBeVisible();
   await expect(group.getByText("3 competitions", { exact: true })).toBeVisible();
@@ -1794,6 +1794,55 @@ test("dashboard and group lobby show member and competition counts @mobile", asy
   await expect(page.getByText("3 competitions", { exact: true })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Group lobby" })).toHaveCount(0);
+});
+
+test("the groups page lists each group's live competitions and offers group creation below @mobile", async ({ page }) => {
+  const thirdId = "33333333-3333-4333-8333-333333333333";
+  const otherGroup = "44444444-4444-4444-8444-444444444444";
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/groups**`, (route) => route.fulfill({
+    json: [{ id: groupId, name: "Baking club" }, { id: otherGroup, name: "Chess club" }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_groups`, (route) => route.fulfill({ json: [
+    { id: groupId, name: "Baking club", my_role: "member", member_count: 4, admin_count: 1,
+      competition_count: 3, active_competition_count: 2, draft_competition_count: 0 },
+    { id: otherGroup, name: "Chess club", my_role: "member", member_count: 2, admin_count: 1,
+      competition_count: 0, active_competition_count: 0, draft_competition_count: 0 },
+  ] }));
+  let competitionQuery = "";
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => {
+    competitionQuery = new URL(route.request().url()).search;
+    return route.fulfill({ json: [
+      { id: secondId, group_id: groupId, name: "Spring bake-off", status: "voting",
+        submission_deadline: null, voting_deadline: "2030-01-02T12:00:00Z" },
+      { id: thirdId, group_id: groupId, name: "Long name ".repeat(12).trim(), status: "submission",
+        submission_deadline: "2030-01-01T12:00:00Z", voting_deadline: null },
+    ] });
+  });
+
+  await page.goto("/dashboard");
+  const groups = page.getByRole("list", { name: "Groups", exact: true });
+  await expect(page.getByRole("columnheader", { name: "Group name" })).toHaveCount(0);
+  const baking = groups.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Baking club" }) });
+  const live = baking.getByRole("list", { name: "Live competitions" });
+  // The soonest deadline first, each a link with its phase.
+  await expect(live.getByRole("listitem")).toHaveCount(2);
+  // Only competitions open for entries or voting are asked for.
+  expect(decodeURIComponent(competitionQuery)).toContain("status=in.(submission,voting)");
+  await expect(live.getByRole("listitem").first()).toContainText("Open for entries");
+  await expect(live.getByRole("link", { name: "Spring bake-off" })).toHaveAttribute("href", `/competition/${secondId}`);
+  await expect(live.getByRole("listitem").last()).toContainText("Voting");
+  await expect(groups.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Chess club" }) })
+    .getByRole("list", { name: "Live competitions" })).toHaveCount(0);
+
+  // Creating a group is a secondary action after the list, with the same dialog.
+  const create = page.getByRole("button", { name: "Create a group" });
+  expect(await groups.evaluate((list, button) => !!(list.compareDocumentPosition(button!) & Node.DOCUMENT_POSITION_FOLLOWING),
+    await create.elementHandle())).toBe(true);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expectPhoneLayout(page);
+  await create.click();
+  await expect(page.getByRole("dialog", { name: "New group" }).getByRole("textbox", { name: "Group name" })).toBeVisible();
 });
 
 test("competition setup guides expand without clutter or mobile overflow @mobile", async ({ page }) => {
@@ -2636,8 +2685,8 @@ test("empty memberships and failed group creation provide clear feedback", async
     status: 400, json: { message: "Group name rejected" },
   }));
   await page.goto("/dashboard");
-  await expect(page.getByText("You do not belong to any groups yet. Open an invite link from a group admin, or create a group with +.")).toBeVisible();
-  await page.getByRole("button", { name: "New group" }).click();
+  await expect(page.getByText("You do not belong to any groups yet. Open an invite link from a group admin, or create a group below.")).toBeVisible();
+  await page.getByRole("button", { name: "Create a group" }).click();
   await page.getByRole("textbox", { name: "Group name" }).fill("New group");
   await page.getByRole("button", { name: "Create group", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: "Group name rejected" })).toBeVisible();
@@ -2735,7 +2784,7 @@ test("auth changes discard in-flight data from the previous user", async ({ page
   }, session("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "other@example.com"));
   await expect(page.getByRole("button", { name: "Account (other@example.com)" })).toBeVisible();
   release();
-  await expect(page.getByText("You do not belong to any groups yet. Open an invite link from a group admin, or create a group with +.")).toBeVisible();
+  await expect(page.getByText("You do not belong to any groups yet. Open an invite link from a group admin, or create a group below.")).toBeVisible();
   await expect(page.getByText("Old user's private group")).toHaveCount(0);
 });
 
@@ -4079,7 +4128,7 @@ test("dashboards without pending invitations show no invitation card", async ({ 
   await configure(page, true);
   await page.route(`${supabaseURL}/rest/v1/rpc/get_my_group_invitations`, (route) => route.fulfill({ status: 404, json: { message: "missing" } }));
   await page.goto("/dashboard");
-  await expect(page.getByRole("table", { name: "Groups" })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Groups" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Invitations" })).toHaveCount(0);
 });
 
@@ -4108,8 +4157,8 @@ test("platform admins see every group in a table and can take one over @mobile",
 
   await page.goto("/dashboard");
   await expect(page.getByRole("heading", { name: "All groups (platform admin)" })).toHaveCount(0);
-  const groups = page.getByRole("table", { name: "Groups", exact: true });
-  await expect(groups.getByRole("columnheader", { name: "Group name" })).toBeVisible();
+  const groups = page.getByRole("list", { name: "Groups", exact: true });
+  await expect(page.getByRole("columnheader", { name: "Group name" })).toHaveCount(0);
   await expect(groups.getByRole("link", { name: "Baking club" })).toHaveAttribute("href", `/group/${groupId}`);
   await page.getByTitle("Platform administration", { exact: true }).click();
   await page.getByRole("navigation", { name: "Platform administration" }).getByRole("link", { name: "Groups", exact: true }).click();
@@ -4207,8 +4256,8 @@ test("group tables fit narrow screens with long names @mobile", async ({ page })
   for (const viewport of [{ width: 320, height: 568 }, { width: 640, height: 360 }]) {
     await page.setViewportSize(viewport);
     await page.goto("/dashboard");
-    await expect(page.getByRole("table")).toHaveCount(1);
-    await expect(page.getByRole("table", { name: "Groups", exact: true }).getByText("4 competitions", { exact: true })).toBeVisible();
+    await expect(page.getByRole("table")).toHaveCount(0);
+    await expect(page.getByRole("list", { name: "Groups", exact: true }).getByText("4 competitions", { exact: true })).toBeVisible();
     await expectPhoneLayout(page);
     await page.goto("/platform/groups");
     await expect(page.getByRole("table", { name: "All groups (platform admin)" }).getByRole("row")).toHaveCount(3);
@@ -4315,6 +4364,30 @@ test("platform admins switch to member view and back instantly, without reloadin
   for (const tool of adminTools) await expect(tool).toBeVisible();
   expect(membershipChecks).toBe(checksAfterReload);
   expect(await page.evaluate(() => localStorage.getItem("openjury:view-as-member"))).toBeNull();
+});
+
+test("member view leaves the group's drafts out of its list and counts, as members see them", async ({ page }) => {
+  await configurePlatformGroupAdmin(page);
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_groups`, (route) => route.fulfill({ json: [{
+    id: groupId, name: "Baking club", my_role: "admin", member_count: 3, admin_count: 1,
+    competition_count: 2, active_competition_count: 1, draft_competition_count: 1,
+  }] }));
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [
+    { id: memberViewCompetitionId, group_id: groupId, name: "Autumn bake-off", event_type: "remote", submission_type: "photo",
+      status: "submission", submission_deadline: null, voting_deadline: null, results_publish_at: null, allow_participant_voting: false },
+    { id: secondId, group_id: groupId, name: "Winter draft", event_type: "live", submission_type: "photo",
+      status: "draft", submission_deadline: null, voting_deadline: null, results_publish_at: null, allow_participant_voting: false },
+  ] }));
+  await page.goto(`/group/${groupId}`);
+  await expect(page.getByRole("link", { name: "Winter draft", exact: true })).toBeVisible();
+  await expect(page.getByText("2 competitions", { exact: true })).toBeVisible();
+
+  await switchView(page, "Platform administration", "View as member");
+  await expect(page.getByRole("link", { name: "Autumn bake-off", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Winter draft", exact: true })).toHaveCount(0);
+  await expect(page.getByText("1 competition", { exact: true })).toBeVisible();
+  await page.goto("/dashboard");
+  await expect(page.getByRole("list", { name: "Groups", exact: true }).getByText("1 competition", { exact: true })).toBeVisible();
 });
 
 test("member view shows members' access on admin pages, and the menu still switches back @mobile", async ({ page }) => {
