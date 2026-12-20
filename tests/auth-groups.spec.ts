@@ -2524,7 +2524,7 @@ test("members see their own place first, on results and on cards, and deadlines 
     ],
   }));
   await page.route(`${supabaseURL}/rest/v1/rpc/get_my_competition_results`, (route) => route.fulfill({
-    json: [{ competition_id: competitionId, rank: 2, ranked_count: 2 }],
+    json: [{ competition_id: competitionId, rank: 2 }],
   }));
 
   await page.goto(`/competition/${competitionId}`);
@@ -2533,10 +2533,11 @@ test("members see their own place first, on results and on cards, and deadlines 
   await expect(mine).toContainText("Rye bread");
   // The rosette is decoration beside the words.
   await expect(mine.getByRole("img")).toHaveCount(0);
-  // Deadlines: time left while open, the date once passed.
-  await expect(page.getByText("Voting closes in 5 days")).toBeVisible();
-  await expect(page.locator("main time").filter({ hasText: "Voting closes" })).toHaveAttribute("datetime", inFiveDays);
+  // A passed deadline shows its date. Results are out though voting was
+  // scheduled to run 5 more days: the early close shows no stale "closes in".
   await expect(page.getByText(/^Submissions closed /)).toBeVisible();
+  await expect(page.getByText("Voting closes in 5 days")).toHaveCount(0);
+  await expect(page.getByText("Voting closed", { exact: true })).toBeVisible();
   await expectPhoneLayout(page);
 
   // The group page's card says where the member placed.
@@ -2550,6 +2551,11 @@ test("members see their own place first, on results and on cards, and deadlines 
   await page.reload();
   await expect(card).toBeVisible();
   await expect(card.getByTestId("my-result")).toHaveCount(0);
+
+  // While voting is open, its deadline reads as time left, with the exact time.
+  await page.goto(`/competition/${competitionId}`);
+  await expect(page.getByText("Voting closes in 5 days")).toBeVisible();
+  await expect(page.locator("main time").filter({ hasText: "Voting closes" })).toHaveAttribute("datetime", inFiveDays);
 });
 
 test("published results lead with the winning photo and a top 3 podium that shares tied places @mobile", async ({ page }) => {

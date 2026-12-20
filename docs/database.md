@@ -414,7 +414,8 @@ draft out.
 
 Migration `48_my_competition_results.sql` adds `get_my_competition_results()`:
 for each published competition in the caller's groups, the best rank of the
-caller's own non-disqualified entries and how many entries were ranked. Cards
+caller's own non-disqualified entries. It returns no entry count, because a
+deleted account removes its result rows without renumbering the rest. Cards
 use it for "You placed 2nd". Disqualified entries and groups the caller has
 left return nothing; anonymous callers are refused.
 

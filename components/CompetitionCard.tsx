@@ -202,7 +202,7 @@ export function CompetitionCard({ competition, progress, now, group, action, myR
   action?: CompetitionAction;
   children?: ReactNode;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const href = `/competition/${encodeURIComponent(competition.id)}`;
   const role = competition.competition_participants?.[0]?.role;
   return (
@@ -229,7 +229,7 @@ export function CompetitionCard({ competition, progress, now, group, action, myR
           {myResult.rank <= 3 && (
             <span aria-hidden="true"><PlaceRosette place={myResult.rank as 1 | 2 | 3} className="h-8 w-6" /></span>
           )}
-          {(() => { const place = placeMessage(myResult.rank, myResult.ranked_count); return t(place.message, place.values); })()}
+          {(() => { const place = placeMessage(myResult.rank, locale); return t(place.message, place.values); })()}
         </p>
       )}
       <div className="flex flex-wrap items-end justify-end gap-x-3 gap-y-2">

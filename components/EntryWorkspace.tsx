@@ -406,13 +406,16 @@ function MediaGallery({
 
 /**
  * A deadline as members read it: "Voting closes in 5 days" with the exact
- * time beside it, or when it closed once it has passed. Updates every minute.
+ * time beside it, or when it closed once it has passed. An admin can close a
+ * phase before its deadline; `closed` then says so without the stale date.
+ * Updates every minute.
  */
-function Deadline({ at, upcoming, passed }: { at: string; upcoming: string; passed: string }) {
+function Deadline({ at, upcoming, passed, closed, closedEarly }: { at: string; upcoming: string; passed: string; closed: boolean; closedEarly: string }) {
   const { t, locale, formatDateTime } = useLocale();
   const now = useNow();
   const until = Date.parse(at) - now;
   const exact = formatDateTime(at);
+  if (closed && until > 0) return <p>{t(closedEarly)}</p>;
   return (
     <p>
       <time dateTime={at} title={exact}>
@@ -938,7 +941,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   // The member's own best placed entry, as the first thing in the results.
   const ranked = publishedResults.filter((result) => !result.is_disqualified);
   const mine = ranked.filter((result) => result.creator_id === session.user.id).sort((a, b) => a.rank - b.rank)[0];
-  const myPlace = mine ? { rank: mine.rank, title: mine.title, ...placeMessage(mine.rank, ranked.length) } : null;
+  const myPlace = mine ? { rank: mine.rank, title: mine.title, ...placeMessage(mine.rank, locale) } : null;
   // The cover shows the first winner that has a photo; text entries have none.
   const winnerCover = podium.find((result) => result.rank === 1 && (result.media_keys?.length ?? 0) > 0);
 
@@ -980,8 +983,8 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       >
         {(competition.submission_deadline || competition.voting_deadline) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            {competition.submission_deadline && <Deadline at={competition.submission_deadline} upcoming="Submissions close {when}" passed="Submissions closed {date}" />}
-            {competition.voting_deadline && <Deadline at={competition.voting_deadline} upcoming="Voting closes {when}" passed="Voting closed {date}" />}
+            {competition.submission_deadline && <Deadline at={competition.submission_deadline} upcoming="Submissions close {when}" passed="Submissions closed {date}" closedEarly="Submissions closed" closed={!["draft", "submission"].includes(competition.status)} />}
+            {competition.voting_deadline && <Deadline at={competition.voting_deadline} upcoming="Voting closes {when}" passed="Voting closed {date}" closedEarly="Voting closed" closed={["review_pending", "results_published"].includes(competition.status)} />}
           </div>
         )}
         {/* The task comes before the description and rules, however long they are. */}

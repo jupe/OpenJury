@@ -32,13 +32,13 @@ async function seed(db: TestDatabase) {
   `);
 }
 
-const results = (db: TestDatabase) => db.query<{ competition_id: string; rank: number; ranked_count: number }>(
-  "select competition_id, rank, ranked_count from public.get_my_competition_results()");
+const results = (db: TestDatabase) => db.query<{ competition_id: string; rank: number }>(
+  "select competition_id, rank from public.get_my_competition_results()");
 
-test("members get their own place in published competitions, out of the ranked entries", async ({ db }) => {
+test("members get their own place in published competitions", async ({ db }) => {
   await seed(db);
   await db.as(ana);
-  expect((await results(db)).rows).toEqual([{ competition_id: published, rank: 2, ranked_count: 2 }]);
+  expect((await results(db)).rows).toEqual([{ competition_id: published, rank: 2 }]);
 });
 
 test("disqualified entries and groups left behind give no place", async ({ db }) => {

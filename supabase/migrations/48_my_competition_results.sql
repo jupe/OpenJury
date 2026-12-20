@@ -2,12 +2,12 @@ begin;
 
 -- Where the signed-in user's own entries placed in published competitions,
 -- for "You placed 3rd" on competition cards. Disqualified entries are left
--- out, and so are groups the user has left.
+-- out, and so are groups the user has left. There is no entry count: a
+-- deleted account removes its result rows without renumbering the others.
 create function public.get_my_competition_results()
 returns table (
   competition_id uuid,
-  rank integer,
-  ranked_count integer
+  rank integer
 )
 language sql
 stable
@@ -15,11 +15,7 @@ security definer
 set search_path = ''
 as $$
   select result.competition_id,
-         min(result.rank)::integer,
-         (select count(*)::integer
-            from public.published_competition_results as other
-            where other.competition_id = result.competition_id
-              and not other.is_disqualified)
+         min(result.rank)::integer
   from public.published_competition_results as result
   join public.entries as entry on entry.id = result.entry_id
   join public.competitions as competition on competition.id = result.competition_id
