@@ -524,17 +524,11 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
                   className="mt-1 block h-12 w-full rounded border border-slate-300 p-2 text-base" />
               </label>
               <label className="block text-sm font-medium text-slate-700">{t("Who joins")}
-                {/* Without appearance-none, WebKit ignores the select's height. */}
-                <span className="relative mt-1 block">
-                  <select value={linkApproval ? "approval" : "anyone"} onChange={(event) => setLinkApproval(event.target.value === "approval")}
-                    className="block h-12 w-full appearance-none rounded border border-slate-300 bg-white p-2 pr-9 text-base">
-                    <option value="anyone">{t("Anyone with the link")}</option>
-                    <option value="approval">{t("After admin approval")}</option>
-                  </select>
-                  <svg aria-hidden viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="pointer-events-none absolute right-3 top-1/2 size-5 -translate-y-1/2 text-slate-500">
-                    <path d="m5 7.5 5 5 5-5" />
-                  </svg>
-                </span>
+                <select value={linkApproval ? "approval" : "anyone"} onChange={(event) => setLinkApproval(event.target.value === "approval")}
+                  className="mt-1 block h-12 w-full rounded border border-slate-300 bg-white p-2 text-base">
+                  <option value="anyone">{t("Anyone with the link")}</option>
+                  <option value="approval">{t("After admin approval")}</option>
+                </select>
               </label>
             </div>
             {links.map((link) => (

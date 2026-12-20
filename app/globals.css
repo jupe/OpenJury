@@ -34,12 +34,18 @@
 
 /* Topic banners: a light tint behind line drawings in a deeper shade. */
 :root {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23636981' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 7.5 5 5 5-5'/%3E%3C/svg%3E");
   --t-photography-bg: #e8edff; --t-photography: #2e4fe0;
   --t-baking-bg: #fff0d9; --t-baking: #b86e00;
   --t-music-bg: #efeaff; --t-music: #6a46f0;
   --t-code-bg: #dcf4ea; --t-code: #13805b;
   --t-crafts-bg: #ffe6e4; --t-crafts: #d2332f;
   --t-other-bg: #fff4d6; --t-other: #b07a00;
+}
+
+html[data-theme="dark"],
+.demo-toolbar {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23c4cad9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 7.5 5 5 5-5'/%3E%3C/svg%3E");
 }
 
 html[data-theme="dark"] {
@@ -94,6 +100,17 @@ html[data-theme="dark"] {
     border: 1px solid var(--color-slate-300);
     border-radius: 0.875rem;
     padding: 0.65rem 0.8rem;
+  }
+
+  /* WebKit keeps a bordered select at its own ~20px height and drops padding
+     and min-height, so Safari users got tap targets far under 44px. Drawing
+     the select ourselves keeps the height, padding and a chevron everywhere. */
+  select:not([multiple]):not([size]) {
+    appearance: none;
+    background-image: var(--select-chevron);
+    background-position: right 0.75rem center;
+    background-repeat: no-repeat;
+    background-size: 1.25rem;
   }
 
   input[type="file"] {
@@ -332,6 +349,12 @@ html[data-theme="dark"] :where(.bg-red-50) {
 
 html[data-theme="dark"] :where(.text-red-700) {
   color: #fca5a5;
+}
+
+/* Outside the base layer so padding utilities on a select cannot slide its
+   text under the chevron. */
+select:not([multiple]):not([size]) {
+  padding-inline-end: 2.5rem;
 }
 
 html[data-theme="dark"] input:not([type="range"]),
