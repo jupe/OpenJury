@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { connection } from "@/lib/connection";
 
 export function useRealtimeUpdates(
   client: SupabaseClient,
@@ -46,11 +47,14 @@ export function useRealtimeUpdates(
     };
     window.addEventListener("online", refreshWhenVisible);
     document.addEventListener("visibilitychange", refreshWhenVisible);
+    // The server is reachable again after being offline: what is shown may be stale.
+    const stopReconnect = connection.onReconnect(refreshWhenVisible);
 
     return () => {
       active = false;
       window.removeEventListener("online", refreshWhenVisible);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
+      stopReconnect();
       for (const channel of channels) void client.removeChannel(channel);
     };
   }, [client, userId, groupId]);

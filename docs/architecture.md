@@ -19,6 +19,7 @@ app/
                                 /competition/[id]/admin — review and publishing
 components/
   Layout.tsx                    Shared navigation and page container
+  ConnectionStatus.tsx          Header connection dot and offline banner
   Card.tsx                      Content section
   Button.tsx                    Styled native button
   AuthBoundary.tsx              Browser session gate, sign-in, and sign-out
@@ -27,6 +28,7 @@ components/
   Membership.tsx                Invites, group members, platform admin, competition roles
 lib/
   supabase.ts                   Lazy Supabase client
+  connection.ts                 Whether the backend answers, for ConnectionStatus
 supabase/
   migrations/01_initial_schema.sql
   migrations/02_group_access.sql
@@ -43,6 +45,27 @@ groups directly from Supabase, or create a group through an atomic database RPC.
 No private server-rendered data is exposed. Without configuration, each route
 shows fictional, read-only sample content with links across the demo views; no
 groups, submissions, or votes are queried or saved.
+
+## Connection status
+
+The header shows a dot on every page: green when the backend answers, amber
+while connecting or reconnecting, red when it cannot be reached, and grey with
+"Demo" when the app runs on the in-browser demo database. `lib/connection.ts`
+decides from traffic the app sends anyway: the Supabase client's `fetch` and
+realtime heartbeats report each outcome. Any response, including an error
+status, counts as connected; a network failure, a gateway error (502/503/504)
+or a heartbeat timeout counts against it. Two failures in a row, or the
+browser reporting no network, mean offline. While not connected, the monitor
+probes `<SUPABASE_URL>/auth/v1/health` after 5, 10, 30 and then every 60
+seconds, only while the page is visible; nothing is polled while connected.
+A page with no backend traffic within 3 seconds settles its state with one probe.
+
+When offline, a banner under the header says changes will not be saved and
+offers "Try now"; for a lost server it waits 3 seconds so blips stay quiet,
+and for a lost network it appears at once. When the server answers again, a
+short "Connected again" message is announced and pages using
+`useRealtimeUpdates` reload their data. `/api/health` is unchanged: it reports
+only that the Next.js server answers.
 
 ## Roles
 

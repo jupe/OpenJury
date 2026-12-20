@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { configureConnection, connection, trackHeartbeat, trackedFetch } from "@/lib/connection";
 
 declare global {
   interface Window {
@@ -33,9 +34,8 @@ export function passwordSignInEnabled(): boolean {
   return typeof window !== "undefined" && window.__OPENJURY_CONFIG__?.PASSWORD_SIGN_IN === true;
 }
 
-export function getSupabase(): SupabaseClient {
-  if (client) return client;
-
+/** The backend's public URL and anon key, from runtime config or the build; null when there is none. */
+export function supabaseConfig(): { url: string; key: string } | null {
   const config =
     typeof window === "undefined"
       ? {
@@ -45,13 +45,24 @@ export function getSupabase(): SupabaseClient {
       : window.__OPENJURY_CONFIG__;
   const url = config?.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = config?.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  return url && key ? { url, key } : null;
+}
 
-  if (!url || !key) {
+export function getSupabase(): SupabaseClient {
+  if (client) return client;
+
+  const config = supabaseConfig();
+  if (!config) {
     throw new Error(
       "Supabase is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY at runtime, or NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in .env.local. Use only the public anon key.",
     );
   }
 
-  client = createClient(url, key);
+  configureConnection(config.url, config.key);
+  // Every request and realtime heartbeat tells the connection indicator whether the server answers.
+  client = createClient(config.url, config.key, {
+    global: { fetch: trackedFetch(connection) },
+    realtime: { heartbeatCallback: trackHeartbeat(connection) },
+  });
   return client;
 }
