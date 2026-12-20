@@ -5,7 +5,8 @@ begin;
 insert into auth.users (id) values
   ('00000000-0000-0000-0000-000000000001'),
   ('00000000-0000-0000-0000-000000000002'),
-  ('00000000-0000-0000-0000-000000000003');
+  ('00000000-0000-0000-0000-000000000003'),
+  ('00000000-0000-0000-0000-000000000004');
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
@@ -67,8 +68,12 @@ select public.create_group('Second group');
 
 reset role;
 insert into public.group_members (group_id, user_id)
-select id, '00000000-0000-0000-0000-000000000003'
-from public.groups where created_by = '00000000-0000-0000-0000-000000000001';
+select id, member_id
+from public.groups, (values
+  ('00000000-0000-0000-0000-000000000003'::uuid),
+  ('00000000-0000-0000-0000-000000000004'::uuid)
+) as members (member_id)
+where created_by = '00000000-0000-0000-0000-000000000001';
 
 -- Open for entries: members do not read drafts (migration 47).
 insert into public.competitions (id, group_id, name, event_type, status)
@@ -79,8 +84,9 @@ values ('00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-0000000
 insert into public.entries (id, competition_id, creator_id, title)
 values ('00000000-0000-0000-0000-000000000012', '00000000-0000-0000-0000-000000000010',
         '00000000-0000-0000-0000-000000000001', 'Private title');
+-- Cast by another member: nobody may vote for their own entry (migration 25).
 insert into public.votes (entry_id, voter_id, category_id, score)
-values ('00000000-0000-0000-0000-000000000012', '00000000-0000-0000-0000-000000000001',
+values ('00000000-0000-0000-0000-000000000012', '00000000-0000-0000-0000-000000000004',
         '00000000-0000-0000-0000-000000000011', 5);
 
 set local role authenticated;
@@ -98,10 +104,17 @@ begin
      or (select count(*) from public.categories) <> 1 then
     raise exception 'Group members must read competition setup';
   end if;
-  if exists (select 1 from public.entries)
-     or exists (select 1 from public.votes) then
-    raise exception 'Entry and vote data must remain closed';
-  end if;
+  -- Entries and votes are read only through RPCs (migration 04).
+  begin
+    perform 1 from public.entries;
+    raise exception 'Entry data must remain closed';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform 1 from public.votes;
+    raise exception 'Vote data must remain closed';
+  exception when insufficient_privilege then null;
+  end;
   begin
     insert into public.group_members (group_id, user_id, role)
     select id, auth.uid(), 'admin' from public.groups;

@@ -483,6 +483,10 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/competition_attendees.
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/realtime_notifications.sql
 ```
 
+CI runs every file in `supabase/tests/` against the migrated PGlite database
+(`tests/unit/sql-scripts-database.spec.ts`); locally,
+`npx playwright test -c playwright.unit.config.ts sql-scripts` does the same.
+
 Use an owner connection (not an API client). The test creates fixed-ID users
 and test data inside a transaction and rolls everything back; do not run it
 against a production database. The competition setup test covers optional detail

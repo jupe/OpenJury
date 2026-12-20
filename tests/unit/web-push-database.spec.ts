@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { databaseTests, expect, type TestDatabase } from "./support/fixtures";
 
 const test = databaseTests();
@@ -13,9 +12,6 @@ const outsider = "00000000-0000-4000-8000-000000000003";
 const group = "00000000-0000-4000-8000-000000000010";
 const competition = "00000000-0000-4000-8000-000000000020";
 const endpoint = "https://fcm.googleapis.com/fcm/send/first";
-// The SQL scenario manages its own transaction; here it runs inside the test's.
-const startNotifications = readFileSync("supabase/tests/competition_start_notifications.sql", "utf8")
-  .replace(/^begin;$/m, "").replace(/^rollback;\s*$/m, "");
 
 type Claim = { id: string; claim_token: string; event_id: string; phase: string; subscription: unknown; competition_name: string };
 
@@ -242,10 +238,4 @@ test("withdrawn results retire their push, and reopening queues a new one", asyn
   expect(reopened.phase).toBe("results_published");
   await phase(db, "submission");
   expect((await claim(db)).phase).toBe("submission");
-});
-
-test("competition start notifications (supabase/tests/competition_start_notifications.sql)", {
-  annotation: { type: "budget", description: "40ms: replays the whole SQL scenario file, 240 lines of checks" },
-}, async ({ db }) => {
-  await db.exec(startNotifications);
 });

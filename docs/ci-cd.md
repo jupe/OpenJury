@@ -94,8 +94,11 @@ To preview a branch's selection locally: `node .github/scripts/ci-select.mjs ori
     budget × factor (250 ms) fail CI at random, so they fail only above 1 s.
   - `web-push-api.spec.ts`: 150 ms to drive the real 50-delivery drain cap.
   - `invite-registration-api.spec.ts`: 40 ms to drive the real 30-attempt rate limit.
-  - `web-push-database.spec.ts`: 40 ms to replay
-    `supabase/tests/competition_start_notifications.sql`.
+  - `sql-scripts-database.spec.ts`: 100 ms per file to replay a whole
+    `supabase/tests/*.sql` scenario, up to 600 lines of checks. Warm runs take
+    10–60 ms locally; `participant_voting`, `competition_setup`,
+    `admin_review_and_publication` and `transactional_lifecycle` are the
+    slowest.
 - **Browser tests:** a soft budget of 240 s for all projects and 150 s otherwise.
   Going over it adds a warning to the run, not a failure.
 - **Jobs:** selection and `checks` 5 minutes; lint/type check, unit and
@@ -114,12 +117,13 @@ PL/pgSQL compilation are paid before timing. API route tests stub `fetch`, SMTP
 and push delivery, and warm the route once per worker. Waits go through
 `lib/timers.ts`, which tests replace with a virtual clock.
 
-`supabase/tests/*.sql` are not run in CI, except
-`competition_start_notifications.sql` from the web push unit tests. Seven of
-them fail in PGlite on `main`: `admin_review_and_publication`,
-`competition_deletion`, `competition_setup`, `group_access`,
-`participant_voting`, `secure_submissions` and `transactional_lifecycle`. Wire
-each in through the database fixture once it passes.
+Every `supabase/tests/*.sql` scenario runs as its own unit test in
+`tests/unit/sql-scripts-database.spec.ts`, which finds them with `readdir`, so a
+new file runs without changing the spec. Each file must start with `begin;`
+(after comments) and end with `rollback;`; the spec drops those two lines and
+runs the rest inside the test's rolled-back transaction, as the database owner.
+The files stay plain psql scripts, so they also run against a real Supabase
+database (see [database.md](database.md)).
 
 ### Measurements
 

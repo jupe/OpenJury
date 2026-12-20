@@ -420,6 +420,19 @@ begin
   ) <> 'review_pending' then
     raise exception 'Admin could not return published results to review';
   end if;
+  begin
+    perform public.get_published_competition_results('00000000-0000-0000-0000-000000000071');
+    raise exception 'Published results remained visible after returning to review';
+  exception when insufficient_privilege then null;
+  end;
+end;
+$$;
+
+-- The snapshot tables are private to the owner (checked above), so inspect
+-- them as the owner.
+reset role;
+do $$
+begin
   if exists (
     select 1 from public.published_competition_results
     where competition_id = '00000000-0000-0000-0000-000000000071'
@@ -429,11 +442,6 @@ begin
   ) then
     raise exception 'Returning to review retained published result snapshots';
   end if;
-  begin
-    perform public.get_published_competition_results('00000000-0000-0000-0000-000000000071');
-    raise exception 'Published results remained visible after returning to review';
-  exception when insufficient_privilege then null;
-  end;
 end;
 $$;
 

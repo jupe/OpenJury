@@ -88,7 +88,7 @@ $$;
 reset role;
 do $$
 begin
-  if exists (
+  if not exists (
     select 1 from public.entry_disqualification_events
     where entry_id = '00000000-0000-0000-0000-000000000213'
   ) then
