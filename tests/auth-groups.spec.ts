@@ -524,11 +524,14 @@ test("small phone forms, long names and landscape stay usable @mobile", async ({
     await page.getByRole("textbox", { name: "Competition name" }).fill("Phone bake-off");
     await page.getByLabel("Submission deadline", { exact: true }).fill("2026-11-01T12:00");
     await page.getByLabel("Voting deadline", { exact: true }).fill("2026-11-02T12:00");
+    // A competition needs a category, so the only one offers no remove button.
+    await expect(page.getByRole("button", { name: "Remove category" })).toHaveCount(0);
     await page.getByRole("button", { name: "Add category" }).click();
     await expect(page.getByRole("textbox", { name: "Category name" })).toHaveCount(2);
     await expectPhoneLayout(page);
     await page.getByRole("button", { name: "Remove category" }).last().click();
     await expect(page.getByRole("textbox", { name: "Category name" })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Remove category" })).toHaveCount(0);
   }
 });
 
@@ -551,6 +554,10 @@ test("competition card details wrap inside the card on phones (fi) @mobile", asy
     await page.goto(`/group/${groupId}`);
     const card = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: /Joulukuvakilpailu/ }) });
     await expect(card).toContainText("12 mukana");
+    // Your role is a text label, not a focusable round icon that looks like an edit button.
+    await expect(card.getByText("Osallistuja", { exact: true })).toBeVisible();
+    await expect(card.getByRole("img")).toHaveCount(0);
+    await expect(card.locator("[tabindex]")).toHaveCount(0);
     await expect(card).toContainText("4/10 jättänyt ehdotuksen");
     await expect(card).toContainText("Osallistuminen päättyy 23 tunnin päästä");
     const overflow = await card.evaluate((item) => {
@@ -1776,7 +1783,9 @@ test("dashboard and group lobby show member and competition counts @mobile", asy
   await expect(group.getByText("1 member", { exact: true })).toBeVisible();
   await expect(group.getByText("3 competitions", { exact: true })).toBeVisible();
   await expect(group.getByText("2 active", { exact: true })).toBeVisible();
-  await expect(group.getByRole("img", { name: "You are an admin" })).toBeVisible();
+  // A plain label, not a round icon that looks like a button.
+  await expect(group.getByText("Admin", { exact: true })).toHaveAttribute("title", "You are an admin");
+  await expect(group.getByRole("img")).toHaveCount(0);
 
   await page.goto(`/group/${groupId}`);
   await expect(page.getByText("3 competitions", { exact: true })).toBeVisible();
@@ -3318,7 +3327,8 @@ test("group admins manage members, email invites, and invite links", async ({ pa
   await page.goto(`/group/${groupId}`);
   await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
   await expect(page.getByText("member@example.com (you)")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Remove group admin role from member@example.com" })).toBeDisabled();
+  // The only admin can neither step down nor be removed, so neither button is offered.
+  await expect(page.getByRole("button", { name: "Remove group admin role from member@example.com" })).toHaveCount(0);
   await page.getByRole("button", { name: "Make friend@example.com a group admin" }).click();
   await expect.poll(() => calls.at(-1)).toEqual({
     name: "set_group_member_role", body: { p_group_id: groupId, p_user_id: otherId, p_role: "admin" },
@@ -3716,6 +3726,9 @@ test("invite links can be shared and show when they expire", async ({ page }) =>
   });
   await page.goto(`/group/${groupId}`);
   await expect(page.getByText("@robin")).toBeVisible();
+  // The only admin can neither step down nor be removed, so neither button is offered.
+  await expect(page.getByRole("button", { name: "Remove group admin role from member@example.com" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Make robin@users.openjury.invalid a group admin" })).toBeVisible();
   await expect(page.getByText("robin@users.openjury.invalid")).toHaveCount(0);
   await expect(page.getByText("kim@example.com · waiting for them to accept")).toBeVisible();
   await expect(page.getByText("new@example.com · waiting to sign in")).toBeVisible();

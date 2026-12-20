@@ -547,7 +547,6 @@ const finnish: Record<string, string> = {
   "Unable to load members. Please try again.": "Jäsenten lataaminen epäonnistui. Yritä uudelleen.",
   "Retry members": "Yritä ladata jäsenet uudelleen",
   "Remove": "Poista",
-  "A group needs at least one admin. Make someone else an admin first.": "Ryhmällä on oltava vähintään yksi ylläpitäjä. Tee ensin joku toinen ylläpitäjäksi.",
   "Invite by email": "Kutsu sähköpostitse",
   "An invitation email is sent. They join when they sign in with this address.": "Kutsu lähetetään sähköpostitse. Henkilö liittyy, kun hän kirjautuu tällä osoitteella.",
   "Resend invite to {email}": "Lähetä kutsu uudelleen osoitteeseen {email}",

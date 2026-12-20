@@ -416,15 +416,18 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
                     {member.role === "member" ? (
                       <IconButton icon="promote" disabled={!!working} aria-label={t("Make {email} a group admin", { email: member.email })} onClick={() => void act(member.user_id, "change role", () =>
                         client.rpc("set_group_member_role", { p_group_id: groupId, p_user_id: member.user_id, p_role: "admin" }))} />
+                    ) : lastAdmin ? (
+                      // The only admin cannot step down or be removed, so offer neither.
+                      <span className="size-12 shrink-0" />
                     ) : (
-                      <IconButton icon="demote" disabled={!!working || lastAdmin} aria-label={t("Remove group admin role from {email}", { email: member.email })} title={lastAdmin ? t("A group needs at least one admin. Make someone else an admin first.") : undefined} onClick={() => {
+                      <IconButton icon="demote" disabled={!!working} aria-label={t("Remove group admin role from {email}", { email: member.email })} onClick={() => {
                         if (self && !window.confirm(t("Stop being a group admin? You will lose access to group management."))) return;
                         void act(member.user_id, "change role", () =>
                           client.rpc("set_group_member_role", { p_group_id: groupId, p_user_id: member.user_id, p_role: "member" }));
                       }} />
                     )}
-                    {self ? <span className="size-12 shrink-0" /> : (
-                      <IconButton icon="removeMember" tone="danger" disabled={!!working || lastAdmin} aria-label={t("Remove {email} from the group", { email: member.email })} onClick={() => {
+                    {self || lastAdmin ? <span className="size-12 shrink-0" /> : (
+                      <IconButton icon="removeMember" tone="danger" disabled={!!working} aria-label={t("Remove {email} from the group", { email: member.email })} onClick={() => {
                         if (!window.confirm(t("Remove {email} from this group?", { email: member.email }))) return;
                         void act(member.user_id, "remove member", () =>
                           client.rpc("remove_group_member", { p_group_id: groupId, p_user_id: member.user_id }));

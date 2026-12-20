@@ -1504,16 +1504,18 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
           {transitionError && <p role="alert"><ErrorText error={transitionError} /></p>}
           {competitionStatus === "draft" && (
             <>
-              <label className="my-3 flex min-h-11 items-center gap-3">
-                <input
-                  type="checkbox"
-                  checked={notifyMembers}
-                  disabled={transitioning || session.access_token.startsWith("demo-")}
-                  onChange={(event) => setNotifyMembers(event.target.checked)}
-                  className="h-11 w-11 shrink-0 accent-indigo-600"
-                />
-                {t("Email existing group members when submissions open")}
-              </label>
+              {!session.access_token.startsWith("demo-") && (
+                <label className="my-3 flex min-h-11 items-center gap-3">
+                  <input
+                    type="checkbox"
+                    checked={notifyMembers}
+                    disabled={transitioning}
+                    onChange={(event) => setNotifyMembers(event.target.checked)}
+                    className="h-11 w-11 shrink-0 accent-indigo-600"
+                  />
+                  {t("Email existing group members when submissions open")}
+                </label>
+              )}
               <p className="mb-3 text-sm text-slate-600">
                 {t(session.access_token.startsWith("demo-")
                   ? "Email notifications are unavailable in the demo."
