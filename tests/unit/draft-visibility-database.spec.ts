@@ -71,3 +71,38 @@ test("members see the competition and can join once submissions open", async ({ 
   expect(await groupCounts(db)).toEqual({ competition_count: 2, active_competition_count: 2, draft_competition_count: 0 });
   await db.query("select public.join_competition($1, 'participant')", [draft]);
 });
+
+test("a member's own role row in a draft stays hidden, as when a competition returns to draft", async ({ db }) => {
+  await seed(db);
+  // Joined before migration 47 made drafts unjoinable for members.
+  await db.exec(`insert into public.competition_participants(competition_id,user_id,role) values
+    ('${open}','${ana}','participant'),('${draft}','${ana}','participant'),('${draft}','${lead}','audience')`);
+  await db.as(ana);
+  expect(await ids(db, "select competition_id as id from public.competition_participants")).toEqual([open]);
+  await db.as(lead);
+  expect(await ids(db, "select competition_id as id from public.competition_participants")).toEqual([draft]);
+});
+
+const draftCalls = [
+  "select * from public.get_my_submission($1)",
+  "select * from public.get_my_ballot($1)",
+  "select public.save_submission($1, null, 'Pie', '{}')",
+  "select public.save_text_submission($1, null, 'Pie', 'Text')",
+  `select public.save_ballot($1, 1, '[{"category_id":"${draftCategory}","score":1}]')`,
+];
+
+test("member RPCs answer a draft as an unknown competition, before any feature-specific error", async ({ db }) => {
+  await seed(db);
+  await db.exec(`insert into public.competition_participants(competition_id,user_id,role) values ('${draft}','${ana}','participant')`);
+  await db.as(ana);
+  for (const sql of draftCalls) {
+    await expect(db.query(sql, [draft])).rejects.toThrow("Competition not found or access denied");
+  }
+});
+
+test("admins calling the same RPCs on a draft reach the usual checks", async ({ db }) => {
+  await seed(db);
+  await db.as(lead);
+  expect((await db.query(draftCalls[0], [draft])).rows).toEqual([]);
+  await expect(db.query(draftCalls[3], [draft])).rejects.toThrow("Text submissions are not enabled");
+});

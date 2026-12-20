@@ -1809,7 +1809,9 @@ test("the groups page lists each group's live competitions and offers group crea
     { id: otherGroup, name: "Chess club", my_role: "member", member_count: 2, admin_count: 1,
       competition_count: 0, active_competition_count: 0, draft_competition_count: 0 },
   ] }));
+  const realtime = await mockRealtime(page);
   let competitionQuery = "";
+  let closedPhase = false;
   await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => {
     competitionQuery = new URL(route.request().url()).search;
     return route.fulfill({ json: [
@@ -1817,6 +1819,8 @@ test("the groups page lists each group's live competitions and offers group crea
         submission_deadline: null, voting_deadline: "2030-01-02T12:00:00Z" },
       { id: thirdId, group_id: groupId, name: "Long name ".repeat(12).trim(), status: "submission",
         submission_deadline: "2030-01-01T12:00:00Z", voting_deadline: null },
+      ...closedPhase ? [{ id: "55555555-5555-4555-8555-555555555555", group_id: otherGroup, name: "Late openings",
+        status: "submission", submission_deadline: "2020-01-01T12:00:00Z", voting_deadline: null }] : [],
     ] });
   });
 
@@ -1832,8 +1836,20 @@ test("the groups page lists each group's live competitions and offers group crea
   await expect(live.getByRole("listitem").first()).toContainText("Open for entries");
   await expect(live.getByRole("link", { name: "Spring bake-off" })).toHaveAttribute("href", `/competition/${secondId}`);
   await expect(live.getByRole("listitem").last()).toContainText("Voting");
-  await expect(groups.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Chess club" }) })
-    .getByRole("list", { name: "Live competitions" })).toHaveCount(0);
+  const chess = groups.getByRole("listitem").filter({ has: page.getByRole("link", { name: "Chess club" }) });
+  await expect(chess.getByRole("list", { name: "Live competitions" })).toHaveCount(0);
+
+  // Every loaded group's topic is followed, also one without live competitions:
+  // a competition opening there refreshes the list in place.
+  await expect.poll(() => realtime.hasChannel(`group:${otherGroup}`)).toBe(true);
+  expect(realtime.hasChannel(`group:${groupId}`)).toBe(true);
+  closedPhase = true;
+  realtime.broadcast(`group:${otherGroup}`, "data_changed");
+  // A phase still open after its deadline says so instead of "Open for entries".
+  const late = chess.getByRole("list", { name: "Live competitions" }).getByRole("listitem");
+  await expect(late).toContainText("Submission deadline passed");
+  await expect(late).not.toContainText("Open for entries");
+  await expect(late.getByRole("link", { name: "Late openings" })).toBeVisible();
 
   // Creating a group is a secondary action after the list, with the same dialog.
   const create = page.getByRole("button", { name: "Create a group" });
@@ -1843,6 +1859,34 @@ test("the groups page lists each group's live competitions and offers group crea
   await expectPhoneLayout(page);
   await create.click();
   await expect(page.getByRole("dialog", { name: "New group" }).getByRole("textbox", { name: "Group name" })).toBeVisible();
+});
+
+test("group creation stays available while groups load, after a failure, and across refreshes", async ({ page }) => {
+  await configure(page, true);
+  const realtime = await mockRealtime(page);
+  let fail = true;
+  await page.route(`${supabaseURL}/rest/v1/groups**`, (route) => fail
+    ? route.fulfill({ status: 500, json: { message: "Groups are down" } })
+    : route.fulfill({ json: [{ id: groupId, name: "Baking club" }] }));
+  await page.goto("/dashboard");
+  await expect(page.getByRole("alert").filter({ hasText: "Groups are down" })).toBeVisible();
+  const create = page.getByRole("button", { name: "Create a group" });
+  await create.click();
+  await expect(page.getByRole("dialog", { name: "New group" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  fail = false;
+  await page.getByRole("button", { name: "Retry groups" }).click();
+  await expect(page.getByRole("link", { name: "Baking club" })).toBeVisible();
+  // A realtime refresh keeps the list and the focused button in place.
+  await create.focus();
+  await expect.poll(() => realtime.hasChannel(`group:${groupId}`)).toBe(true);
+  let reloaded = false;
+  page.on("request", (request) => { if (request.url().includes("/rest/v1/groups")) reloaded = true; });
+  realtime.broadcast(`group:${groupId}`, "data_changed");
+  await expect.poll(() => reloaded).toBe(true);
+  await expect(page.getByRole("link", { name: "Baking club" })).toBeVisible();
+  await expect(create).toBeFocused();
 });
 
 test("competition setup guides expand without clutter or mobile overflow @mobile", async ({ page }) => {

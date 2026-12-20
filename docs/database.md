@@ -397,7 +397,16 @@ all of them. The member-facing projections follow the same rule:
 display can leave them out; `get_group_competition_progress` and
 `get_my_competition_progress` return draft rows only to admins; and
 `join_competition` treats a draft as not found for members, while admins may
-still join one. Returning a competition to draft hides it from members again.
+still join one. Returning a competition to draft hides it from members again,
+and so does the own-role policy on `competition_participants`, which now also
+requires the referenced competition to be readable. The member RPCs that take a
+competition ID (`get_my_submission`, `get_my_ballot`, `save_submission`,
+`save_text_submission` and `save_ballot`) first call the internal
+`require_visible_competition`, so a member gets "Competition not found or access
+denied" for a draft before any data or feature-specific error; their previous
+bodies are kept as `*_unguarded`, callable by no client role. Blind voting,
+published results and the storage media checks already refuse drafts with the
+same answer as any closed phase.
 `get_platform_groups()` is unchanged, so platform administrators still see
 every status. Realtime broadcasts carry no row data, only a "something changed"
 signal on the group topic, so members refetch and row-level security leaves the

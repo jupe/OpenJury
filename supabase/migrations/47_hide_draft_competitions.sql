@@ -210,4 +210,149 @@ begin
 end;
 $$;
 
+-- A member's own role row names its competition, so it follows the
+-- competition's visibility: rows of members who joined a draft before this
+-- migration, or whose competition went back to draft, stay hidden meanwhile.
+drop policy "Members read their own competition roles" on public.competition_participants;
+create policy "Members read their own competition roles"
+on public.competition_participants for select to authenticated
+using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.competitions
+    where competitions.id = competition_participants.competition_id
+  )
+);
+
+-- Member RPCs that take a competition ID answer a draft as they answer an
+-- unknown ID, before any data or feature-specific error. Everything else
+-- (non-members, other phases) is left to the guarded function.
+create function public.require_visible_competition(p_competition_id uuid)
+returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if exists (
+    select 1 from public.competitions as competition
+    where competition.id = p_competition_id
+      and competition.status = 'draft'
+      and not exists (
+        select 1 from public.group_members as membership
+        where membership.group_id = competition.group_id
+          and membership.user_id = auth.uid()
+          and membership.role = 'admin'
+      )
+  ) then
+    raise exception 'Competition not found or access denied' using errcode = '42501';
+  end if;
+end;
+$$;
+revoke all on function public.require_visible_competition(uuid)
+  from public, anon, authenticated, service_role;
+
+alter function public.get_my_submission(uuid) rename to get_my_submission_unguarded;
+revoke all on function public.get_my_submission_unguarded(uuid)
+  from public, anon, authenticated, service_role;
+create function public.get_my_submission(p_competition_id uuid)
+returns table (id uuid, title text, media_keys text[], submission_text text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.require_visible_competition(p_competition_id);
+  return query select * from public.get_my_submission_unguarded(p_competition_id);
+end;
+$$;
+revoke all on function public.get_my_submission(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.get_my_submission(uuid) to authenticated;
+
+alter function public.get_my_ballot(uuid) rename to get_my_ballot_unguarded;
+revoke all on function public.get_my_ballot_unguarded(uuid)
+  from public, anon, authenticated, service_role;
+create function public.get_my_ballot(p_competition_id uuid)
+returns table (entry_number bigint, category_id uuid, score integer)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.require_visible_competition(p_competition_id);
+  return query select * from public.get_my_ballot_unguarded(p_competition_id);
+end;
+$$;
+revoke all on function public.get_my_ballot(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.get_my_ballot(uuid) to authenticated;
+
+alter function public.save_submission(uuid, uuid, text, text[]) rename to save_submission_unguarded;
+revoke all on function public.save_submission_unguarded(uuid, uuid, text, text[])
+  from public, anon, authenticated, service_role;
+create function public.save_submission(
+  p_competition_id uuid,
+  p_entry_id uuid,
+  p_title text,
+  p_media_keys text[]
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.require_visible_competition(p_competition_id);
+  return public.save_submission_unguarded(p_competition_id, p_entry_id, p_title, p_media_keys);
+end;
+$$;
+revoke all on function public.save_submission(uuid, uuid, text, text[])
+  from public, anon, authenticated, service_role;
+grant execute on function public.save_submission(uuid, uuid, text, text[]) to authenticated;
+
+alter function public.save_text_submission(uuid, uuid, text, text) rename to save_text_submission_unguarded;
+revoke all on function public.save_text_submission_unguarded(uuid, uuid, text, text)
+  from public, anon, authenticated, service_role;
+create function public.save_text_submission(
+  p_competition_id uuid,
+  p_entry_id uuid,
+  p_title text,
+  p_submission_text text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.require_visible_competition(p_competition_id);
+  return public.save_text_submission_unguarded(p_competition_id, p_entry_id, p_title, p_submission_text);
+end;
+$$;
+revoke all on function public.save_text_submission(uuid, uuid, text, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.save_text_submission(uuid, uuid, text, text) to authenticated;
+
+alter function public.save_ballot(uuid, bigint, jsonb) rename to save_ballot_unguarded;
+revoke all on function public.save_ballot_unguarded(uuid, bigint, jsonb)
+  from public, anon, authenticated, service_role;
+create function public.save_ballot(
+  p_competition_id uuid,
+  p_entry_number bigint,
+  p_scores jsonb
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.require_visible_competition(p_competition_id);
+  perform public.save_ballot_unguarded(p_competition_id, p_entry_number, p_scores);
+end;
+$$;
+revoke all on function public.save_ballot(uuid, bigint, jsonb)
+  from public, anon, authenticated, service_role;
+grant execute on function public.save_ballot(uuid, bigint, jsonb) to authenticated;
+
 commit;

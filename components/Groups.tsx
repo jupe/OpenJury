@@ -2,7 +2,7 @@
 
 import EmptyState from "@/components/EmptyState";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
@@ -13,6 +13,7 @@ import Button from "@/components/Button";
 import IconButton, { Icon } from "@/components/IconButton";
 import Card from "@/components/Card";
 import { StatusBadge } from "@/components/CompetitionStatus";
+import { useNow } from "@/components/CompetitionCard";
 import InstallTip from "@/components/InstallTip";
 import { useLocale } from "@/lib/i18n";
 import { failureMessage } from "@/lib/errors";
@@ -113,18 +114,25 @@ async function loadLiveCompetitions(client: ReturnType<typeof useAuth>["client"]
       .in("status", ["submission", "voting"])
       .abortSignal(signal);
     if (error || !Array.isArray(data)) return [];
-    const deadline = (competition: LiveCompetition) =>
-      Date.parse((competition.status === "submission" ? competition.submission_deadline : competition.voting_deadline) ?? "")
-      || Number.MAX_SAFE_INTEGER;
+    const deadline = (competition: LiveCompetition) => Date.parse(phaseDeadline(competition) ?? "") || Number.MAX_SAFE_INTEGER;
     return (data as LiveCompetition[]).sort((a, b) => deadline(a) - deadline(b) || a.name.localeCompare(b.name));
   } catch {
     return [];
   }
 }
 
-/** A group's live competitions as a light list of links, each with its phase. */
-function LiveCompetitions({ competitions }: { competitions: LiveCompetition[] }) {
-  const { t } = useLocale();
+/** The deadline of the phase the competition is in, if it has one. */
+function phaseDeadline(competition: LiveCompetition) {
+  return competition.status === "submission" ? competition.submission_deadline : competition.voting_deadline;
+}
+
+/**
+ * A group's live competitions as a light list of links, each with its phase.
+ * A phase whose deadline has passed but that is still open says so instead:
+ * saves are already refused.
+ */
+function LiveCompetitions({ competitions, now }: { competitions: LiveCompetition[]; now: number }) {
+  const { t, formatDateTime } = useLocale();
   if (!competitions.length) return null;
   return (
     <ul aria-label={t("Live competitions")} className="mt-1 border-l-2 border-slate-100 pl-3">
@@ -134,7 +142,15 @@ function LiveCompetitions({ competitions }: { competitions: LiveCompetition[] })
             className="inline-flex min-h-11 min-w-0 flex-1 items-center break-words text-sm font-medium text-slate-800 underline decoration-slate-300 underline-offset-2 hover:decoration-slate-600 [overflow-wrap:anywhere]">
             {competition.name}
           </Link>
-          <StatusBadge status={competition.status} compact />
+          {(() => {
+            const deadline = phaseDeadline(competition);
+            if (!deadline || Date.parse(deadline) > now) return <StatusBadge status={competition.status} compact />;
+            return (
+              <time dateTime={deadline} title={formatDateTime(deadline)} className="shrink-0 text-xs font-semibold text-amber-800">
+                {t(competition.status === "submission" ? "Submission deadline passed" : "Voting deadline passed")}
+              </time>
+            );
+          })()}
         </li>
       ))}
     </ul>
@@ -200,14 +216,14 @@ export function GroupList() {
   const [attempt, setAttempt] = useState(0);
   const mounted = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  const refresh = useCallback(() => {
-    setLoading(true);
-    setError("");
-    setGroups([]);
-    setAttempt((value) => value + 1);
-  }, []);
+  const now = useNow();
+  // Refetches in place: the list and the create button stay while it loads.
+  const refresh = useCallback(() => setAttempt((value) => value + 1), []);
+  // Every loaded group, also those without live competitions: competition
+  // changes arrive on group topics.
+  const groupIds = useMemo(() => groups.map((group) => group.id), [groups]);
 
-  useRealtimeUpdates(client, session.user.id, null, refresh);
+  useRealtimeUpdates(client, session.user.id, groupIds, refresh);
 
   useEffect(() => {
     mounted.current = true;
@@ -229,6 +245,7 @@ export function GroupList() {
           return;
         }
         setGroups(data || []);
+        setError("");
         const [loaded, pending, competitions] = await Promise.all([
           loadOverviews(client, controller.signal), loadInvitations(client, controller.signal),
           loadLiveCompetitions(client, controller.signal),
@@ -305,7 +322,7 @@ export function GroupList() {
                     </span>
                   )}
                 </div>
-                <LiveCompetitions competitions={live.filter((competition) => competition.group_id === group.id)} />
+                <LiveCompetitions competitions={live.filter((competition) => competition.group_id === group.id)} now={now} />
               </li>
             );
           })}
@@ -315,11 +332,10 @@ export function GroupList() {
           <p>{t("You do not belong to any groups yet. Open an invite link from a group admin, or create a group below.")}</p>
         </EmptyState>
       )}
-      {!loading && !error && (
-        <div className="border-t border-slate-100 pt-4">
-          <Button variant="secondary" onClick={() => dialog.current?.showModal()}>{t("Create a group")}</Button>
-        </div>
-      )}
+      {/* Always there: creating a group needs neither the list nor its loading to finish. */}
+      <div className="border-t border-slate-100 pt-4">
+        <Button variant="secondary" onClick={() => dialog.current?.showModal()}>{t("Create a group")}</Button>
+      </div>
       {createdId && <p role="status">{t("Group created.")} <Link className="underline" href={`/group/${createdId}`}>{t("Open group")}</Link></p>}
       <dialog ref={dialog} aria-labelledby="new-group-title" onClose={() => setCreateError("")} className="app-dialog m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl p-5 shadow-xl">
         <form onSubmit={createGroup} className="space-y-4" aria-busy={creating}>
