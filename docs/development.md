@@ -26,8 +26,10 @@ If you do not use nvm, install the same Node.js version directly.
 
 Type checking uses the native TypeScript 7 compiler. The `typescript` package
 is temporarily aliased to the TypeScript 6 compatibility API because
-typescript-eslint does not yet support TypeScript 7. Remove the compatibility
-alias once its tools support the TypeScript 7 API.
+typescript-eslint does not yet support TypeScript 7. Next.js also uses this
+compatibility package for its own build check, so the build first runs the
+TypeScript 7 type check separately. Remove the compatibility alias once its
+tools support the TypeScript 7 API.
 
 Available commands:
 
