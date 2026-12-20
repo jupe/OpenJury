@@ -86,8 +86,11 @@ To preview a branch's selection locally: `node .github/scripts/ci-select.mjs ori
   covers its body, test-scoped fixtures and `beforeEach`; the worker's database
   and `beforeAll` warm-up are excluded. Justified exceptions carry a
   `budget` annotation in code:
-  - `automation.spec.js`: 50 ms for tests that run workflow shell steps in a bash
-    child process (CI image preparation, image promotion, the `checks` gate).
+  - `automation.spec.js`: 200 ms for tests that run workflow shell steps in a bash
+    child process (CI image preparation, the image key, image promotion, the
+    `checks` gate). They usually take 15–40 ms, but process start-up and file
+    copies on a busy runner occasionally take ten times that, which made a
+    50 ms budget fail CI at random.
   - `web-push-api.spec.ts`: 150 ms to drive the real 50-delivery drain cap.
   - `invite-registration-api.spec.ts`: 40 ms to drive the real 30-attempt rate limit.
   - `web-push-database.spec.ts`: 40 ms to replay
