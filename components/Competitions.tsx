@@ -9,7 +9,8 @@ import Button from "@/components/Button";
 import Card from "@/components/Card";
 import IconButton, { IconLink } from "@/components/IconButton";
 import { CompetitionCard, type Progress } from "@/components/CompetitionCard";
-import { topicLabels, topicOf, topics, type Topic } from "@/lib/topics";
+import ThemeSelect from "@/components/ThemeSelect";
+import { topicOf, type Topic } from "@/lib/topics";
 import type { CompetitionRoleName } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
 import { useEffectiveGroupRole } from "@/components/PlatformAdmin";
@@ -523,11 +524,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
             <label className="block">{t("Competition name")}
               <input required maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
             </label>
-            <label className="block">{t("Topic")}
-              <select value={draft.topic} onChange={(event) => setDraft({ ...draft, topic: topicOf(event.target.value) })} className="mt-1 block w-full rounded border border-slate-300 p-2">
-                {topics.map((topic) => <option key={topic} value={topic}>{t(topicLabels[topic])}</option>)}
-              </select>
-            </label>
+            <ThemeSelect value={draft.topic} onChange={(topic) => setDraft({ ...draft, topic })} />
             <div>
               <SetupLabel label="Description (optional)" htmlFor="competition-description" help="Tell members what the competition is about, such as the theme, location, or what to submit. You can update the description and rules later." />
               <textarea id="competition-description" maxLength={10000} rows={3} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />

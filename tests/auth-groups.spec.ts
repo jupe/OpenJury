@@ -2078,7 +2078,7 @@ test("admins edit competition details after opening; members read plain text det
   await configure(page, true);
   const competitionId = "33333333-3333-4333-8333-333333333333";
   const competition = {
-    id: competitionId, group_id: groupId, name: "Autumn bake-off", max_submission_images: 5,
+    id: competitionId, group_id: groupId, name: "Autumn bake-off", max_submission_images: 5, topic: "baking",
     description: "Original description" as string | null, rules: null as string | null,
     status: "submission", submission_deadline: null, voting_deadline: null,
     groups: { name: "Baking club" },
@@ -2095,7 +2095,7 @@ test("admins edit competition details after opening; members read plain text det
     const body = route.request().postDataJSON();
     saves.push(body);
     if (failSave) return route.fulfill({ status: 400, json: { message: "Please try again" } });
-    Object.assign(competition, { name: body.p_name, description: body.p_description, rules: body.p_rules, max_submission_images: body.p_max_submission_images });
+    Object.assign(competition, { name: body.p_name, description: body.p_description, rules: body.p_rules, max_submission_images: body.p_max_submission_images, topic: body.p_topic ?? competition.topic });
     return route.fulfill({ json: null });
   });
   await page.goto(`/competition/${competitionId}/admin`);
@@ -2125,6 +2125,10 @@ test("admins edit competition details after opening; members read plain text det
   await page.getByLabel("Description (optional)").fill("  Share your best bakes.\nEveryone is welcome.  ");
   await page.getByLabel("Rules (optional)").fill("<b>No identifying marks.</b>\nOne entry per person.");
   await page.getByLabel("Maximum photos per entry").fill("8");
+  // The theme stays changeable after opening; the preview follows the pick.
+  await expect(page.getByLabel("Competition theme")).toHaveValue("baking");
+  await page.getByLabel("Competition theme").selectOption("christmas");
+  await expect(page.locator(".theme-preview")).toHaveAttribute("data-topic", "christmas");
   await page.getByRole("button", { name: "Save details" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("Unable to save competition details: Please try again");
   await expect(page.getByLabel("Competition name")).toHaveValue("  Winter bake-off  ");
@@ -2138,6 +2142,7 @@ test("admins edit competition details after opening; members read plain text det
     p_description: "Share your best bakes.\nEveryone is welcome.",
     p_rules: "<b>No identifying marks.</b>\nOne entry per person.",
     p_max_submission_images: 8,
+    p_topic: "christmas",
   });
   await expect(page.getByText("Status: Open for entries")).toBeVisible();
   await expectPhoneLayout(page);
@@ -2145,6 +2150,7 @@ test("admins edit competition details after opening; members read plain text det
   await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: "member" }] }));
   await page.goto(`/competition/${competitionId}`);
   await expect(page.getByRole("heading", { name: "Description", exact: true })).toBeVisible();
+  await expect(page.locator(".topic-banner")).toHaveAttribute("data-topic", "christmas");
   await expect(page.getByRole("heading", { name: "Scoring categories", exact: true })).toBeVisible();
   await expect(page.getByText("Creativity (4 points)")).toBeVisible();
   await expect(page.getByText("Share your best bakes. Everyone is welcome.")).toBeVisible();
@@ -2160,7 +2166,9 @@ test("admins edit competition details after opening; members read plain text det
   await page.getByLabel("Rules (optional)").fill("");
   await page.getByRole("button", { name: "Save details" }).click();
   await expect(page.getByRole("status")).toHaveText("Competition details saved.");
-  expect(saves[2]).toMatchObject({ p_description: null, p_rules: null });
+  // An unchanged theme is sent as null, keeping whatever is stored.
+  expect(saves[2]).toMatchObject({ p_description: null, p_rules: null, p_topic: null });
+  expect(competition.topic).toBe("christmas");
   await expect(page.getByRole("heading", { name: "Description", exact: true })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Rules", exact: true })).toHaveCount(0);
 
@@ -2242,7 +2250,7 @@ test("competition details follow the selected language without translating user 
   await expect(page.getByRole("status")).toHaveText("Kilpailun tiedot tallennettu.");
   expect(saved).toEqual({
     p_competition_id: competitionId, p_name: "Winter bake-off", p_description: "Description", p_rules: "Rules",
-    p_max_submission_images: 5,
+    p_max_submission_images: 5, p_topic: null,
   });
   await expectPhoneLayout(page);
 
@@ -2348,7 +2356,7 @@ test("competition admins can create a text-entry draft", async ({ page }) => {
   });
 });
 
-test("admins pick a competition topic, and its card shows the topic banner @mobile", async ({ page }) => {
+test("admins pick a competition theme, and its card shows the theme banner @mobile", async ({ page }) => {
   await configure(page, true);
   const competitions: Array<Record<string, unknown>> = [];
   let saved: Record<string, unknown> | undefined;
@@ -2372,24 +2380,25 @@ test("admins pick a competition topic, and its card shows the topic banner @mobi
 
   await page.goto(`/group/${groupId}`);
   await page.getByRole("button", { name: "New competition" }).click();
-  await expect(page.getByRole("combobox", { name: "Topic" })).toHaveValue("other");
+  await expect(page.getByRole("combobox", { name: "Competition theme" })).toHaveValue("other");
   await page.getByLabel("Competition name").fill("Spring bake-off");
-  await page.getByRole("combobox", { name: "Topic" }).selectOption("baking");
+  await page.getByRole("combobox", { name: "Competition theme" }).selectOption("winter");
+  await expect(page.locator("dialog .theme-preview")).toHaveAttribute("data-topic", "winter");
   await page.getByLabel("Category name").fill("Taste");
   await page.getByRole("button", { name: "Create competition" }).click();
   await expect(page.getByRole("link", { name: "Spring bake-off", exact: true })).toBeVisible();
-  expect(saved).toMatchObject({ p_name: "Spring bake-off", p_topic: "baking" });
+  expect(saved).toMatchObject({ p_name: "Spring bake-off", p_topic: "winter" });
 
-  // The banner is decoration: drawn for the topic, hidden from screen readers.
+  // The banner is decoration: drawn for the theme, hidden from screen readers.
   const card = page.locator("#competitions").getByRole("listitem").filter({ hasText: "Spring bake-off" });
   const banner = card.locator(".topic-banner");
-  await expect(banner).toHaveAttribute("data-topic", "baking");
+  await expect(banner).toHaveAttribute("data-topic", "winter");
   await expect(banner).toHaveAttribute("aria-hidden", "true");
   await expect(banner).toBeVisible();
 
-  // Editing the draft starts from its saved topic.
+  // Editing the draft starts from its saved theme.
   await card.getByRole("button", { name: /Edit/ }).click();
-  await expect(page.getByRole("combobox", { name: "Topic" })).toHaveValue("baking");
+  await expect(page.getByRole("combobox", { name: "Competition theme" })).toHaveValue("winter");
   await page.getByRole("button", { name: "Cancel" }).click();
 
   await page.setViewportSize({ width: 320, height: 568 });
@@ -2507,6 +2516,75 @@ test("participants refetch authorized competition data after reconnect", async (
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await reconnect;
   await expect(page.getByRole("heading", { name: "Published results" })).toBeVisible();
+});
+
+test("a realtime reload after an admin edit keeps a participant's unsaved entry", async ({ page }) => {
+  const competitionId = "33333333-3333-4333-8333-333333333333";
+  let topic = "baking";
+  const realtime = await mockRealtime(page);
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: competitionId, group_id: groupId, name: "Theme bake-off", status: "submission", topic,
+      submission_type: "text", submission_deadline: null, voting_deadline: null,
+      competition_participants: [{ role: "participant" }],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/categories**`, (route) => route.fulfill({ json: [] }));
+
+  await page.goto(`/competition/${competitionId}`);
+  await expect.poll(() => realtime.hasChannel(`group:${groupId}`)).toBe(true);
+  await page.getByLabel("Entry title").fill("Half-written title");
+  await page.getByLabel("Your text entry").fill("Unsaved words");
+
+  topic = "christmas";
+  const refetch = page.waitForRequest((request) => request.url().includes("/rest/v1/competitions"));
+  realtime.broadcast(`group:${groupId}`, "data_changed");
+  await refetch;
+  await expect(page.locator(".topic-banner")).toHaveAttribute("data-topic", "christmas");
+  await expect(page.getByLabel("Entry title")).toHaveValue("Half-written title");
+  await expect(page.getByLabel("Your text entry")).toHaveValue("Unsaved words");
+});
+
+test("a realtime reload keeps a partial ballot only while the same ballot stays open", async ({ page }) => {
+  const competitionId = "33333333-3333-4333-8333-333333333333";
+  const tasteId = "44444444-4444-4444-8444-444444444444";
+  const lookId = "55555555-5555-4555-8555-555555555555";
+  let entries = [{ entry_number: 7, media_keys: [] }];
+  const realtime = await mockRealtime(page);
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: competitionId, group_id: groupId, name: "Draft ballot", status: "voting",
+      submission_deadline: null, voting_deadline: null, competition_participants: [{ role: "audience" }],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/categories**`, (route) => route.fulfill({
+    json: [{ id: lookId, name: "Look", max_score: 3 }, { id: tasteId, name: "Taste", max_score: 5 }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_blind_voting_entries`, (route) => route.fulfill({ json: entries }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_ballot`, (route) => route.fulfill({ json: [] }));
+
+  await page.goto(`/competition/${competitionId}`);
+  await expect.poll(() => realtime.hasChannel(`group:${groupId}`)).toBe(true);
+  const taste = page.getByRole("group", { name: /^Taste / });
+  await taste.getByRole("button", { name: "4 of 5 points" }).click();
+
+  // An unrelated change reloads the page; the half-scored ballot stays.
+  let refetch = page.waitForRequest((request) => request.url().includes("/rest/v1/rpc/get_my_ballot"));
+  realtime.broadcast(`group:${groupId}`, "data_changed");
+  await refetch;
+  await expect(taste.getByRole("button", { name: "4 of 5 points" })).toHaveAttribute("aria-pressed", "true");
+
+  // Voting restarted with new entry numbers: the draft is dropped.
+  entries = [{ entry_number: 3, media_keys: [] }];
+  refetch = page.waitForRequest((request) => request.url().includes("/rest/v1/rpc/get_my_ballot"));
+  realtime.broadcast(`group:${groupId}`, "data_changed");
+  await refetch;
+  await expect(page.getByRole("heading", { name: "Entry 3" })).toBeVisible();
+  await expect(page.getByRole("button", { pressed: true })).toHaveCount(0);
 });
 
 test("admins discard private review data after membership is revoked", async ({ page }) => {

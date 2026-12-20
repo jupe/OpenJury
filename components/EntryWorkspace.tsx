@@ -7,6 +7,8 @@ import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
 import TopicBanner from "@/components/TopicBanner";
+import ThemeSelect from "@/components/ThemeSelect";
+import { topicOf, type Topic } from "@/lib/topics";
 import Breadcrumbs, { type Crumb } from "@/components/Breadcrumbs";
 import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
@@ -388,6 +390,11 @@ function MediaGallery({
   );
 }
 
+/** Two ballots for one entry match when every category has the same score; key order is ignored. */
+function sameScores(a: Record<string, string>, b: Record<string, string>) {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => (a[key] ?? "0") === (b[key] ?? "0"));
+}
+
 export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const { t, formatDateTime, locale } = useLocale();
   const { client, session } = useAuth();
@@ -415,6 +422,17 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const [title, setTitle] = useState("");
   const [submissionText, setSubmissionText] = useState("");
   const [newFiles, setNewFiles] = useState<File[]>([]);
+  // The saved values the form last started from for this competition, moved
+  // on by this tab's own saves. A realtime reload, such as after an admin edits
+  // the details, keeps fields the member has changed since.
+  const loaded = useRef<{
+    id: string;
+    title: string;
+    text: string;
+    // Ballot drafts are kept only while the same ballot stays open.
+    ballotEntries: string | null;
+    ballots: Record<number, Record<string, string>>;
+  } | null>(null);
   const [removedKeys, setRemovedKeys] = useState<string[]>([]);
   const [cleanupKeys, setCleanupKeys] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -425,6 +443,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const captureInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
+    const previous = loaded.current?.id === competitionId ? loaded.current : null;
     setLoading(true);
     setError("");
     setCompetition(null);
@@ -432,7 +451,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     setSubmission(null);
     setBlindEntries([]);
     setCategories([]);
-    setBallotScores({});
+    if (!previous) setBallotScores({});
     setSavedBallots({});
     setPublishedResults([]);
     setPublishedCategoryResults([]);
@@ -488,8 +507,10 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       }
       const own = (mine.data || [])[0] as Submission | undefined;
       setSubmission(own || null);
-      setTitle(own?.title || "");
-      setSubmissionText(own?.submission_text || "");
+      const ownTitle = own?.title || "";
+      const ownText = own?.submission_text || "";
+      setTitle((current) => previous && current !== previous.title ? current : ownTitle);
+      setSubmissionText((current) => previous && current !== previous.text ? current : ownText);
       if (blind.error) {
         setError(localizedFailure("Unable to load anonymous entries: {error}", blind.error));
         return;
@@ -524,8 +545,22 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         }),
         {},
       );
-      setBallotScores(saved);
+      // Entry numbers are reassigned when voting restarts, so a draft only
+      // carries over while the ballot stays open on the same entries.
+      const ballotEntries = isBallotOpen
+        ? ((blind.data || []) as BlindEntry[]).map((entry) => entry.entry_number).sort((a, b) => a - b).join(",")
+        : null;
+      const sameBallot = ballotEntries !== null && previous?.ballotEntries === ballotEntries;
+      setBallotScores((current) => {
+        if (!sameBallot) return saved;
+        const merged = { ...saved };
+        for (const [entry, scores] of Object.entries(current)) {
+          if (!sameScores(scores, previous.ballots[Number(entry)] ?? {})) merged[Number(entry)] = scores;
+        }
+        return merged;
+      });
       setSavedBallots(saved);
+      loaded.current = { id: competitionId, title: ownTitle, text: ownText, ballotEntries, ballots: saved };
     } catch {
       setError({ message: "Unable to load competition submissions. Please try again." });
     } finally {
@@ -605,6 +640,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     setSaveMessage("");
     let entryId = submission?.id || null;
     const uploaded: string[] = [];
+    // The fields as sent; edits typed during the request stay unsaved.
+    const sent = { title, text: submissionText };
+    const acknowledge = () => {
+      if (loaded.current?.id === competitionId) loaded.current = { ...loaded.current, ...sent };
+    };
     try {
       if (competition.submission_type === "text") {
         const { data: savedEntryId, error: saveTextError } = await client.rpc("save_text_submission", {
@@ -620,6 +660,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           media_keys: [],
           submission_text: submissionText.trim(),
         });
+        acknowledge();
         setSaveMessage(t("Thanks for taking part! Your entry has been saved."));
         return;
       }
@@ -660,6 +701,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       if (saveError) throw saveError;
 
       setSubmission({ id: savedEntryId, title: title.trim(), media_keys: desiredKeys, submission_text: null });
+      acknowledge();
       setRemovedKeys([]);
       setNewFiles([]);
       if (fileInput.current) fileInput.current.value = "";
@@ -721,6 +763,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         });
         if (ballotError) throw ballotError;
         setSavedBallots((current) => ({ ...current, [entryNumber]: scores }));
+        if (loaded.current?.id === competitionId) {
+          loaded.current = { ...loaded.current, ballots: { ...loaded.current.ballots, [entryNumber]: scores } };
+        }
         setToast({ id: Date.now(), text: t("Vote recorded · Entry {number}", { number: entryNumber }), tone: "success" });
       } catch {
         setToast({ id: Date.now(), text: t("Couldn't save your vote for Entry {number}. Select a score to try again.", { number: entryNumber }), tone: "error" });
@@ -1152,7 +1197,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const [notificationsPending, setNotificationsPending] = useState(false);
   const [pushPending, setPushPending] = useState(false);
   const [sendingPush, setSendingPush] = useState(false);
-  const [detailsDraft, setDetailsDraft] = useState<{ name: string; description: string; rules: string; maxSubmissionImages: number } | null>(null);
+  const [detailsDraft, setDetailsDraft] = useState<{ name: string; description: string; rules: string; maxSubmissionImages: number; topic: Topic; openedTopic: Topic } | null>(null);
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<LocalizedError | null>(null);
   const [detailsMessage, setDetailsMessage] = useState("");
@@ -1176,7 +1221,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         const [submissionResult, competitionResult, attendeeResult, participationResult, roleResult, notificationResult, pushResult, categoryResult] = await Promise.all([
           client.rpc("get_admin_submissions", { p_competition_id: competitionId }),
           client.from("competitions")
-            .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,submission_deadline,voting_deadline,results_publish_at,groups(name)")
+            .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name)")
             .eq("id", competitionId).maybeSingle(),
           client.rpc("get_admin_competition_attendees", { p_competition_id: competitionId }),
           client.rpc("get_admin_competition_participation_progress", { p_competition_id: competitionId }),
@@ -1271,6 +1316,8 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         p_description: detailsDraft.description.trim() || null,
         p_rules: detailsDraft.rules.trim() || null,
         p_max_submission_images: detailsDraft.maxSubmissionImages,
+        // Null keeps the stored theme, so an unchanged pick cannot undo another admin's change.
+        p_topic: detailsDraft.topic === detailsDraft.openedTopic ? null : detailsDraft.topic,
       });
       if (saveError) throw saveError;
       setDetailsDraft(null);
@@ -1611,7 +1658,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
               />
             ) : !detailsDraft && (
               <IconButton icon="edit" aria-label={t("Edit competition details")} onClick={() => {
-                setDetailsDraft({ name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES });
+                setDetailsDraft({ name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES, topic: topicOf(competition.topic), openedTopic: topicOf(competition.topic) });
                 setDetailsError(null);
                 setDetailsMessage("");
               }} />
@@ -1623,6 +1670,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                   <label className="block">{t("Competition name")}
                     <input required maxLength={100} value={detailsDraft.name} onChange={(event) => setDetailsDraft({ ...detailsDraft, name: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
                   </label>
+                  <ThemeSelect value={detailsDraft.topic} onChange={(topic) => setDetailsDraft({ ...detailsDraft, topic })} />
                   <label className="block">{t("Description (optional)")}
                     <textarea maxLength={10000} rows={3} value={detailsDraft.description} onChange={(event) => setDetailsDraft({ ...detailsDraft, description: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
                   </label>

@@ -61,15 +61,50 @@ test("members cannot change a topic", async ({ db }) => {
   await expect(saveTopic(db, draft, "music")).rejects.toThrow();
 });
 
-test("the topic is fixed once submissions open", async ({ db }) => {
+test("seasonal themes save like the subject ones", async ({ db }) => {
+  await seed(db);
+  await db.as(admin);
+  await saveTopic(db, draft, "christmas");
+  expect(await topicOf(db, draft)).toBe("christmas");
+  const { rows } = await db.query<{ known: boolean }>(
+    "select public.is_competition_topic(theme) as known from unnest(array['spring','summer','autumn','winter','sports']) as theme");
+  expect(rows.map((row) => row.known)).toEqual([true, true, true, true, false]);
+});
+
+test("draft saves refuse an open competition", async ({ db }) => {
   await seed(db);
   await db.as(admin);
   await expect(saveTopic(db, open, "music")).rejects.toThrow();
+});
+
+/** Saves an open competition's details as the current user, with a theme. */
+const saveDetails = (db: TestDatabase, topic: string | null) => db.query(
+  "select public.save_competition_details($1, 'Photo walk', null, null, null, $2)", [open, topic]);
+
+test("admins change an open competition's theme with its details", async ({ db }) => {
+  await seed(db);
+  await db.as(admin);
+  await saveDetails(db, "christmas");
+  expect(await topicOf(db, open)).toBe("christmas");
+  await saveDetails(db, null);
+  expect(await topicOf(db, open)).toBe("christmas");
+  await expect(saveDetails(db, "sports")).rejects.toThrow("Unknown competition topic");
+  expect(await topicOf(db, open)).toBe("christmas");
+});
+
+test("members cannot change an open competition's theme", async ({ db }) => {
+  await seed(db);
+  await db.as(member);
+  await expect(saveDetails(db, "winter")).rejects.toThrow("Group administrator access required");
+  await db.owner();
+  expect(await topicOf(db, open)).toBe("other");
 });
 
 test("the wrapped draft save cannot be called directly", async ({ db }) => {
   await seed(db);
   await db.as(admin);
   await expect(db.query("select public.save_draft_competition_scheduled($1,$2,'x','live',null,null,'[]'::jsonb)", [draft, group]))
+    .rejects.toThrow("permission denied");
+  await expect(db.query("select public.save_competition_details_photo_limit($1,'x',null,null,null)", [open]))
     .rejects.toThrow("permission denied");
 });

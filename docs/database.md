@@ -379,6 +379,15 @@ other setup fields it can only change while the competition is a draft. The
 previous thirteen-argument save is kept as `save_draft_competition_scheduled`,
 callable by no client role.
 
+Migration `46_seasonal_competition_themes.sql` adds five seasonal themes to the
+topic list: `spring`, `summer`, `autumn`, `winter` and `christmas`. The list now
+lives in `is_competition_topic(text)`, which the column check and both save
+functions use. Because the theme is presentation only, `save_competition_details`
+gains a trailing optional `p_topic`, so admins can change the theme after the
+competition opens, together with its name, description and rules; null keeps
+the saved theme. The previous five-argument details save is kept as
+`save_competition_details_photo_limit`, callable by no client role.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is
