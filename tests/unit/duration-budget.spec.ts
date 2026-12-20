@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { FullResult, TestCase, TestResult } from "@playwright/test/reporter";
-import DurationBudgetReporter, { budgetFactor, budgetOf, DEFAULT_BUDGET_MS } from "./support/duration-budget";
+import DurationBudgetReporter, { budgetFactor, budgetOf, DEFAULT_BUDGET_MS, limitsOf } from "./support/duration-budget";
 
 const testCase = (title: string, annotations: TestCase["annotations"] = []) =>
   ({ annotations, titlePath: () => ["", "file.spec.ts", title] }) as unknown as TestCase;
@@ -28,9 +28,18 @@ test("tests get 10 ms unless an annotation gives a budget and a reason", () => {
   expect(DEFAULT_BUDGET_MS).toBe(10);
   expect(budgetOf(testCase("plain"))).toBe(10);
   expect(budgetOf(testCase("slow", [{ type: "budget", description: "50ms: spawns bash" }]))).toBe(50);
-  for (const description of ["50ms", "50 ms:", "fast: 50ms", undefined]) {
+  for (const description of ["50ms", "50 ms:", "fast: 50ms", "50ms, fail: spawns bash", undefined]) {
     expect(() => budgetOf(testCase("bad", [{ type: "budget", description }]))).toThrow("<ms>ms: <reason>");
   }
+});
+
+test("a fixed failure limit is optional and must exceed the budget", () => {
+  expect(limitsOf(testCase("plain"))).toEqual({ budget: 10 });
+  expect(limitsOf(testCase("slow", [{ type: "budget", description: "50ms: spawns bash" }]))).toEqual({ budget: 50 });
+  expect(limitsOf(testCase("spawn", [{ type: "budget", description: "50ms, fail 1000ms: spawns bash" }])))
+    .toEqual({ budget: 50, failAt: 1000 });
+  expect(() => limitsOf(testCase("bad", [{ type: "budget", description: "50ms, fail 50ms: spawns bash" }])))
+    .toThrow("must exceed the budget");
 });
 
 test("the failure factor defaults to 5 in CI and 3 locally, and must be at least 1", () => {
@@ -48,6 +57,16 @@ test("slow tests are reported and fail the run only above budget × factor", asy
   const over = run([[4], [21]]);
   expect(await over.outcome).toEqual({ status: "failed" });
   expect(over.output).toContain("1 unit test(s) exceeded budget × 2");
+});
+
+test("a fixed failure limit replaces budget × factor but still warns above the budget", async () => {
+  const spawn = [{ type: "budget", description: "50ms, fail 1000ms: spawns bash" }];
+  // 361 ms is far over 50 ms × 2, but within the fixed limit: reported, not failed.
+  const spike = run([[361, spawn]]);
+  expect(await spike.outcome).toBeUndefined();
+  expect(spike.output).toContain("1 over budget, 0 over budget × 2.");
+  expect(spike.output).toContain("361 ms / 50 ms");
+  expect(await run([[1001, spawn]]).outcome).toEqual({ status: "failed" });
 });
 
 test("only passing runs are timed, and an already failing run stays failed", async () => {

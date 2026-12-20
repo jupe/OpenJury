@@ -20,6 +20,7 @@ CI must stay fast: unit tests run on every code PR and browser tests only where 
   - Database tests use the `db` fixture from `tests/unit/support/fixtures.ts`. It is a migrated PGlite database loaded once per worker; each test runs in a transaction that is rolled back. Never create a `PGlite` or replay migrations in a test.
   - Keep each database test to one behaviour with a small `seed()`. Warm up the PL/pgSQL functions it calls with `warmUp()` in `test.beforeAll`; worker fixtures and `beforeAll` don't count towards the budget.
 - **Only when a test cannot be fast** (it spawns a process or must drive a real limit), annotate its budget with the reason: `test("…", { annotation: { type: "budget", description: "150ms: runs a workflow step in bash" } }, …)`. List the new exception in `docs/ci-cd.md`.
+- A test whose time depends on the runner rather than our code (starting a process) may add a fixed failure limit, `"50ms, fail 1000ms: <reason>"`: it still warns above its budget but fails only above that limit. Don't use this for slow code.
 - **CI selection.** `.github/scripts/ci-select.mjs` maps changed paths to jobs; its tests are in `tests/unit/ci-select.spec.js`.
   - When you add a top-level path or a new kind of file, add a rule and a test. Unknown paths run everything, which is safe but slow.
   - Preview the selection locally with `node .github/scripts/ci-select.mjs origin/main`.
