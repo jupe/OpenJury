@@ -91,3 +91,10 @@ They are signed in and land in the group. Later they sign in with **Sign in with
 username**, change their password in Profile, and a platform admin can set a new
 one from the Users page if they forget it. The usual email and social sign-in
 stay available below the form for people who already have an account.
+
+People who already have an account are never added to a group silently. An
+email invitation to their address shows up on the dashboard under
+**Invitations**, naming who sent it, with **Accept** and **Decline**; someone
+who signs up by following the invitation email still joins straight away. A
+new invitation, or a platform admin adding them directly, also sends a push
+notification to devices where they turned notifications on.

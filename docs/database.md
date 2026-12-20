@@ -190,9 +190,9 @@ Migration `12_roles_and_invites.sql` adds the [roles](architecture.md#roles):
   creation (`expires_at`, migration 37); `accept_group_invite(token)` joins as a
   member. `group_email_invites` holds addresses that `claim_group_invites()`
   turns into memberships once that confirmed address signs in. Registered
-  accounts can be invited by email too and join on their next visit (migration
-  36); only addresses of current members are rejected. Repeating an invitation
-  for a pending address is allowed so its email can be resent.
+  accounts can be invited by email too (migration 36); only addresses of
+  current members are rejected. Repeating an invitation for a pending address
+  is allowed so its email can be resent.
 - Invite links have optional controls (migration 39). `create_group_invite(group,
   max_uses, requires_approval)` sets a join limit (1–10000, none by default) and
   whether new members need approval; the one-argument call still works.
@@ -212,6 +212,23 @@ Migration `12_roles_and_invites.sql` adds the [roles](architecture.md#roles):
   request. `group_members.joined_via_invite_id` records the link each member
   joined through, shown by `get_group_members()` and kept after the link is
   revoked or expires, so a leaked link can be identified.
+- Registered people are not added silently (migration 40). `claim_group_invites()`
+  only claims an invitation that already existed when the account confirmed its
+  address (`created_at <= email_confirmed_at`): the person signed up by
+  following it. Any other invitation waits on the dashboard:
+  `get_my_group_invitations()` lists them with the inviter's name, and
+  `accept_my_group_invitation(group_id)` / `decline_my_group_invitation(group_id)`
+  answer them. A trigger broadcasts `membership_changed` on the owner's
+  `user:` channel when one appears or goes away.
+- Membership pushes (migration 40): a new invitation to a registered account
+  and a platform admin's direct addition queue one `membership_push_outbox` row
+  per device of that person (`invited` / `added`). The dispatcher delivers them
+  with the same lease, revision, backoff, and 404/410 pruning rules as
+  competition pushes, via the service-only `claim_membership_push()`,
+  `membership_push_claim_active()`, `finish_membership_push()`, and
+  `all_membership_push_sent()`. Work that is no longer true (invitation
+  answered or withdrawn, membership removed) is retired instead of delivered.
+  Resending an invitation email does not notify again.
 - Platform admins add an existing account to any group directly, as member or
   admin, with `platform_admin_add_group_member()` (migration 36), without
   joining the group themselves. A pending email invitation for that address is

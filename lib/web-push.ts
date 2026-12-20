@@ -140,6 +140,69 @@ export function notification(competitionId: string, eventId: string, phase: stri
   };
 }
 
+export function membershipNotification(outboxId: string, groupId: string, kind: string, locale: string, groupName?: string) {
+  const messages: Record<string, { en: string; fi: string }> = {
+    added: { en: "You were added to {group}.", fi: "Sinut lisättiin ryhmään {group}." },
+    invited: { en: "You were invited to {group}. Open OpenJury to accept or decline.", fi: "Sinut kutsuttiin ryhmään {group}. Hyväksy tai hylkää kutsu OpenJuryssa." },
+  };
+  if (!uuidPattern.test(outboxId) || !uuidPattern.test(groupId) || !messages[kind]) throw new Error("Invalid notification");
+  const name = Array.from((groupName || "").replace(/\s+/g, " ").trim());
+  const shortName = name.length > 80 ? `${name.slice(0, 79).join("")}…` : name.join("");
+  const fallback = locale === "fi" ? "ryhmä" : "a group";
+  return {
+    title: "OpenJury",
+    body: messages[kind][locale === "fi" ? "fi" : "en"].replace("{group}", shortName ? `“${shortName}”` : fallback),
+    url: kind === "added" ? `/group/${groupId}` : "/dashboard",
+    tag: `openjury-membership-${outboxId}`,
+  };
+}
+
+/** Delivers queued membership notifications; same lease, revision and pruning rules as competitions. */
+export async function drainMembershipPush(
+  service: ReturnType<typeof pushClient>,
+  vapidDetails: NonNullable<ReturnType<typeof vapidConfiguration>>,
+  budget: { deadline: number; remaining: number },
+) {
+  while (budget.remaining > 0 && budget.deadline - Date.now() > 6_000) {
+    budget.remaining--;
+    const claim = await service.rpc("claim_membership_push");
+    if (claim.error) return false;
+    const row = claim.data?.[0] as {
+      id: string; claim_token: string; kind: string; locale: string;
+      subscription: PushSubscription; group_id: string; group_name?: string;
+    } | undefined;
+    if (!row) break;
+    if (!validSubscription(row.subscription)) {
+      const invalid = await service.rpc("finish_membership_push", {
+        p_id: row.id, p_claim_token: row.claim_token, p_outcome: "expired",
+      });
+      if (invalid.error || invalid.data !== true) return false;
+      continue;
+    }
+    const active = await service.rpc("membership_push_claim_active", { p_id: row.id, p_claim_token: row.claim_token });
+    if (active.error) return false;
+    let outcome = active.data === true ? "retry" : "skipped";
+    if (active.data === true) {
+      try {
+        await pushSender.sendNotification(row.subscription,
+          JSON.stringify(membershipNotification(row.id, row.group_id, row.kind, row.locale, row.group_name)), {
+            vapidDetails, TTL: 86_400, urgency: "normal", timeout: Math.min(5_000, budget.deadline - Date.now() - 1_000),
+          });
+        outcome = "sent";
+      } catch (error) {
+        const status = (error as { statusCode?: number }).statusCode;
+        if (status === 404 || status === 410) outcome = "expired";
+      }
+    }
+    const ack = await service.rpc("finish_membership_push", {
+      p_id: row.id, p_claim_token: row.claim_token, p_outcome: outcome,
+    });
+    if (ack.error || ack.data !== true || outcome === "retry") return false;
+  }
+  const complete = await service.rpc("all_membership_push_sent");
+  return !complete.error && complete.data === true;
+}
+
 export async function drainCompetitionPush(
   service: ReturnType<typeof pushClient>,
   competitionId: string,

@@ -11,8 +11,9 @@ const group = "00000000-0000-4000-8000-000000000010";
 async function seed(db: TestDatabase) {
   await db.exec(`
     insert into auth.users(id,email) values
-      ('${platformAdmin}','root@example.com'),('${groupAdmin}','lead@example.com'),
-      ('${registered}','Robin@Example.com'),('${other}','other@example.com');
+      ('${platformAdmin}','root@example.com'),('${groupAdmin}','lead@example.com'),('${other}','other@example.com');
+    -- Confirmed before any invitation: a test runs in one transaction, where now() never moves.
+    insert into auth.users(id,email,email_confirmed_at) values ('${registered}','Robin@Example.com',now() - interval '1 day');
     insert into public.platform_admins values ('root@example.com');
     insert into public.groups(id,name,created_by) values ('${group}','Club','${groupAdmin}');
     insert into public.group_members values ('${group}','${groupAdmin}','admin');
@@ -39,12 +40,16 @@ test("group admins invite registered accounts by email, but not current members"
     .toEqual([{ email: "robin@example.com" }]);
 });
 
-test("a registered owner joins on their next visit and cannot be invited again", async ({ db }) => {
+test("a registered owner accepts on the dashboard instead of joining silently, and cannot be invited again", async ({ db }) => {
   await seed(db);
   await db.as(groupAdmin);
   await invite(db, "robin@example.com");
   await db.as(registered);
-  expect((await db.query<{ n: number }>("select public.claim_group_invites() n")).rows[0].n).toBe(1);
+  expect((await db.query<{ n: number }>("select public.claim_group_invites() n")).rows[0].n).toBe(0);
+  expect((await db.query("select group_name, invited_by_name from public.get_my_group_invitations()")).rows)
+    .toEqual([{ group_name: "Club", invited_by_name: "lead@example.com" }]);
+  expect((await db.query<{ id: string }>("select public.accept_my_group_invitation($1) id", [group])).rows[0].id).toBe(group);
+  expect((await db.query("select * from public.get_my_group_invitations()")).rows).toEqual([]);
   expect(await members(db)).toEqual([{ user_id: groupAdmin, role: "admin" }, { user_id: registered, role: "member" }]);
   await db.as(groupAdmin);
   await expect(invite(db, "robin@example.com")).rejects.toThrow("already a member");

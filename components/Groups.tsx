@@ -14,8 +14,71 @@ import IconButton, { Icon } from "@/components/IconButton";
 import Card from "@/components/Card";
 import InstallTip from "@/components/InstallTip";
 import { useLocale } from "@/lib/i18n";
+import { failureMessage } from "@/lib/errors";
+import { accountLabel } from "@/lib/usernames";
 
 type Group = { id: string; name: string };
+type Invitation = { group_id: string; group_name: string; invited_by_name: string | null; created_at: string };
+
+/** Invitations waiting for this account; optional, so an older database without the RPC shows none. */
+async function loadInvitations(client: ReturnType<typeof useAuth>["client"], signal: AbortSignal) {
+  try {
+    const { data, error } = await client.rpc("get_my_group_invitations").abortSignal(signal);
+    return error || !Array.isArray(data) ? [] : data as Invitation[];
+  } catch {
+    return [];
+  }
+}
+
+/** Invitations sent to an address that already had an account wait for the owner's answer. */
+function GroupInvitations({ invitations, onAnswered }: { invitations: Invitation[]; onAnswered: (joinedGroupId?: string) => void }) {
+  const { client } = useAuth();
+  const { t } = useLocale();
+  const [working, setWorking] = useState("");
+  const [error, setError] = useState("");
+
+  async function answer(invitation: Invitation, accept: boolean) {
+    if (working) return;
+    setWorking(invitation.group_id);
+    setError("");
+    try {
+      const { error: answerError } = await client.rpc(accept ? "accept_my_group_invitation" : "decline_my_group_invitation",
+        { p_group_id: invitation.group_id });
+      if (answerError) throw answerError;
+      onAnswered(accept ? invitation.group_id : undefined);
+    } catch (failure) {
+      setError(t("Unable to answer the invitation: {error}", { error: t(failureMessage(failure)) }));
+    } finally {
+      setWorking("");
+    }
+  }
+
+  if (!invitations.length) return null;
+  return (
+    <Card title={t("Invitations")}>
+      <ul className="space-y-3">
+        {invitations.map((invitation) => (
+          <li key={invitation.group_id} className="space-y-2 border-b border-slate-100 pb-3 last:border-0 last:pb-0">
+            <p className="break-words">{invitation.invited_by_name
+              ? t("{name} invited you to {group}.", { name: accountLabel(invitation.invited_by_name), group: invitation.group_name })
+              : t("You were invited to {group}.", { group: invitation.group_name })}</p>
+            <div className="flex flex-wrap gap-3">
+              <Button disabled={!!working} onClick={() => void answer(invitation, true)}
+                aria-label={t("Accept invitation to {group}", { group: invitation.group_name })}>
+                {t(working === invitation.group_id ? "Joining…" : "Accept")}
+              </Button>
+              <Button variant="secondary" disabled={!!working} onClick={() => void answer(invitation, false)}
+                aria-label={t("Decline invitation to {group}", { group: invitation.group_name })}>
+                {t("Decline")}
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {error && <p role="alert">{error}</p>}
+    </Card>
+  );
+}
 type GroupOverview = {
   id: string;
   my_role: "admin" | "member";
@@ -68,6 +131,7 @@ export function GroupList() {
   const router = useRouter();
   const [groups, setGroups] = useState<Group[]>([]);
   const [overviews, setOverviews] = useState<Map<string, GroupOverview>>(new Map());
+  const [invitations, setInvitations] = useState<Invitation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
@@ -106,8 +170,13 @@ export function GroupList() {
           return;
         }
         setGroups(data || []);
-        const loaded = await loadOverviews(client, controller.signal);
-        if (active) setOverviews(loaded);
+        const [loaded, pending] = await Promise.all([
+          loadOverviews(client, controller.signal), loadInvitations(client, controller.signal),
+        ]);
+        if (active) {
+          setOverviews(loaded);
+          setInvitations(pending);
+        }
       } catch {
         if (active) setError(t("Unable to load groups. Please try again."));
       } finally {
@@ -149,6 +218,11 @@ export function GroupList() {
   }
 
   return (
+    <>
+    <GroupInvitations invitations={invitations} onAnswered={(joined) => {
+      if (joined) router.push(`/group/${encodeURIComponent(joined)}`);
+      else refresh();
+    }} />
     <Card title={t("Groups")} action={<AddButton aria-label={t("New group")} onClick={() => dialog.current?.showModal()} />}>
       {loading ? <p role="status">{t("Loading groups…")}</p> : error ? (
         <><p role="alert">{error}</p><Button onClick={() => { setLoading(true); setError(""); setAttempt((value) => value + 1); }}>{t("Retry groups")}</Button></>
@@ -198,6 +272,7 @@ export function GroupList() {
         </form>
       </dialog>
     </Card>
+    </>
   );
 }
 
