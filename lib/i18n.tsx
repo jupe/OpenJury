@@ -97,6 +97,9 @@ export function useContextLocale(locale: string | null | undefined) {
 }
 
 const finnish: Record<string, string> = {
+  "No answer to the notification request. Please try again.": "Ilmoituslupaan ei saatu vastausta. Yritä uudelleen.",
+  "This device could not register for notifications. Check that OpenJury may send notifications in Settings → Notifications, then try again.": "Laite ei voinut rekisteröityä ilmoituksiin. Tarkista kohdasta Asetukset → Ilmoitukset, että OpenJury saa lähettää ilmoituksia, ja yritä uudelleen.",
+  "Notifications are blocked for OpenJury. Allow them in Settings → Notifications → OpenJury, then try again.": "Ilmoitukset on estetty OpenJurylta. Salli ne kohdasta Asetukset → Ilmoitukset → OpenJury ja yritä uudelleen.",
   "No answer to the notification request. If the address bar shows a bell, tap it and allow notifications, then try again.": "Ilmoituslupaan ei saatu vastausta. Jos osoiterivillä näkyy kello, napauta sitä ja salli ilmoitukset. Yritä sitten uudelleen.",
   "This device could not register for notifications. Check that the browser may send notifications in the phone's settings, then try again.": "Laite ei voinut rekisteröityä ilmoituksiin. Tarkista puhelimen asetuksista, että selain saa lähettää ilmoituksia, ja yritä uudelleen.",
   "Notifications are blocked for OpenJury. Allow them in the browser's site settings (lock icon in the address bar → Permissions → Notifications), then try again.": "Ilmoitukset on estetty OpenJurylta. Salli ne selaimen sivustoasetuksista (osoiterivin lukkokuvake → Luvat → Ilmoitukset) ja yritä uudelleen.",

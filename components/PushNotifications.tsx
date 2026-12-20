@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthBoundary";
 import Button from "@/components/Button";
 import Card from "@/components/Card";
@@ -31,6 +31,8 @@ export default function PushNotifications() {
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  // Each press of Enable is one attempt; a newer one owns any subscription.
+  const attempt = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -80,6 +82,7 @@ export default function PushNotifications() {
       setMessage(blockedMessage);
       return;
     }
+    const current = ++attempt.current;
     // iOS requires requesting permission directly in the button's user gesture.
     // Some Android browsers return a promise; older ones only call back.
     const permission = new Promise<NotificationPermission>((resolve) => {
@@ -102,10 +105,20 @@ export default function PushNotifications() {
       step = "subscribe";
       const key = Uint8Array.from(atob(publicKey.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
       // Registering with the phone's push service can hang when it is unreachable.
-      const registered: PushSubscription = await within(
-        registration.pushManager.getSubscription().then((current) => current
-          ?? registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })),
-        SUBSCRIBE_WAIT, "subscribe");
+      // Once this attempt gives up it starts no registration, and one that
+      // still arrives is removed unless a newer attempt has begun, which
+      // finds and saves it itself.
+      let expired = false;
+      const pending = registration.pushManager.getSubscription().then((existing) => existing
+        ?? (expired ? null : registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })));
+      const registered = await within(pending, SUBSCRIBE_WAIT, "subscribe").catch((reason: unknown) => {
+        expired = true;
+        void pending.then((late) => {
+          if (late && attempt.current === current) void late.unsubscribe().catch(() => false);
+        }, () => undefined);
+        throw reason;
+      });
+      if (!registered) throw new Error("subscribe");
       subscription = registered;
       step = "save";
       const { data, error } = await client.auth.getSession();
@@ -122,9 +135,11 @@ export default function PushNotifications() {
     } catch {
       await subscription?.unsubscribe().catch(() => false);
       setMessage(step === "permission"
-        ? "No answer to the notification request. If the address bar shows a bell, tap it and allow notifications, then try again."
+        ? (isIOS() ? "No answer to the notification request. Please try again."
+          : "No answer to the notification request. If the address bar shows a bell, tap it and allow notifications, then try again.")
         : step === "subscribe"
-          ? "This device could not register for notifications. Check that the browser may send notifications in the phone's settings, then try again."
+          ? (isIOS() ? "This device could not register for notifications. Check that OpenJury may send notifications in Settings → Notifications, then try again."
+            : "This device could not register for notifications. Check that the browser may send notifications in the phone's settings, then try again.")
           : "Unable to enable notifications. Please try again.");
     } finally {
       setBusy(false);
@@ -148,7 +163,10 @@ export default function PushNotifications() {
     }
   }
 
-  const blockedMessage = "Notifications are blocked for OpenJury. Allow them in the browser's site settings (lock icon in the address bar → Permissions → Notifications), then try again.";
+  // The Home Screen app on iOS has no address bar: its permission lives in Settings.
+  const blockedMessage = availability === "ready" && isIOS()
+    ? "Notifications are blocked for OpenJury. Allow them in Settings → Notifications → OpenJury, then try again."
+    : "Notifications are blocked for OpenJury. Allow them in the browser's site settings (lock icon in the address bar → Permissions → Notifications), then try again.";
   const hints: Record<Availability, string> = {
     loading: "Loading notification settings…",
     demo: "Push notifications are unavailable in the demo.",
