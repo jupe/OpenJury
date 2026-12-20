@@ -65,7 +65,7 @@ export default class DurationBudgetReporter implements Reporter {
     const failing = timings.filter(({ duration, failAt }) => duration > failAt);
     const lines = [
       `Unit test durations: ${timings.length} tests, median ${sorted[sorted.length >> 1]} ms, max ${sorted.at(-1)} ms; `
-        + `${slow.length} over budget, ${failing.length} over budget × ${this.factor}.`,
+        + `${slow.length} over budget, ${failing.length} over their failure limit (budget × ${this.factor} unless fixed).`,
       "Slowest:",
       ...timings.slice(0, 10).map(({ title, duration, budget }) =>
         `  ${String(duration).padStart(5)} ms / ${budget} ms  ${title}`),
@@ -74,10 +74,12 @@ export default class DurationBudgetReporter implements Reporter {
     for (const { title, duration, budget, failAt } of slow) {
       const level = duration > failAt ? "error" : "warning";
       // GitHub annotations make budget problems visible on the pull request.
-      if (process.env.GITHUB_ACTIONS) console.log(`::${level}::Unit test took ${duration} ms (budget ${budget} ms): ${title}`);
+      if (process.env.GITHUB_ACTIONS) console.log(`::${level}::Unit test took ${duration} ms (budget ${budget} ms, fails above ${failAt} ms): ${title}`);
     }
     if (failing.length) {
-      console.log(`\n${failing.length} unit test(s) exceeded budget × ${this.factor}. Make them faster (mock time and I/O, `
+      const limits = failing.map(({ title, duration, failAt }) => `  ${duration} ms > ${failAt} ms  ${title}`).join("\n");
+      console.log(`\n${failing.length} unit test(s) exceeded their failure limit (budget × ${this.factor} unless fixed):\n${limits}\n`
+        + "Make them faster (mock time and I/O, "
         + "use the shared database fixture), or annotate a justified budget. See AGENTS.md › Testing and CI speed.");
       if (result.status === "passed") return { status: "failed" as const };
     }

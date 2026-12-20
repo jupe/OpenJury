@@ -52,11 +52,12 @@ test("the failure factor defaults to 5 in CI and 3 locally, and must be at least
 test("slow tests are reported and fail the run only above budget × factor", async () => {
   const within = run([[4], [15], [90, [{ type: "budget", description: "100ms: drives a real limit" }]]]);
   expect(await within.outcome).toBeUndefined();
-  expect(within.output).toContain("3 tests, median 15 ms, max 90 ms; 1 over budget, 0 over budget × 2.");
+  expect(within.output).toContain("3 tests, median 15 ms, max 90 ms; 1 over budget, 0 over their failure limit (budget × 2 unless fixed).");
   expect(within.output.indexOf("90 ms / 100 ms")).toBeLessThan(within.output.indexOf("15 ms / 10 ms"));
   const over = run([[4], [21]]);
   expect(await over.outcome).toEqual({ status: "failed" });
-  expect(over.output).toContain("1 unit test(s) exceeded budget × 2");
+  expect(over.output).toContain("1 unit test(s) exceeded their failure limit (budget × 2 unless fixed):");
+  expect(over.output).toContain("21 ms > 20 ms");
 });
 
 test("a fixed failure limit replaces budget × factor but still warns above the budget", async () => {
@@ -64,9 +65,12 @@ test("a fixed failure limit replaces budget × factor but still warns above the 
   // 361 ms is far over 50 ms × 2, but within the fixed limit: reported, not failed.
   const spike = run([[361, spawn]]);
   expect(await spike.outcome).toBeUndefined();
-  expect(spike.output).toContain("1 over budget, 0 over budget × 2.");
+  expect(spike.output).toContain("1 over budget, 0 over their failure limit (budget × 2 unless fixed).");
   expect(spike.output).toContain("361 ms / 50 ms");
-  expect(await run([[1001, spawn]]).outcome).toEqual({ status: "failed" });
+  const failed = run([[1001, spawn]]);
+  expect(await failed.outcome).toEqual({ status: "failed" });
+  // The fixed limit, not budget × factor, is what the failure reports.
+  expect(failed.output).toContain("1001 ms > 1000 ms");
 });
 
 test("only passing runs are timed, and an already failing run stays failed", async () => {
