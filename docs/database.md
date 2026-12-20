@@ -296,6 +296,13 @@ who have completed every category for every entry they can vote on. It returns n
 voter identities, entry references, or ballot scores; ineligible voters and
 participants without an entry to score are excluded from the voting denominator.
 
+Migration `42_group_competition_progress.sql` moves that counting into the
+internal `competition_participation_counts(p_competition_id)`, callable by no
+client role, which the admin projection now uses unchanged. It adds
+`get_group_competition_progress(p_group_id uuid)` for any member of the group:
+one row of the same five totals per competition in the group, which the group
+page's competition cards summarize for the current phase.
+
 ## Implemented group access
 
 Apply `02_group_access.sql` after the initial migration, then

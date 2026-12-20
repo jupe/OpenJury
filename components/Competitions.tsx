@@ -83,6 +83,104 @@ function statusOrder(status: string) {
   return 1;
 }
 
+type Progress = {
+  competition_id: string;
+  joined_count: number;
+  participant_count: number;
+  submitted_count: number;
+  complete_ballot_count: number;
+  eligible_voter_count: number;
+};
+
+const HOUR = 3_600_000;
+/** A phase's deadline is shown on the card only when it is this close. */
+const DEADLINE_SOON = 48 * HOUR;
+
+/** The deadline of the phase the competition is in, if it has one. */
+function phaseDeadline(competition: Competition) {
+  if (competition.status === "submission") return competition.submission_deadline;
+  if (competition.status === "voting") return competition.voting_deadline;
+  return null;
+}
+
+/** "in 5 hours", "in 20 minutes", localized, for a time within DEADLINE_SOON. */
+function relativeTime(locale: string, until: number) {
+  const format = new Intl.RelativeTimeFormat(locale === "fi" ? "fi-FI" : "en", { numeric: "auto" });
+  return until >= HOUR ? format.format(Math.round(until / HOUR), "hour") : format.format(Math.max(1, Math.round(until / 60_000)), "minute");
+}
+
+/** A count against its target, as text and a bar. */
+function ProgressMeter({ label, done, total }: { label: string; done: number; total: number }) {
+  return (
+    <span className="flex min-w-0 flex-[1_1_9rem] flex-col gap-1">
+      <span className="tabular-nums">{label}</span>
+      <progress aria-label={label} value={done} max={Math.max(total, 1)} className="h-1.5 w-full accent-emerald-600" />
+    </span>
+  );
+}
+
+/**
+ * How the competition is going in its current phase: who has joined and
+ * submitted while entries are open, who has voted after that. The deadline
+ * appears only when it is near or has passed while the phase is still open.
+ */
+function CompetitionSummary({ competition, progress, now }: { competition: Competition; progress?: Progress; now: number }) {
+  const { t, locale, formatDateTime } = useLocale();
+  const deadline = phaseDeadline(competition);
+  const until = deadline ? Date.parse(deadline) - now : Infinity;
+  const entries = (count: number) => t(count === 1 ? "1 entry" : "{count} entries", { count });
+  let stats: ReactNode = null;
+  if (progress && competition.status === "submission") {
+    stats = (
+      <>
+        <span className="tabular-nums">{t("{count} joined", { count: progress.joined_count })}</span>
+        {progress.participant_count > 0 && (
+          <ProgressMeter
+            label={t("{done} of {total} submitted", { done: progress.submitted_count, total: progress.participant_count })}
+            done={progress.submitted_count}
+            total={progress.participant_count}
+          />
+        )}
+      </>
+    );
+  } else if (progress && (competition.status === "voting" || competition.status === "review_pending")) {
+    stats = (
+      <>
+        <span className="tabular-nums">{entries(progress.submitted_count)}</span>
+        {progress.eligible_voter_count > 0 && (
+          <ProgressMeter
+            label={t("{done} of {total} voted", { done: progress.complete_ballot_count, total: progress.eligible_voter_count })}
+            done={progress.complete_ballot_count}
+            total={progress.eligible_voter_count}
+          />
+        )}
+      </>
+    );
+  } else if (progress && competition.status === "results_published") {
+    stats = (
+      <span className="tabular-nums">
+        {entries(progress.submitted_count)} · {t("{count} voted", { count: progress.complete_ballot_count })}
+      </span>
+    );
+  }
+  const closing = deadline && until <= DEADLINE_SOON && (
+    <p className="text-sm font-semibold text-amber-800">
+      <time dateTime={deadline} title={formatDateTime(deadline)}>
+        {until <= 0
+          ? t(competition.status === "submission" ? "Submission deadline passed" : "Voting deadline passed")
+          : t(competition.status === "submission" ? "Submissions close {when}" : "Voting closes {when}", { when: relativeTime(locale, until) })}
+      </time>
+    </p>
+  );
+  if (!stats && !closing) return null;
+  return (
+    <div className="min-w-0 flex-1 space-y-1">
+      {stats && <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">{stats}</p>}
+      {closing}
+    </div>
+  );
+}
+
 type CategoryDraft = { name: string; max_score: number };
 type CompetitionDraft = {
   id: string | null;
@@ -162,9 +260,11 @@ function SetupLabel({ label, htmlFor, help, children, action }: {
 }
 
 export function CompetitionManager({ groupId }: { groupId: string }) {
-  const { t, formatDateTime } = useLocale();
+  const { t } = useLocale();
   const { client, session } = useAuth();
   const [competitions, setCompetitions] = useState<Competition[]>([]);
+  const [progress, setProgress] = useState<Record<string, Progress>>({});
+  const [now, setNow] = useState(() => Date.now());
   const [isAdmin, setIsAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<CompetitionError | null>(null);
@@ -189,6 +289,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
     setLoading(true);
     setError(null);
     setCompetitions([]);
+    setProgress({});
     setIsAdmin(false);
     setAttempt((value) => value + 1);
   }, []);
@@ -200,7 +301,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
     let active = true;
     void (async () => {
       try {
-        const [membership, result] = await Promise.all([
+        const [membership, result, progressResult] = await Promise.all([
           client.from("group_members")
             .select("role")
             .eq("group_id", groupId)
@@ -212,12 +313,17 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
             .eq("group_id", groupId)
             .order("name")
             .abortSignal(controller.signal),
+          client.rpc("get_group_competition_progress", { p_group_id: groupId }).abortSignal(controller.signal),
         ]);
         if (!active) return;
         if (membership.error) setError({ message: "Unable to check group access: {error}", error: membership.error.message });
         else if (result.error) setError({ message: "Unable to load competitions: {error}", error: result.error.message });
         else {
           setIsAdmin(membership.data?.role === "admin");
+          // Progress is a summary: without it the cards still list every competition.
+          setProgress(Object.fromEntries(((progressResult.error ? [] : progressResult.data) as Progress[] | null ?? [])
+            .map((row) => [row.competition_id, row])));
+          setNow(Date.now());
           setCompetitions([...(result.data || [])].sort((a, b) =>
             statusOrder(a.status) - statusOrder(b.status) || latestDate(b) - latestDate(a),
           ));
@@ -230,6 +336,12 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
     })();
     return () => { active = false; controller.abort(); };
   }, [client, groupId, session.user.id, attempt]);
+
+  // Keeps "closes in 20 minutes" current while the list stays open.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Links such as the mobile Competitions tab land on this list once it has loaded.
   useEffect(() => {
@@ -453,28 +565,18 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
         ) : competitions.length ? (
           <ul className="space-y-4">
             {competitions.map((competition) => (
-              <li key={competition.id} className="space-y-1 rounded border border-slate-200 p-4">
+              <li key={competition.id} className="space-y-2 rounded border border-slate-200 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-x-3">
                   <Link className="inline-flex min-h-11 min-w-0 flex-[1_1_10rem] items-center font-semibold break-words underline" href={`/competition/${encodeURIComponent(competition.id)}`}>
                     {competition.name}
                   </Link>
-                  {/* Wraps onto more lines on narrow cards instead of overflowing them. */}
-                  <p className="relative flex min-h-11 min-w-0 max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-sm text-slate-600">
+                  <p className="relative ml-auto flex min-h-11 shrink-0 items-center gap-2 text-sm text-slate-600">
                     {competition.competition_participants?.[0] && <RoleBadge role={competition.competition_participants[0].role} />}
                     <StatusBadge status={competition.status} />
-                    <span className="break-words">
-                      {t(competition.event_type === "live" ? "Live" : "Remote")}
-                      {" · "}
-                      {t(competition.submission_type === "text" ? "Text submissions" : "Photo submissions")}
-                    </span>
                   </p>
                 </div>
-                <div className="flex items-center justify-between gap-3">
-                  <p className="min-w-0 text-sm text-slate-600">
-                    {competition.submission_deadline && t("Submissions close {date}", { date: formatDateTime(competition.submission_deadline) })}
-                    {competition.submission_deadline && competition.voting_deadline && " · "}
-                    {competition.voting_deadline && t("Voting closes {date}", { date: formatDateTime(competition.voting_deadline) })}
-                  </p>
+                <div className="flex flex-wrap items-end justify-end gap-x-3 gap-y-1">
+                  <CompetitionSummary competition={competition} progress={progress[competition.id]} now={now} />
                   {isAdmin && (
                     <div className="flex shrink-0">
                       {competition.status === "draft" && (
