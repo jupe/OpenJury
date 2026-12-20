@@ -991,7 +991,7 @@ test("off-screen private voting media is deferred until scrolling @mobile", asyn
     json: Array.from({ length: 10 }, (_, index) => ({ id: `category-${index}`, name: `Criterion ${index}`, max_score: 5 })),
   }));
   await page.route(`${supabaseURL}/rest/v1/rpc/get_blind_voting_entries`, (route) => route.fulfill({
-    json: [{ entry_number: 1, media_keys: ["first.png"] }, { entry_number: 2, media_keys: ["second.png"] }],
+    json: [{ entry_number: 1, media_keys: ["first.png", "detail.png"] }, { entry_number: 2, media_keys: ["second.png"] }],
   }));
   await page.route(`${supabaseURL}/storage/v1/object/**`, (route) => {
     downloads.push(route.request().url().split("/").at(-1)!);
@@ -1000,10 +1000,23 @@ test("off-screen private voting media is deferred until scrolling @mobile", asyn
   await page.goto(`/competition/${secondId}`);
   await page.getByRole("heading", { name: "Entry 1", exact: true }).scrollIntoViewIfNeeded();
   await expect(page.getByRole("img", { name: "Anonymous entry 1 image 1", exact: true })).toBeVisible();
-  expect(downloads).toEqual(["first.png"]);
+  await expect(page.getByRole("img", { name: "Anonymous entry 1 image 2", exact: true })).toBeVisible();
+  expect(downloads).toEqual(["first.png", "detail.png"]);
+  // The first photo is judged at the ballot's full width; the rest are thumbnails.
+  const [card, lead, detail] = await Promise.all([
+    page.locator("#entry-1").boundingBox(),
+    page.getByRole("img", { name: "Anonymous entry 1 image 1", exact: true }).boundingBox(),
+    page.getByRole("img", { name: "Anonymous entry 1 image 2", exact: true }).boundingBox(),
+  ]);
+  expect(lead!.width).toBeGreaterThanOrEqual(card!.width - 1);
+  expect(detail!.width).toBeLessThan(100);
+  // Either opens the gallery at that photo.
+  await page.getByRole("img", { name: "Anonymous entry 1 image 2", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.getByRole("heading", { name: "Entry 2", exact: true }).scrollIntoViewIfNeeded();
   await expect(page.getByRole("img", { name: "Anonymous entry 2 image 1", exact: true })).toBeVisible();
-  expect(downloads).toEqual(["first.png", "second.png"]);
+  expect(downloads).toEqual(["first.png", "detail.png", "second.png"]);
   await expectPhoneLayout(page);
 });
 
