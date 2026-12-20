@@ -991,7 +991,11 @@ test("off-screen private voting media is deferred until scrolling @mobile", asyn
     json: Array.from({ length: 10 }, (_, index) => ({ id: `category-${index}`, name: `Criterion ${index}`, max_score: 5 })),
   }));
   await page.route(`${supabaseURL}/rest/v1/rpc/get_blind_voting_entries`, (route) => route.fulfill({
-    json: [{ entry_number: 1, media_keys: ["first.png", "detail.png"] }, { entry_number: 2, media_keys: ["second.png"] }],
+    json: [
+      { entry_number: 1, media_keys: ["first.png", "detail.png"] },
+      { entry_number: 2, media_keys: ["second.png"] },
+      { entry_number: 3, media_keys: Array.from({ length: 10 }, (_, index) => `many-${index}.png`) },
+    ],
   }));
   await page.route(`${supabaseURL}/storage/v1/object/**`, (route) => {
     downloads.push(route.request().url().split("/").at(-1)!);
@@ -1031,6 +1035,15 @@ test("off-screen private voting media is deferred until scrolling @mobile", asyn
   await expect(page.getByRole("img", { name: "Anonymous entry 2 image 1", exact: true })).toBeVisible();
   expect(downloads).toEqual(["first.png", "detail.png", "second.png"]);
   await expectPhoneLayout(page);
+  // After the layout check: a scrolled thumbnail row has photos past the edge by design.
+  // Ten photos overflow the thumbnail row; it scrolls without a scrollbar that
+  // would push the scores down once they arrive.
+  await page.getByRole("heading", { name: "Entry 3", exact: true }).scrollIntoViewIfNeeded();
+  const strip = page.locator("#entry-3 ul");
+  const stripHeight = (await strip.boundingBox())!.height;
+  await expect(page.getByRole("img", { name: "Anonymous entry 3 image 10", exact: true })).toBeAttached();
+  expect(await strip.evaluate((list) => list.scrollWidth > list.clientWidth)).toBe(true);
+  expect((await strip.boundingBox())!.height).toBe(stripHeight);
 });
 
 async function mockRealtime(page: Page) {

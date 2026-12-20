@@ -383,7 +383,9 @@ function MediaGallery({
       )}
       {featured && mediaKeys.length > 1 && (
         // Held before any download finishes: thumbnail, its 1 px border each side, and pb-1.
-        <ul className="flex min-h-[4.375rem] snap-x gap-2 overflow-x-auto pb-1 sm:min-h-[5.375rem]">
+        // No scrollbar, which would add its own height once many photos overflow;
+        // the row still scrolls by swipe, wheel and keyboard focus.
+        <ul className="flex min-h-[4.375rem] snap-x gap-2 overflow-x-auto pb-1 [scrollbar-width:none] sm:min-h-[5.375rem] [&::-webkit-scrollbar]:hidden">
           {rest.map((image, index) => (
             <li key={image.key} className="shrink-0 snap-start">
               <button
