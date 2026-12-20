@@ -5,6 +5,7 @@ export default function Card({
   title,
   action,
   banner,
+  headingLevel = 2,
   children,
 }: {
   /** Optional anchor target; the card leaves room for the header when scrolled to. */
@@ -14,10 +15,13 @@ export default function Card({
   action?: ReactNode;
   /** Optional full-width strip above the title, such as a topic banner. */
   banner?: ReactNode;
+  /** 1 when the card heads its page, such as a competition. */
+  headingLevel?: 1 | 2;
   /** Omit for a title-only card. */
   children?: ReactNode;
 }) {
-  const heading = <h2 className="card-title text-xl font-semibold tracking-tight">{title}</h2>;
+  const Heading = headingLevel === 1 ? "h1" : "h2";
+  const heading = <Heading className="card-title text-xl font-semibold tracking-tight">{title}</Heading>;
   return (
     <section id={id} className={`app-card min-w-0 scroll-mt-24 space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6 ${banner ? "overflow-hidden" : ""}`}>
       {banner && <div className="card-banner">{banner}</div>}

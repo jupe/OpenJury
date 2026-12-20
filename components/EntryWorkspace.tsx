@@ -95,16 +95,10 @@ function Deadlines({ competition }: { competition: Competition }) {
   );
 }
 
-function CompetitionDetails({ competition, categories }: { competition: Competition; categories: Category[] }) {
+function CompetitionDetails({ competition, categories, folded = false }: { competition: Competition; categories: Category[]; folded?: boolean }) {
   const { t } = useLocale();
-  return (
+  const reference = (
     <>
-      {competition.description && (
-        <section>
-          <h3 className="font-semibold">{t("Description")}</h3>
-          <p className="whitespace-pre-wrap break-words">{competition.description}</p>
-        </section>
-      )}
       {competition.rules && (
         <section>
           <h3 className="font-semibold">{t("Rules")}</h3>
@@ -123,6 +117,23 @@ function CompetitionDetails({ competition, categories }: { competition: Competit
           </ul>
         </section>
       )}
+    </>
+  );
+  return (
+    <>
+      {competition.description && (
+        <section>
+          <h3 className="font-semibold">{t("Description")}</h3>
+          <p className="whitespace-pre-wrap break-words">{competition.description}</p>
+        </section>
+      )}
+      {/* Once entries close, rules and scoring are reference: folded away, a tap from view. */}
+      {folded && (competition.rules || categories.length > 0) ? (
+        <details className="group">
+          <summary className="min-h-11 cursor-pointer py-2.5 font-semibold text-slate-900">{t("Rules and scoring")}</summary>
+          <div className="mt-3 space-y-4">{reference}</div>
+        </details>
+      ) : reference}
     </>
   );
 }
@@ -390,6 +401,47 @@ function MediaGallery({
   );
 }
 
+type NextStep = { message: string; values?: Record<string, string | number>; href?: string; action?: string };
+
+/**
+ * The one thing this member can do next on a competition, shown under its
+ * title so it needs no scrolling; the deadlines are right above it. Null when
+ * the page below already says it.
+ */
+function memberNextStep({ status, role, submissionOpen, votingOpen, canVote, hasEntry, voted, total }: {
+  status: string;
+  role: CompetitionRoleName | null;
+  submissionOpen: boolean;
+  votingOpen: boolean;
+  canVote: boolean;
+  hasEntry: boolean;
+  voted: number;
+  total: number;
+}): NextStep | null {
+  if (status === "submission") {
+    // Joining stays open for the whole submission phase, even after its deadline.
+    if (!role) return { message: "Choose how you take part to join.", href: "#take-part", action: "Take part" };
+    if (!submissionOpen) return { message: "Entries are closed. Voting starts soon." };
+    if (role === "audience") return { message: "You vote once entries close. Entries stay anonymous while you vote." };
+    if (!hasEntry) return { message: "Your entry is still missing.", href: "#your-entry", action: "Submit your entry" };
+    return { message: "Your entry is in. You can edit it until entries close." };
+  }
+  if (status === "voting" && votingOpen) {
+    if (!role) return { message: "Join as audience to vote on the entries.", href: "#take-part", action: "Take part" };
+    if (!canVote || total === 0) return null;
+    if (voted < total) {
+      return {
+        message: "{voted} of {total} entries voted.",
+        values: { voted, total },
+        href: "#ballot",
+        action: voted ? "Continue voting" : "Start voting",
+      };
+    }
+    return { message: "You have voted on every entry. You can change scores until voting closes." };
+  }
+  return null;
+}
+
 /** Two ballots for one entry match when every category has the same score; key order is ignored. */
 function sameScores(a: Record<string, string>, b: Record<string, string>) {
   return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => (a[key] ?? "0") === (b[key] ?? "0"));
@@ -414,6 +466,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const dismissToast = useCallback(() => setToast(null), []);
   // Slider moves are saved after a short pause; saves for one entry run in order.
   const pendingBallots = useRef(new Map<number, { timer: number; save: () => void }>());
+  // The entry whose first complete ballot, once saved, moves on to the next
+  // unscored entry; and the latest scores, which that move checks again.
+  const advanceFrom = useRef<number | null>(null);
+  const latestScores = useRef<Record<number, Record<string, string>>>({});
+  const mounted = useRef(true);
   const ballotQueue = useRef(new Map<number, Promise<void>>());
   const [publishedResults, setPublishedResults] = useState<PublishedResult[]>([]);
   const [publishedCategoryResults, setPublishedCategoryResults] = useState<PublishedCategoryResult[]>([]);
@@ -733,6 +790,44 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     else setError("");
   }
 
+  useEffect(() => { latestScores.current = ballotScores; }, [ballotScores]);
+
+  // The sticky voting progress sits just below the site header, whose height
+  // changes with the screen width and while the connection banner shows.
+  const ballotShown = competition?.status === "voting" && votingOpen && !!canVote;
+  useEffect(() => {
+    const header = document.querySelector<HTMLElement>(".site-header");
+    if (!ballotShown || !header) return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => root.style.setProperty("--site-header-height", `${header.getBoundingClientRect().height}px`));
+    observer.observe(header);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--site-header-height");
+    };
+  }, [ballotShown]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  /** Moves view and keyboard focus to the first unscored entry after this one. */
+  function advanceAfter(entryNumber: number) {
+    const unscored = (entry: number) => categories.some((category) => (latestScores.current[entry]?.[category.id] || "0") === "0");
+    const from = blindEntries.findIndex((item) => item.entry_number === entryNumber);
+    const next = blindEntries.slice(from + 1).find((entry) => unscored(entry.entry_number));
+    const heading = next && document.getElementById(`entry-${next.entry_number}-heading`);
+    if (!heading) return;
+    // Clear of the sticky header and progress bar at their current heights.
+    const covered = (document.querySelector(".site-header")?.getBoundingClientRect().height ?? 0)
+      + (document.querySelector("[data-testid=ballot-progress]")?.getBoundingClientRect().height ?? 0) + 16;
+    heading.focus({ preventScroll: true });
+    window.scrollTo({
+      top: (heading.closest("li") ?? heading).getBoundingClientRect().top + window.scrollY - covered,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }
+
   // Leaving the page saves any score change still waiting for its pause.
   useEffect(() => {
     const pending = pendingBallots.current;
@@ -747,6 +842,12 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   /** An unscored category uses zero as a client-side placeholder; saved scores start at one. */
   function ballotScore(entryNumber: number, category: Category) {
     return ballotScores[entryNumber]?.[category.id] || "0";
+  }
+
+  /** The entry's displayed scores are the ones saved on the server. */
+  function isRecorded(entryNumber: number) {
+    return categories.every((category) =>
+      savedBallots[entryNumber]?.[category.id] === ballotScore(entryNumber, category));
   }
 
   function saveBallot(entryNumber: number, scores: Record<string, string>) {
@@ -767,6 +868,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           loaded.current = { ...loaded.current, ballots: { ...loaded.current.ballots, [entryNumber]: scores } };
         }
         setToast({ id: Date.now(), text: t("Vote recorded · Entry {number}", { number: entryNumber }), tone: "success" });
+        // Only a saved vote moves on, and only while the screen still shows it.
+        if (mounted.current && advanceFrom.current === entryNumber && sameScores(latestScores.current[entryNumber] ?? {}, scores)) {
+          advanceFrom.current = null;
+          advanceAfter(entryNumber);
+        }
       } catch {
         setToast({ id: Date.now(), text: t("Couldn't save your vote for Entry {number}. Select a score to try again.", { number: entryNumber }), tone: "error" });
       }
@@ -780,7 +886,13 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       ...Object.fromEntries(categories.map((category) => [category.id, ballotScore(entryNumber, category)])),
       [categoryId]: value,
     };
+    const wasIncomplete = categories.some((category) => ballotScore(entryNumber, category) === "0");
     setBallotScores((current) => ({ ...current, [entryNumber]: scores }));
+    // Completing an entry's ballot moves on to the next unscored entry once
+    // the vote is saved. Editing another entry or emptying this one cancels it.
+    const complete = !Object.values(scores).some((score) => Number(score) < 1);
+    if (wasIncomplete && complete) advanceFrom.current = entryNumber;
+    else if (advanceFrom.current !== entryNumber || !complete) advanceFrom.current = null;
     const pending = pendingBallots.current;
     window.clearTimeout(pending.get(entryNumber)?.timer);
     pending.delete(entryNumber);
@@ -800,8 +912,26 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   // The cover shows the first winner that has a photo; text entries have none.
   const winnerCover = podium.find((result) => result.rank === 1 && (result.media_keys?.length ?? 0) > 0);
 
-  if (loading) return <p role="status">{t("Loading competition…")}</p>;
-  if (!competition) return <p role="alert"><ErrorText error={error || { message: "Competition is unavailable." }} /></p>;
+  const pageHeading = <h1 className="text-3xl font-bold">{t("Competition")}</h1>;
+  if (loading) return <>{pageHeading}<p role="status">{t("Loading competition…")}</p></>;
+  if (!competition) return <>{pageHeading}<p role="alert"><ErrorText error={error || { message: "Competition is unavailable." }} /></p></>;
+
+  // Entries this member can vote on, and how many already hold a recorded vote.
+  // A vote counts once a complete ballot is saved, even while it is being revised.
+  const votedCount = blindEntries.filter((entry) => {
+    const saved = savedBallots[entry.entry_number];
+    return !!saved && categories.every((category) => Number(saved[category.id] ?? 0) >= 1);
+  }).length;
+  const step = memberNextStep({
+    status: competition.status,
+    role,
+    submissionOpen,
+    votingOpen,
+    canVote: !!canVote,
+    hasEntry: !!submission,
+    voted: votedCount,
+    total: blindEntries.length,
+  });
 
   return (
     <div className="space-y-6">
@@ -809,6 +939,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         index === all.length - 1 ? { label: crumb.label } : crumb)} />
       <Card
         title={competition.name}
+        headingLevel={1}
         banner={<TopicBanner topic={competition.topic} />}
         action={
           <div className="flex shrink-0 items-center gap-1">
@@ -817,20 +948,36 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           </div>
         }
       >
-        {(competition.submission_deadline || competition.voting_deadline || competition.description || competition.rules || categories.length > 0) && (
-          <>
-            {(competition.submission_deadline || competition.voting_deadline) && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                {competition.submission_deadline && <p>{t("Submissions close {date}", { date: formatDateTime(competition.submission_deadline) })}</p>}
-                {competition.voting_deadline && <p>{t("Voting closes {date}", { date: formatDateTime(competition.voting_deadline) })}</p>}
-              </div>
-            )}
-            <CompetitionDetails competition={competition} categories={categories} />
-          </>
+        {(competition.submission_deadline || competition.voting_deadline) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            {competition.submission_deadline && <p>{t("Submissions close {date}", { date: formatDateTime(competition.submission_deadline) })}</p>}
+            {competition.voting_deadline && <p>{t("Voting closes {date}", { date: formatDateTime(competition.voting_deadline) })}</p>}
+          </div>
+        )}
+        {/* The task comes before the description and rules, however long they are. */}
+        {step && (
+          <div className="next-step" data-testid="next-step">
+            <p>{t(step.message, step.values)}</p>
+            {step.href && step.action && <ButtonLink href={step.href} className="min-h-11 py-2">{t(step.action)}</ButtonLink>}
+          </div>
+        )}
+        {(competition.description || competition.rules || categories.length > 0) && (
+          <CompetitionDetails competition={competition} categories={categories} folded={!["draft", "submission"].includes(competition.status)} />
+        )}
+        {role && ["draft", "submission", "voting"].includes(competition.status) && (
+          <CompetitionRole
+            inline
+            competitionId={competitionId}
+            status={competition.status}
+            role={role}
+            hasEntry={!!submission}
+            allowParticipantVoting={competition.allow_participant_voting}
+            onChanged={() => void load()}
+          />
         )}
       </Card>
 
-      {["draft", "submission", "voting"].includes(competition.status) && (
+      {!role && ["draft", "submission", "voting"].includes(competition.status) && (
         <CompetitionRole
           competitionId={competitionId}
           status={competition.status}
@@ -842,7 +989,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       )}
 
       {editable && (
-        <Card title={t(submission ? "Edit your submission" : "Submit an entry")}>
+        <Card id="your-entry" title={t(submission ? "Edit your submission" : "Submit an entry")}>
           <form onSubmit={save} className="space-y-4" aria-busy={saving}>
             <label className="block">{t("Entry title")}
               <input
@@ -940,10 +1087,23 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         </Card>
       )}
       {competition.status === "voting" && votingOpen && canVote && (
-        <Card title={t("Anonymous entries")}>
-          <p className="mb-4 text-sm text-slate-600">
+        <Card id="ballot" title={t("Anonymous entries")}>
+          <p className="text-sm text-slate-600">
             {t("Changes save automatically once every category of this entry is scored.")}
           </p>
+          {blindEntries.length > 0 && (
+            <div className="ballot-progress" data-testid="ballot-progress">
+              <p className="mb-1 text-sm font-semibold text-slate-900">
+                {t("{voted} of {total} entries voted", { voted: votedCount, total: blindEntries.length })}
+              </p>
+              <progress
+                aria-label={t("{voted} of {total} entries voted", { voted: votedCount, total: blindEntries.length })}
+                max={blindEntries.length}
+                value={votedCount}
+                className="block w-full [--progress-fill:var(--color-emerald-600)]"
+              />
+            </div>
+          )}
           {submission && (
             <section aria-labelledby="own-entry-heading" className="mb-6 space-y-2">
               <h2 id="own-entry-heading" className="font-semibold">{t("Your entry")}</h2>
@@ -962,18 +1122,20 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           {blindEntries.length ? (
             <ol className="space-y-6">
               {blindEntries.map((entry) => {
-                const recorded = categories.every((category) =>
-                  savedBallots[entry.entry_number]?.[category.id] === ballotScore(entry.entry_number, category));
+                const recorded = isRecorded(entry.entry_number);
                 const incomplete = categories.some((category) => ballotScore(entry.entry_number, category) === "0");
                 const helpId = `ballot-help-${entry.entry_number}`;
                 return (
-                  <li key={entry.entry_number} className="space-y-3">
-                    <h2 className="flex flex-wrap items-center gap-2 font-semibold">
-                      {t("Entry {number}", { number: entry.entry_number })}
-                      {recorded && (
-                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">{t("Voted")}</span>
-                      )}
-                    </h2>
+                  <li key={entry.entry_number} id={`entry-${entry.entry_number}`} className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 id={`entry-${entry.entry_number}-heading`} tabIndex={-1} className="font-semibold">{t("Entry {number}", { number: entry.entry_number })}</h2>
+                      {/* One short state per entry; the ballot's instructions are above. */}
+                      <span id={helpId} className={`rounded-full px-2 py-0.5 text-xs font-semibold ${recorded
+                        ? "bg-emerald-100 text-emerald-800"
+                        : incomplete ? "bg-slate-100 text-slate-700" : "bg-amber-100 text-amber-800"}`}>
+                        {t(recorded ? "Voted" : incomplete ? "Not voted yet" : "Not saved yet")}
+                      </span>
+                    </div>
                     {competition.submission_type === "text" ? (
                       <SubmissionText text={entry.submission_text} />
                     ) : (
@@ -983,12 +1145,6 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                         label={t("Anonymous entry {number} image", { number: entry.entry_number })}
                       />
                     )}
-                    <p id={helpId} className="text-sm text-slate-600">
-                      {t(incomplete
-                        ? "Not recorded. Select a score for every category to vote."
-                        : recorded ? "Your displayed scores are recorded."
-                          : "Changes not saved yet.")}
-                    </p>
                     <div className="space-y-4">
                       {categories.map((category) => {
                         const id = `ballot-${entry.entry_number}-${category.id}`;
