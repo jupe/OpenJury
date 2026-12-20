@@ -33,6 +33,7 @@ async function configure(page: Page, signedIn = false, passwordSignIn = false, p
   await page.route(`${supabaseURL}/**`, (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/auth/v1/logout") return route.fulfill({ status: 204 });
+    if (path === "/auth/v1/health") return route.fulfill({ json: { name: "GoTrue" } });
     if (path === "/auth/v1/otp") return route.fulfill({ json: {} });
     if (path === "/auth/v1/token") return route.fulfill({ json: session(userId, "admin@openjury.test") });
     if (path === "/auth/v1/user") return route.fulfill({ json: session().user });
@@ -616,6 +617,72 @@ test("competition cards summarize each phase and show deadlines only when they a
   await expect(card("Open far")).not.toContainText("joined");
   await expect(card("Voting soon").locator("time")).toHaveText("Voting closes in 20 minutes");
   await expect(page.locator("#competitions").getByRole("alert")).toHaveCount(0);
+});
+
+test("the header shows whether the server answers, says when it does not, and reloads once it is back @mobile", async ({ page }) => {
+  await configure(page, true);
+  let blocked = false;
+  let competitionLoads = 0;
+  await page.route(`${supabaseURL}/**`, (route) => {
+    if (blocked) return route.abort("failed");
+    if (new URL(route.request().url()).pathname === "/rest/v1/competitions") competitionLoads++;
+    return route.fallback();
+  });
+  await page.goto(`/group/${groupId}`);
+  const dot = page.getByRole("banner").getByRole("img", { name: "Connected to the server" });
+  await expect(dot).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Competitions" })).toBeVisible();
+
+  blocked = true;
+  await page.reload();
+  // Two failed requests in a row mean offline; the banner waits a moment so blips stay quiet.
+  await expect(page.getByRole("banner").getByRole("img", { name: "No connection to the server" })).toBeVisible();
+  const banner = page.getByText("No connection to the server. Changes won't be saved");
+  await expect(banner).toBeVisible({ timeout: 10_000 });
+  await expectPhoneLayout(page);
+
+  blocked = false;
+  const loadsBefore = competitionLoads;
+  await page.getByRole("button", { name: "Try now" }).click();
+  await expect(page.getByText("Connected again", { exact: true })).toBeVisible();
+  await expect(dot).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  // Cards reload what they show once the server is back.
+  await expect.poll(() => competitionLoads).toBeGreaterThan(loadsBefore);
+});
+
+test("going offline in the browser shows the banner at once and recovers when back online", async ({ page, context }) => {
+  await configure(page, true);
+  await page.goto(`/group/${groupId}`);
+  await expect(page.getByRole("banner").getByRole("img", { name: "Connected to the server" })).toBeVisible();
+  // Browsers fire "offline" when the network goes; Playwright only changes navigator.onLine.
+  await context.setOffline(true);
+  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  await expect(page.getByText(/^You are offline\./)).toBeVisible({ timeout: 1_000 });
+  await expect(page.getByRole("banner").getByRole("img", { name: "No connection to the server" })).toBeVisible();
+  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.getByText("Connected again", { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("img", { name: "Connected to the server" })).toBeVisible();
+});
+
+test("the connection dot is labelled in Finnish and marks the in-browser demo @mobile", async ({ page }) => {
+  await page.route("**/runtime-config.js", (route) => route.fulfill({
+    contentType: "application/javascript", body: "window.__OPENJURY_CONFIG__ = {};",
+  }));
+  await page.addInitScript(() => localStorage.setItem("openjury:locale", "fi"));
+  await page.goto("/");
+  const dot = page.getByRole("banner").getByRole("img", { name: "Demo: tiedot pysyvät tässä selaimessa" });
+  await expect(dot).toBeVisible();
+  await expect(dot).toHaveText("Demo");
+  // The dot fits the header beside the brand on the smallest phones.
+  const header = await page.getByRole("banner").evaluate((element) => ({
+    fits: element.scrollWidth <= element.clientWidth,
+    dotRight: element.querySelector("[data-state]")!.getBoundingClientRect().right,
+    width: window.innerWidth,
+  }));
+  expect(header.fits).toBe(true);
+  expect(header.dotRight).toBeLessThanOrEqual(header.width);
 });
 
 test("group admins can rename and remove groups", async ({ page }) => {

@@ -266,6 +266,34 @@ html[data-theme="dark"] input::file-selector-button {
   color: #ffc7bb;
 }
 
+.connection-banner {
+  border-top: 1px solid;
+}
+
+.connection-banner.is-offline {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.connection-banner.is-reconnected {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+html[data-theme="dark"] .connection-banner.is-offline {
+  border-color: #7f1d1d;
+  background: #451a24;
+  color: #fecaca;
+}
+
+html[data-theme="dark"] .connection-banner.is-reconnected {
+  border-color: #065f46;
+  background: #10291f;
+  color: #a7f3d0;
+}
+
 html[data-theme="dark"] .site-header {
   background: rgb(15 23 42 / 92%);
 }

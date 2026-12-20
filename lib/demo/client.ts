@@ -2,6 +2,7 @@
 
 import { PGlite, types, type Transaction } from "@electric-sql/pglite";
 import type { Session, SupabaseClient } from "@supabase/supabase-js";
+import { connection } from "@/lib/connection";
 import { alex, personas } from "@/lib/demo/personas";
 import { seedDemo } from "@/lib/demo/seed";
 
@@ -563,6 +564,7 @@ let client: DemoClient | undefined;
 
 /** The demo client, typed as the Supabase client the components expect. */
 export function getDemoClient(): SupabaseClient {
+  connection.setDemo();
   client ??= new DemoClient();
   return client as unknown as SupabaseClient;
 }
