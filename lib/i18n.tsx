@@ -632,6 +632,7 @@ const finnish: Record<string, string> = {
   "All competitions": "Kaikki kilpailut",
   "{count} more waiting for you": "{count} muuta odottaa sinua",
   "Nothing is waiting for you right now.": "Mikään ei odota sinua juuri nyt.",
+  "Your next steps could not be loaded. Open a competition to see what it needs.": "Seuraavia vaiheitasi ei voitu ladata. Avaa kilpailu nähdäksesi, mitä se vaatii.",
   "Open now": "Käynnissä nyt",
   "Nothing else is open right now.": "Muita kilpailuja ei ole nyt käynnissä.",
   "Being prepared": "Valmisteilla",

@@ -189,6 +189,11 @@ html[data-theme="dark"] main a.text-charcoal {
   color: var(--color-charcoal);
 }
 
+/* Filled link buttons keep their white text on the coral fill (≥ 4.5:1). */
+html[data-theme="dark"] main a.text-white {
+  color: #fff;
+}
+
 html[data-theme="dark"] :where(.bg-white) {
   background-color: #111827;
 }

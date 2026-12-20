@@ -26,6 +26,26 @@ export const actionLabels: Record<CompetitionAction, string> = {
   vote: "Vote now",
 };
 
+/**
+ * The user's next step in a competition, if it is still possible at `now`.
+ * get_my_competition_actions answers for the moment it ran; a deadline may
+ * pass while the page stays open. Mirrors the RPC: joining stays open for
+ * the whole submission phase, submitting ends at the submission deadline,
+ * and joining or voting during voting ends at the voting deadline.
+ */
+export function pendingAction(
+  competition: Pick<CardCompetition, "id" | "status" | "submission_deadline" | "voting_deadline">,
+  actions: ReadonlyMap<string, CompetitionAction>,
+  now: number,
+): CompetitionAction | undefined {
+  const action = actions.get(competition.id);
+  if (!action) return undefined;
+  const before = (deadline: string | null) => !deadline || now < Date.parse(deadline);
+  if (competition.status === "submission") return action === "join" || before(competition.submission_deadline) ? action : undefined;
+  if (competition.status === "voting") return before(competition.voting_deadline) ? action : undefined;
+  return undefined;
+}
+
 /** The current time, updated every minute, for "closes in 20 minutes" texts. */
 export function useNow() {
   const [now, setNow] = useState(() => Date.now());

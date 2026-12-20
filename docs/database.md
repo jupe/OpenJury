@@ -323,9 +323,10 @@ page's competition cards summarize for the current phase.
 Migration `43_my_competition_progress.sql` adds `get_my_competition_progress()`
 for the Competitions page, which lists every group at once: the same totals for
 every competition in every group the caller belongs to, plus `finished_at`, when
-published results came out (the latest `published_at`, or the publication
-schedule or last deadline if no entry was ranked), so recent results can be kept
-apart from older history.
+published results came out (the latest `published_at`; if no entry was ranked,
+the latest `results_published` event in `competition_push_events`, because
+publication clears `results_publish_at`; then the last deadline), so recent
+results can be kept apart from older history.
 
 ## Implemented group access
 

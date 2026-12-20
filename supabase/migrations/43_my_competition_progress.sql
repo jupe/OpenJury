@@ -30,8 +30,11 @@ begin
       case when competition.status = 'results_published' then coalesce(
         (select max(result.published_at) from public.published_competition_results as result
           where result.competition_id = competition.id),
-        -- Published without ranked entries: the schedule is the best record of when.
-        competition.results_publish_at, competition.voting_deadline, competition.submission_deadline
+        -- Published without ranked entries: publication queued a results push
+        -- event, the record of when. (Publishing clears results_publish_at.)
+        (select max(event.created_at) from public.competition_push_events as event
+          where event.competition_id = competition.id and event.phase = 'results_published'),
+        competition.voting_deadline, competition.submission_deadline
       ) end
     from public.competitions as competition
     join public.group_members as membership

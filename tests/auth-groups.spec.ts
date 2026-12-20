@@ -1079,6 +1079,7 @@ test("home shows one introduction when signed out and a personal overview when s
 
 test("signed-in home shows totals and up to three competitions waiting for the user", async ({ page }) => {
   await configure(page, true);
+  await page.clock.setFixedTime(new Date("2026-10-20T10:00:00Z"));
   const ids = ["c1111111-1111-4111-8111-111111111111", "c2222222-2222-4222-8222-222222222222", "c3333333-3333-4333-8333-333333333333",
     "c4444444-4444-4444-8444-444444444444", "c5555555-5555-4555-8555-555555555555"];
   await page.route(`${supabaseURL}/rest/v1/rpc/get_my_competition_actions`, (route) => route.fulfill({
@@ -1240,6 +1241,131 @@ test("platform admins in member view see the competitions page as members do", a
   await page.getByTitle("Member view", { exact: true }).click();
   await page.getByRole("button", { name: "Back to admin view" }).click();
   await expect(page.getByRole("heading", { name: "Being prepared" })).toBeVisible();
+});
+
+const listedCompetition = (id: string, name: string, status: string, group: string, extra: Record<string, unknown> = {}) => ({
+  id, name, status, group_id: group, submission_deadline: null, voting_deadline: null,
+  groups: { id: group, name: group === groupId ? "Baking club" : "Choir" }, competition_participants: [], ...extra,
+});
+
+test("the competitions page follows live changes in every group, also groups added later", async ({ page }) => {
+  const realtime = await mockRealtime(page);
+  await configure(page, true);
+  const otherGroup = "33333333-3333-4333-8333-333333333333";
+  const thirdGroup = "44444444-4444-4444-8444-444444444444";
+  let memberships = [{ group_id: groupId, role: "member" }, { group_id: otherGroup, role: "member" }];
+  let competitions = [listedCompetition(secondId, "Bake-off", "submission", groupId)];
+  let competitionQuery = "";
+  await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: memberships }));
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => {
+    competitionQuery = decodeURIComponent(route.request().url());
+    return route.fulfill({ json: competitions });
+  });
+  await page.goto("/competitions");
+  await expect(page.getByRole("link", { name: "Bake-off", exact: true })).toBeVisible();
+  // Open competitions come first in a stable order, so a capped response would keep them.
+  expect(competitionQuery).toContain("order=status.desc,id.asc");
+  // Subscribed to each group, including one without competitions yet.
+  await expect.poll(() => realtime.hasChannel(`group:${otherGroup}`)).toBe(true);
+  expect(realtime.hasChannel(`group:${groupId}`)).toBe(true);
+  competitions = [...competitions, listedCompetition("c9999999-9999-4999-8999-999999999999", "Choir night", "submission", otherGroup)];
+  realtime.broadcast(`group:${otherGroup}`, "data_changed");
+  await expect(page.getByRole("link", { name: "Choir night", exact: true })).toBeVisible();
+  // Joining another group subscribes to it too.
+  memberships = [...memberships, { group_id: thirdGroup, role: "member" }];
+  realtime.broadcast(`user:${userId}`, "membership_changed");
+  await expect.poll(() => realtime.hasChannel(`group:${thirdGroup}`)).toBe(true);
+});
+
+test("the competitions page shows its retry state when group roles cannot be checked", async ({ page }) => {
+  await configure(page, true);
+  let rolesFail = true;
+  await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => rolesFail
+    ? route.fulfill({ status: 500, json: { message: "Roles unavailable" } })
+    : route.fulfill({ json: [{ group_id: groupId, role: "admin" }] }));
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [
+    listedCompetition(secondId, "Admin draft", "draft", groupId),
+  ] }));
+  await page.goto("/competitions");
+  await expect(page.getByRole("alert").filter({ hasText: "Unable to check group access: Roles unavailable" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open now" })).toHaveCount(0);
+  rolesFail = false;
+  await page.getByRole("button", { name: "Retry competitions" }).click();
+  await expect(page.getByRole("heading", { name: "Being prepared" })).toBeVisible();
+});
+
+test("next steps whose deadline passes leave Waiting for you, while joining stays open all submission phase @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.clock.install({ time: new Date("2026-12-21T10:00:00Z") });
+  const ids = ["c1111111-1111-4111-8111-111111111111", "c2222222-2222-4222-8222-222222222222", "c3333333-3333-4333-8333-333333333333"];
+  await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ group_id: groupId, role: "member" }] }));
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [
+    listedCompetition(ids[0], "Vote soon", "voting", groupId, { voting_deadline: "2026-12-21T10:01:00Z" }),
+    listedCompetition(ids[1], "Join late", "submission", groupId, { submission_deadline: "2026-12-21T09:00:00Z" }),
+    listedCompetition(ids[2], "Submit late", "submission", groupId, { submission_deadline: "2026-12-21T09:00:00Z" }),
+  ] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_competition_actions`, (route) => route.fulfill({ json: [
+    { competition_id: ids[0], action: "vote" }, { competition_id: ids[1], action: "join" }, { competition_id: ids[2], action: "submit" },
+  ] }));
+  const section = (title: string) => page.locator("section.app-card").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+  await page.goto("/competitions");
+  await expect(section("Waiting for you").getByRole("link", { name: "Vote now: Vote soon" })).toBeVisible();
+  await expect(section("Waiting for you").getByRole("link", { name: "Choose your role: Join late" })).toBeVisible();
+  await expect(section("Open now").getByRole("link", { name: "Submit late", exact: true })).toBeVisible();
+  // The voting deadline passes while the page stays open.
+  await page.clock.fastForward("02:00");
+  await expect(section("Waiting for you").getByRole("link", { name: "Vote now: Vote soon" })).toHaveCount(0);
+  await expect(section("Open now").getByRole("link", { name: "Vote soon", exact: true })).toBeVisible();
+  await expect(section("Waiting for you").getByRole("link", { name: "Choose your role: Join late" })).toBeVisible();
+  // Home uses the same rule.
+  await page.goto("/");
+  const home = section("Waiting for you");
+  await expect(home.getByRole("link", { name: "Choose your role: Join late" })).toBeVisible();
+  await expect(home.getByRole("listitem")).toHaveCount(1);
+  await expectPhoneLayout(page);
+});
+
+test("home says when next steps could not be loaded instead of claiming nothing is waiting", async ({ page }) => {
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_competition_actions`, (route) => route.fulfill({ status: 500, json: { message: "down" } }));
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [
+    { id: secondId, name: "Bake-off", status: "submission", submission_deadline: null, voting_deadline: null,
+      groups: { id: groupId, name: "Baking club" }, competition_participants: [] },
+  ] }));
+  await page.goto("/");
+  await expect(page.getByText("Your next steps could not be loaded. Open a competition to see what it needs.")).toBeVisible();
+  await expect(page.getByText("Nothing is waiting for you right now.")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "All competitions" })).toBeVisible();
+});
+
+test("next-step buttons keep readable white text in dark mode @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.addInitScript(() => localStorage.setItem("openjury:theme", "dark"));
+  await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ group_id: groupId, role: "member" }] }));
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [
+    listedCompetition(secondId, "Bake-off", "submission", groupId),
+  ] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_competition_actions`, (route) => route.fulfill({
+    json: [{ competition_id: secondId, action: "submit" }],
+  }));
+  await page.goto("/competitions");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  const button = page.getByRole("link", { name: "Submit your entry: Bake-off" });
+  await expect(button).toHaveCSS("color", "rgb(255, 255, 255)");
+  const ratio = await button.evaluate((element) => {
+    const rgb = (value: string) => value.match(/\d+(\.\d+)?/g)!.slice(0, 3).map(Number);
+    const luminance = (value: string) => {
+      const [r, g, b] = rgb(value).map((channel) => {
+        const c = channel / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const style = getComputedStyle(element);
+    const [light, dark] = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => b - a);
+    return (light + 0.05) / (dark + 0.05);
+  });
+  expect(ratio).toBeGreaterThanOrEqual(4.5);
 });
 
 test("a competition's breadcrumb leads back to its group", async ({ page }) => {

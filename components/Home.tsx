@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "@/components/AuthBoundary";
 import Card from "@/components/Card";
-import { CompetitionCard, useNow, type CompetitionAction } from "@/components/CompetitionCard";
+import { CompetitionCard, pendingAction, useNow, type CompetitionAction } from "@/components/CompetitionCard";
 import { Icon, type IconName } from "@/components/IconButton";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { useLocale } from "@/lib/i18n";
@@ -54,6 +54,7 @@ export function HomeOverview() {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [active, setActive] = useState<ActiveCompetition[] | null>(null);
   const [actions, setActions] = useState<Map<string, CompetitionAction>>(new Map());
+  const [actionsFailed, setActionsFailed] = useState(false);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const displayName = typeof session.user.user_metadata.display_name === "string"
@@ -80,6 +81,7 @@ export function HomeOverview() {
         if (!current) return;
         const row = Array.isArray(stats.data) ? stats.data[0] : null;
         setOverview(stats.error || !row ? null : row as Overview);
+        setActionsFailed(!!todo.error || !Array.isArray(todo.data));
         setActions(new Map(!todo.error && Array.isArray(todo.data)
           ? (todo.data as { competition_id: string; action: CompetitionAction }[]).map((item) => [item.competition_id, item.action])
           : []));
@@ -98,7 +100,7 @@ export function HomeOverview() {
   }, [client, attempt, t]);
 
   // Competitions where the user still has to act, soonest deadline first.
-  const waiting = (active ?? []).filter((competition) => actions.has(competition.id));
+  const waiting = (active ?? []).filter((competition) => pendingAction(competition, actions, now));
 
   return (
     <>
@@ -134,7 +136,7 @@ export function HomeOverview() {
                 const group = [competition.groups].flat()[0];
                 return (
                   <CompetitionCard key={competition.id} competition={competition} now={now}
-                    group={group ? { id: group.id, name: group.name } : null} action={actions.get(competition.id)} />
+                    group={group ? { id: group.id, name: group.name } : null} action={pendingAction(competition, actions, now)} />
                 );
               })}
             </ul>
@@ -144,6 +146,9 @@ export function HomeOverview() {
               </Link>
             )}
           </>
+        ) : actionsFailed && active.length ? (
+          // Without the lookup, an empty list would wrongly say nothing is waiting.
+          <p role="status">{t("Your next steps could not be loaded. Open a competition to see what it needs.")}</p>
         ) : (
           <p>{t("Nothing is waiting for you right now.")}</p>
         )}

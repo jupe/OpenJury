@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthBoundary";
 import Button from "@/components/Button";
 import Card from "@/components/Card";
-import { CompetitionCard, useNow, type CardCompetition, type CompetitionAction, type Progress } from "@/components/CompetitionCard";
+import { CompetitionCard, pendingAction, useNow, type CardCompetition, type CompetitionAction, type Progress } from "@/components/CompetitionCard";
 import { useMemberView } from "@/components/PlatformAdmin";
 import { effectiveGroupRole } from "@/lib/view-mode";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
@@ -13,7 +13,6 @@ import { useLocale } from "@/lib/i18n";
 
 type ListedCompetition = CardCompetition & {
   group_id: string;
-  results_publish_at: string | null;
   groups: { id: string; name: string } | { id: string; name: string }[] | null;
 };
 
@@ -24,9 +23,9 @@ export const RECENT_DAYS = 14;
 const DAY = 86_400_000;
 const OPEN = new Set(["submission", "voting"]);
 
-/** When a finished competition's results came out, as best known. */
+/** When a finished competition's results came out, as best known (publication clears results_publish_at). */
 function finishedAt(competition: ListedCompetition, progress?: MyProgress) {
-  const date = progress?.finished_at ?? competition.results_publish_at ?? competition.voting_deadline ?? competition.submission_deadline;
+  const date = progress?.finished_at ?? competition.voting_deadline ?? competition.submission_deadline;
   return date ? Date.parse(date) : Number.NaN;
 }
 
@@ -49,13 +48,16 @@ export function CompetitionsOverview() {
   const [groupRoles, setGroupRoles] = useState<Map<string, string>>(new Map());
   const memberView = useMemberView();
   const [actions, setActions] = useState<Map<string, CompetitionAction>>(new Map());
+  const [actionsFailed, setActionsFailed] = useState(false);
   const [progress, setProgress] = useState<Map<string, MyProgress>>(new Map());
   const [error, setError] = useState("");
   const [showHistory, setShowHistory] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const refresh = useCallback(() => setAttempt((value) => value + 1), []);
 
-  useRealtimeUpdates(client, session.user.id, null, refresh);
+  // Every group the user belongs to, also those without competitions yet:
+  // competition, entry and vote changes arrive on group topics.
+  useRealtimeUpdates(client, session.user.id, [...groupRoles.keys()], refresh);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -67,7 +69,11 @@ export function CompetitionsOverview() {
           client.rpc(name).abortSignal(controller.signal).then((result) => result, () => ({ data: null, error: null }));
         const [listed, roles, todo, totals] = await Promise.all([
           client.from("competitions")
-            .select("id,name,status,group_id,submission_deadline,voting_deadline,results_publish_at,groups(id,name),competition_participants(role)")
+            .select("id,name,status,group_id,submission_deadline,voting_deadline,groups(id,name),competition_participants(role)")
+            // A stable order with open competitions first (voting, submission,
+            // then the rest); the page sorts each section itself.
+            .order("status", { ascending: false })
+            .order("id")
             .abortSignal(controller.signal),
           client.from("group_members").select("group_id,role").eq("user_id", session.user.id).abortSignal(controller.signal),
           optional("get_my_competition_actions"),
@@ -78,10 +84,16 @@ export function CompetitionsOverview() {
           setError(t("Unable to load competitions: {error}", { error: t(listed.error.message) }));
           return;
         }
+        // Roles decide what is shown to admins; without them the sections would mislead.
+        if (roles.error) {
+          setError(t("Unable to check group access: {error}", { error: t(roles.error.message) }));
+          return;
+        }
         setError("");
         setCompetitions(listed.data as ListedCompetition[]);
-        setGroupRoles(new Map(roles.error ? [] : (roles.data as { group_id: string; role: string }[])
+        setGroupRoles(new Map((roles.data as { group_id: string; role: string }[])
           .map((membership) => [membership.group_id, membership.role])));
+        setActionsFailed(!!todo.error || !Array.isArray(todo.data));
         setActions(new Map(!todo.error && Array.isArray(todo.data)
           ? (todo.data as { competition_id: string; action: CompetitionAction }[]).map((item) => [item.competition_id, item.action])
           : []));
@@ -107,9 +119,9 @@ export function CompetitionsOverview() {
   const adminGroups = new Set([...groupRoles].filter(([, role]) => effectiveGroupRole(role, memberView) === "admin").map(([group]) => group));
   const isAdmin = (competition: ListedCompetition) => adminGroups.has(competition.group_id);
   const open = competitions.filter((competition) => OPEN.has(competition.status)).sort((a, b) => deadlineOf(a) - deadlineOf(b));
-  const waiting = open.filter((competition) => actions.has(competition.id));
+  const waiting = open.filter((competition) => pendingAction(competition, actions, now));
   const openNow = [
-    ...open.filter((competition) => !actions.has(competition.id)),
+    ...open.filter((competition) => !pendingAction(competition, actions, now)),
     // Members follow a competition in review until its results come out.
     ...competitions.filter((competition) => competition.status === "review_pending" && !isAdmin(competition)),
   ];
@@ -127,7 +139,7 @@ export function CompetitionsOverview() {
         return (
           <CompetitionCard key={competition.id} competition={competition} progress={progress.get(competition.id)} now={now}
             group={group ? { id: group.id, name: group.name } : null}
-            action={withActions ? actions.get(competition.id) : undefined} />
+            action={withActions ? pendingAction(competition, actions, now) : undefined} />
         );
       })}
     </ul>
@@ -135,6 +147,7 @@ export function CompetitionsOverview() {
 
   return (
     <>
+      {actionsFailed && open.length > 0 && <p role="status">{t("Your next steps could not be loaded. Open a competition to see what it needs.")}</p>}
       {waiting.length > 0 && <Card title={t("Waiting for you")}>{list(waiting, true)}</Card>}
       <Card title={t("Open now")}>
         {openNow.length ? list(openNow) : (

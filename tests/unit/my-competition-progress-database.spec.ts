@@ -16,8 +16,8 @@ const entry = "00000000-0000-4000-8000-000000000030";
 
 /**
  * Ana belongs to two groups: an open competition she joined in one, a
- * published one with a ranked entry and a published one without entries in
- * the other. A third group's competition is not hers.
+ * published one with a ranked entry and one published without entries, its
+ * schedule cleared as publication does, in the other. A third group's competition is not hers.
  */
 async function seed(db: TestDatabase) {
   await db.exec(`
@@ -28,12 +28,14 @@ async function seed(db: TestDatabase) {
     insert into public.competitions(id,group_id,name,event_type,status,results_publish_at) values
       ('${open}','${club}','Open','live','submission',null),
       ('${published}','${choir}','Published','live','results_published',null),
-      ('${scheduled}','${choir}','Scheduled','live','results_published','2026-12-01T10:00:00Z'),
+      ('${scheduled}','${choir}','Published empty','live','review_pending','2026-12-01T10:00:00Z'),
       ('${hidden}','${elsewhere}','Hidden','live','submission',null);
     insert into public.competition_participants(competition_id,user_id,role) values ('${open}','${ana}','participant');
     insert into public.entries(id,competition_id,creator_id,title) values ('${entry}','${published}','${lead}','Pie');
     insert into public.published_competition_results(competition_id,entry_id,rank,score,vote_count,title,creator_id,published_at)
       values ('${published}','${entry}',1,4,1,'Pie','${lead}','2026-12-18T10:00:00Z');
+    -- Published without ranked entries, as publication does: the schedule is cleared.
+    update public.competitions set status = 'results_published', results_publish_at = null where id = '${scheduled}';
   `);
 }
 
@@ -42,11 +44,12 @@ test("members get progress for every competition in all their groups, with when 
   await db.as(ana);
   const rows = (await db.query<{ competition_id: string; joined_count: number; submitted_count: number; finished_at: Date | null }>(
     "select competition_id, joined_count, submitted_count, finished_at from public.get_my_competition_progress() order by competition_id")).rows;
+  // The publication's push event records when; the test's transaction fixes now().
+  const publishedAt = (await db.query<{ now: Date }>("select now()")).rows[0].now;
   expect(rows).toEqual([
     { competition_id: open, joined_count: 1, submitted_count: 0, finished_at: null },
     { competition_id: published, joined_count: 0, submitted_count: 0, finished_at: new Date("2026-12-18T10:00:00Z") },
-    // Published without ranked entries: the schedule stands in.
-    { competition_id: scheduled, joined_count: 0, submitted_count: 0, finished_at: new Date("2026-12-01T10:00:00Z") },
+    { competition_id: scheduled, joined_count: 0, submitted_count: 0, finished_at: publishedAt },
   ]);
 });
 
