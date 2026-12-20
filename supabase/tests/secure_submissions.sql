@@ -30,6 +30,8 @@ from public.groups where name = 'Submission access tenant';
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000022', true);
+-- Only participants submit entries (migration 12).
+select public.join_competition('00000000-0000-0000-0000-000000000024', 'participant');
 select public.save_submission(
   '00000000-0000-0000-0000-000000000024', null, 'Private title', '{}'
 );
@@ -197,10 +199,13 @@ begin
 end;
 $$;
 
+-- The submitter votes as a participant, which needs participant voting
+-- enabled (migration 17).
 reset role;
 update public.competitions
   set status = 'voting',
-      voting_deadline = clock_timestamp() + interval '1 hour'
+      voting_deadline = clock_timestamp() + interval '1 hour',
+      allow_participant_voting = true
   where id = '00000000-0000-0000-0000-000000000024';
 set local role authenticated;
 do $$

@@ -140,8 +140,7 @@ begin
   perform public.save_draft_competition(
     v_competition_id, v_group_id, 'Updated challenge', 'live',
     null, null, '[{"name":"Creativity","max_score":4}]',
-    null, null, false, 7,
-    '  New description  ', '  New rules  '
+    '  New description  ', '  New rules  ', false, 7
   );
   if not exists (
     select 1 from public.competitions where id = v_competition_id
