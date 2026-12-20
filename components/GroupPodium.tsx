@@ -5,6 +5,7 @@ import { useAuth } from "@/components/AuthBoundary";
 import Card from "@/components/Card";
 import Podium from "@/components/Podium";
 import { useLocale } from "@/lib/i18n";
+import { podiumDetail } from "@/lib/podium";
 
 type Result = { rank: number; score: number | null; creator_id: string; creator_name: string; is_disqualified: boolean };
 type Winner = { id: string; name: string; gold: number; silver: number; bronze: number; points: number };
@@ -58,7 +59,7 @@ export default function GroupPodium({ groupId }: { groupId: string }) {
         key: winner.id,
         place: (index + 1) as 1 | 2 | 3,
         name: winner.name,
-        detail: `${t("{count} wins", { count: winner.gold })} · ${t("{count} podiums", { count: winner.gold + winner.silver + winner.bronze })}`,
+        detail: podiumDetail(winner, t),
       }))} />
     </Card>
   );

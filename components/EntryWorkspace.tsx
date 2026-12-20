@@ -114,7 +114,7 @@ function CompetitionDetails({ competition, categories, folded = false }: { compe
           <ul className="list-inside list-disc">
             {categories.map((category) => (
               <li key={category.id}>
-                {category.name} <span className="text-sm text-slate-600">({category.max_score} {t("points")})</span>
+                {category.name} <span className="text-sm text-slate-600">({category.max_score} {t(category.max_score === 1 ? "point" : "points")})</span>
               </li>
             ))}
           </ul>
@@ -460,7 +460,7 @@ function memberNextStep({ status, role, submissionOpen, votingOpen, canVote, has
     if (!canVote || total === 0) return null;
     if (voted < total) {
       return {
-        message: "{voted} of {total} entries voted.",
+        message: total === 1 ? "{voted} of {total} entry voted." : "{voted} of {total} entries voted.",
         values: { voted, total },
         href: "#ballot",
         action: voted ? "Continue voting" : "Start voting",
@@ -1097,7 +1097,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                   }}
                   className="hidden"
                 />
-                {newFiles.length > 0 && <p>{t("{count} new image(s) selected.", { count: newFiles.length })}</p>}
+                {newFiles.length > 0 && <p>{t(newFiles.length === 1 ? "1 new image selected." : "{count} new images selected.", { count: newFiles.length })}</p>}
                 {removedKeys.length > 0 && <p role="status">{t("Save submission to delete the removed images.")}</p>}
               </>
             )}
@@ -1127,10 +1127,10 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           {blindEntries.length > 0 && (
             <div className="ballot-progress" data-testid="ballot-progress">
               <p className="mb-1 text-sm font-semibold text-slate-900">
-                {t("{voted} of {total} entries voted", { voted: votedCount, total: blindEntries.length })}
+                {t(blindEntries.length === 1 ? "{voted} of {total} entry voted" : "{voted} of {total} entries voted", { voted: votedCount, total: blindEntries.length })}
               </p>
               <progress
-                aria-label={t("{voted} of {total} entries voted", { voted: votedCount, total: blindEntries.length })}
+                aria-label={t(blindEntries.length === 1 ? "{voted} of {total} entry voted" : "{voted} of {total} entries voted", { voted: votedCount, total: blindEntries.length })}
                 max={blindEntries.length}
                 value={votedCount}
                 className="block w-full [--progress-fill:var(--color-emerald-600)]"
@@ -1182,7 +1182,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                       {categories.map((category) => {
                         const id = `ballot-${entry.entry_number}-${category.id}`;
                         const score = Number(ballotScore(entry.entry_number, category));
-                        const points = score === 0 ? t("Not scored") : t("{score} of {max} points", { score, max: category.max_score });
+                        const points = score === 0 ? t("Not scored") : t(category.max_score === 1 ? "{score} of {max} point" : "{score} of {max} points", { score, max: category.max_score });
                         const min = savedBallots[entry.entry_number] ? 1 : 0;
                         const ticks = Array.from({ length: 5 }, (_, index) =>
                           1 + Math.round((category.max_score - 1) * index / 4));
@@ -1200,7 +1200,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                                   <button
                                     key={value}
                                     type="button"
-                                    aria-label={t("{score} of {max} points", { score: value, max: category.max_score })}
+                                    aria-label={t(category.max_score === 1 ? "{score} of {max} point" : "{score} of {max} points", { score: value, max: category.max_score })}
                                     aria-pressed={score === value}
                                     onClick={() => changeScore(entry.entry_number, category.id, String(value))}
                                     className={`min-h-11 rounded-lg border font-semibold tabular-nums ${score === value
@@ -1300,7 +1300,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                 name: result.title,
                 detail: <>
                   <span className="block">{accountLabel(result.creator_name) || t("Participant")}</span>
-                  {result.score !== null && <span className="block">{formatPoints(result.score, locale)} {t("points")}</span>}
+                  {result.score !== null && <span className="block">{formatPoints(result.score, locale)} {t(result.score === 1 ? "point" : "points")}</span>}
                 </>,
               }))} />
             </section>
@@ -1324,7 +1324,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                   <SubmissionText text={result.submission_text} />
                   {result.is_disqualified
                     ? <p>{t("Disqualified")}</p>
-                    : <p><span className="result-score text-slate-900">{result.score === null ? "—" : `${formatPoints(result.score, locale)} ${t("points")}`}</span> · {t("{count} complete ballots", { count: result.vote_count })}</p>}
+                    : <p><span className="result-score text-slate-900">{result.score === null ? "—" : `${formatPoints(result.score, locale)} ${t(result.score === 1 ? "point" : "points")}`}</span> · {t(result.vote_count === 1 ? "1 complete ballot" : "{count} complete ballots", { count: result.vote_count })}</p>}
                 </li>
               ))}
             </ol>
@@ -1342,7 +1342,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                     {publishedCategoryResults.filter((result) => result.category_id === categoryId).map((result, index) => (
                       <li key={`${categoryId}:${index}`} className={result.rank === 1 ? "category-winner font-semibold text-amber-800" : ""}>
                         {result.rank === 1 ? `${t("Winner:")} ` : ""}{result.title} ({accountLabel(result.creator_name)})
-                        {" — "}{formatPoints(result.score, locale)} {t("points")}
+                        {" — "}{formatPoints(result.score, locale)} {t(result.score === 1 ? "point" : "points")}
                       </li>
                     ))}
                   </ol>
@@ -1916,13 +1916,13 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         <div className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
           <div>
             <p className="text-sm font-medium">
-              {t("Submission completion: {complete} of {expected} participants", {
+              {t(participationProgress?.participant_count === 1 ? "Submission completion: {complete} of {expected} participant" : "Submission completion: {complete} of {expected} participants", {
                 complete: participationProgress?.submitted_count ?? 0,
                 expected: participationProgress?.participant_count ?? 0,
               })}
             </p>
             <progress
-              aria-label={t("Submission completion: {complete} of {expected} participants", {
+              aria-label={t(participationProgress?.participant_count === 1 ? "Submission completion: {complete} of {expected} participant" : "Submission completion: {complete} of {expected} participants", {
                 complete: participationProgress?.submitted_count ?? 0,
                 expected: participationProgress?.participant_count ?? 0,
               })}
@@ -1933,13 +1933,13 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
           </div>
           <div>
             <p className="text-sm font-medium">
-              {t("Complete ballots: {complete} of {eligible} eligible voters", {
+              {t(participationProgress?.eligible_voter_count === 1 ? "Complete ballots: {complete} of {eligible} eligible voter" : "Complete ballots: {complete} of {eligible} eligible voters", {
                 complete: participationProgress?.complete_ballot_count ?? 0,
                 eligible: participationProgress?.eligible_voter_count ?? 0,
               })}
             </p>
             <progress
-              aria-label={t("Complete ballots: {complete} of {eligible} eligible voters", {
+              aria-label={t(participationProgress?.eligible_voter_count === 1 ? "Complete ballots: {complete} of {eligible} eligible voter" : "Complete ballots: {complete} of {eligible} eligible voters", {
                 complete: participationProgress?.complete_ballot_count ?? 0,
                 eligible: participationProgress?.eligible_voter_count ?? 0,
               })}
@@ -1994,8 +1994,8 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                 </h3>
                 <p className="break-words text-sm text-slate-600">{t("Submitted by {name}", { name: attendeeName(entry.creator_id) })}</p>
                 {!entry.is_disqualified && (
-                  <p>{entry.score === null ? t("No complete ballots") : `${formatPoints(entry.score, locale)} ${t("points")}`}
-                    {" · "}{t("{count} complete ballots", { count: entry.vote_count })}</p>
+                  <p>{entry.score === null ? t("No complete ballots") : `${formatPoints(entry.score, locale)} ${t(entry.score === 1 ? "point" : "points")}`}
+                    {" · "}{t(entry.vote_count === 1 ? "1 complete ballot" : "{count} complete ballots", { count: entry.vote_count })}</p>
                 )}
                 {entry.is_disqualified && (
                   <p>
@@ -2070,7 +2070,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
               <h3 className="text-lg font-semibold">{t("Preliminary category winners")}</h3>
               {reviewCategories.filter((category) => category.rank === 1).map((winner) => (
                 <p key={`${winner.category_id}:${winner.entry_id}`}>
-                  {winner.category_name}: {winner.title} ({attendeeName(winner.creator_id)}) — {formatPoints(winner.score, locale)} {t("points")}
+                  {winner.category_name}: {winner.title} ({attendeeName(winner.creator_id)}) — {formatPoints(winner.score, locale)} {t(winner.score === 1 ? "point" : "points")}
                 </p>
               ))}
             </section>
