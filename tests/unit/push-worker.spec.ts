@@ -62,4 +62,16 @@ test("push worker always displays a visible notification and rejects off-origin 
   handlers.notificationclick({ notification: { close() {}, data: { path: "//attacker.test" } }, waitUntil });
   await pending;
   expect(opened).toEqual(["https://openjury.test/"]);
+  // Membership notifications open the competition list, a group, or the dashboard.
+  const group = "11111111-1111-4111-8111-111111111111";
+  for (const url of ["/competitions", `/group/${group}`, "/dashboard", `/competition/${group}`]) {
+    handlers.push({ data: { json: () => ({ url, body: "Update" }) }, waitUntil });
+    await pending;
+    expect(notifications.at(-1)!.options.data.path).toBe(url);
+  }
+  for (const url of ["/competitions/x", `/group/${group}/admin`, "/dashboard?x=1"]) {
+    handlers.push({ data: { json: () => ({ url, body: "Update" }) }, waitUntil });
+    await pending;
+    expect(notifications.at(-1)!.options.data.path).toBe("/");
+  }
 });

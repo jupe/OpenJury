@@ -170,6 +170,14 @@ a fixed version marker. Entries, votes, audit events, and result rows are not
 added to the Realtime publication. Clients refetch their existing RLS/RPC
 projections on notifications, reconnection, network recovery, tab visibility,
 and local deadlines; token refresh/sign-out remains managed by Supabase Auth.
+
+Membership pushes (migrations 40 and 44) go only to the devices of the person
+concerned. A newcomer's push names the group and at most one competition the
+newcomer can already see as a member; it never includes entries, other members,
+or progress. `joinable_competitions()` and the queueing trigger are callable by no
+client role, and the queue itself is readable only through the service-role
+claim RPC. Notification links are limited by the service worker to in-app paths
+(`/competition/<uuid>`, `/group/<uuid>`, `/competitions`, `/dashboard`).
 A trusted scheduled service must invoke
 `process_scheduled_competition_publications()` periodically using the service-role
 credential; never expose that credential to the browser.
