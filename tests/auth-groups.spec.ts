@@ -997,11 +997,24 @@ test("off-screen private voting media is deferred until scrolling @mobile", asyn
     downloads.push(route.request().url().split("/").at(-1)!);
     return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
   });
+  // Hold the downloads to see the reserved space: the scores must not move when photos arrive.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(`${supabaseURL}/storage/v1/object/**/detail.png`, async (route) => {
+    await held;
+    await route.fallback();
+  });
   await page.goto(`/competition/${secondId}`);
   await page.getByRole("heading", { name: "Entry 1", exact: true }).scrollIntoViewIfNeeded();
+  const firstScore = page.locator("#entry-1").getByRole("group").first();
+  await expect(page.getByRole("img", { name: "Anonymous entry 1 image 1", exact: true })).toBeVisible();
+  const before = (await firstScore.boundingBox())!.y - (await page.locator("#entry-1").boundingBox())!.y;
+  release();
   await expect(page.getByRole("img", { name: "Anonymous entry 1 image 1", exact: true })).toBeVisible();
   await expect(page.getByRole("img", { name: "Anonymous entry 1 image 2", exact: true })).toBeVisible();
   expect(downloads).toEqual(["first.png", "detail.png"]);
+  const after = (await firstScore.boundingBox())!.y - (await page.locator("#entry-1").boundingBox())!.y;
+  expect(after).toBe(before);
   // The first photo is judged at the ballot's full width; the rest are thumbnails.
   const [card, lead, detail] = await Promise.all([
     page.locator("#entry-1").boundingBox(),

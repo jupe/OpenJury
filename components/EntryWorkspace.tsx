@@ -381,8 +381,9 @@ function MediaGallery({
           )}
         </div>
       )}
-      {featured && rest.length > 0 && (
-        <ul className="flex snap-x gap-2 overflow-x-auto pb-1">
+      {featured && mediaKeys.length > 1 && (
+        // Held before any download finishes: thumbnail, its 1 px border each side, and pb-1.
+        <ul className="flex min-h-[4.375rem] snap-x gap-2 overflow-x-auto pb-1 sm:min-h-[5.375rem]">
           {rest.map((image, index) => (
             <li key={image.key} className="shrink-0 snap-start">
               <button
