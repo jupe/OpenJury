@@ -70,8 +70,9 @@ insert into public.group_members (group_id, user_id)
 select id, '00000000-0000-0000-0000-000000000003'
 from public.groups where created_by = '00000000-0000-0000-0000-000000000001';
 
-insert into public.competitions (id, group_id, name, event_type)
-select '00000000-0000-0000-0000-000000000010', id, 'Private competition', 'live'
+-- Open for entries: members do not read drafts (migration 47).
+insert into public.competitions (id, group_id, name, event_type, status)
+select '00000000-0000-0000-0000-000000000010', id, 'Private competition', 'live', 'submission'
 from public.groups where created_by = '00000000-0000-0000-0000-000000000001';
 insert into public.categories (id, competition_id, name)
 values ('00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000010', 'Taste');

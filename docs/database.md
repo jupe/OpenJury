@@ -388,6 +388,30 @@ competition opens, together with its name, description and rules; null keeps
 the saved theme. The previous five-argument details save is kept as
 `save_competition_details_photo_limit`, callable by no client role.
 
+Migration `47_hide_draft_competitions.sql` keeps drafts with the group's admins
+until submissions open. The competition and category read policies now let
+members read only competitions that have left `draft`; group admins still read
+all of them. The member-facing projections follow the same rule:
+`get_my_groups()` counts drafts in `competition_count` only for admins and adds
+`draft_competition_count` (always 0 for members) so an admin's "view as member"
+display can leave them out; `get_group_competition_progress` and
+`get_my_competition_progress` return draft rows only to admins; and
+`join_competition` treats a draft as not found for members, while admins may
+still join one. Returning a competition to draft hides it from members again,
+and so does the own-role policy on `competition_participants`, which now also
+requires the referenced competition to be readable. The member RPCs that take a
+competition ID (`get_my_submission`, `get_my_ballot`, `save_submission`,
+`save_text_submission` and `save_ballot`) first call the internal
+`require_visible_competition`, so a member gets "Competition not found or access
+denied" for a draft before any data or feature-specific error; their previous
+bodies are kept as `*_unguarded`, callable by no client role. Blind voting,
+published results and the storage media checks already refuse drafts with the
+same answer as any closed phase.
+`get_platform_groups()` is unchanged, so platform administrators still see
+every status. Realtime broadcasts carry no row data, only a "something changed"
+signal on the group topic, so members refetch and row-level security leaves the
+draft out.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is

@@ -427,6 +427,9 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
     }
   }
 
+  // Members cannot read drafts; an admin viewing as a member does not see them either.
+  const listed = isAdmin ? competitions : competitions.filter((competition) => competition.status !== "draft");
+
   return (
     <>
       <Card id="competitions" title={t("Competitions")} action={isAdmin && <AddButton aria-label={t("New competition")} onClick={newCompetition} />}>
@@ -435,9 +438,9 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
             <p role="alert">{t(error.message, { error: t(error.error ?? "") })}</p>
             <Button onClick={() => { setLoading(true); setError(null); setAttempt((value) => value + 1); }}>{t("Retry competitions")}</Button>
           </>
-        ) : competitions.length ? (
+        ) : listed.length ? (
           <ul className="space-y-4">
-            {competitions.map((competition) => (
+            {listed.map((competition) => (
               <CompetitionCard key={competition.id} competition={competition} progress={progress[competition.id]} now={now}>
                 {isAdmin && (
                   <div className="flex shrink-0">

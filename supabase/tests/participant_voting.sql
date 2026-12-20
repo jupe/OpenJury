@@ -332,7 +332,11 @@ begin
       begin
         perform public.save_ballot('00000000-0000-0000-0000-000000000722', 2, current_setting('test.voting_scores')::jsonb);
         raise exception 'Closed voting accepted ballot';
-      exception when object_not_in_prerequisite_state then null;
+      exception
+        when object_not_in_prerequisite_state then null;
+        -- Members do not see drafts (migration 47): a draft is not found.
+        when insufficient_privilege then
+          if phase <> 'draft' then raise; end if;
       end;
       begin
         perform public.get_blind_voting_entries('00000000-0000-0000-0000-000000000722');
