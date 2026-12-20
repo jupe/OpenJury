@@ -24,10 +24,12 @@ guidance and safe previews; authenticated group features require configuration.
 Restart the dev server after changing environment variables.
 If you do not use nvm, install the same Node.js version directly.
 
-Tooling uses the latest compatible stable releases. ESLint stays on 9.39.5
-because Next.js's React/import/accessibility plugins do not yet support ESLint
-10; TypeScript stays on 6.0.3 because typescript-eslint does not yet support
-TypeScript 7. Upgrade these together once upstream support is available.
+Type checking uses the native TypeScript 7 compiler. The `typescript` package
+is temporarily aliased to the TypeScript 6 compatibility API because
+typescript-eslint does not yet support TypeScript 7. Next.js also uses this
+compatibility package for its own build check, so the build first runs the
+TypeScript 7 type check separately. Remove the compatibility alias once its
+tools support the TypeScript 7 API.
 
 Available commands:
 
