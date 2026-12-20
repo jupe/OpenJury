@@ -32,6 +32,15 @@ fails, including direct navigation. Group administrators do not gain platform
 access. The existing platform RPCs enforce authorization in PostgreSQL; the
 browser menu and route gates do not replace those checks.
 
+**View as member** (`lib/view-mode.ts`) is a display preference for platform
+admins, chosen from the same menu and kept in `localStorage` until switched
+back. While it is on, the interface hides platform and group admin tools and
+the admin pages show what members see. It is not a security boundary: the
+account keeps every permission on the server, the setting has no effect for
+accounts that `is_platform_admin()` does not confirm, and anything done in
+member view, such as joining a competition, submitting, or voting, really
+happens under that account.
+
 Migration `03_competition_setup.sql` grants authenticated group members read
 access to their competitions and categories. Competition creation and draft
 updates are restricted to group admins through a security-definer RPC; direct

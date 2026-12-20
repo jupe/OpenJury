@@ -16,6 +16,7 @@ import { StatusBadge, nextTransition, previousTransition } from "@/components/Co
 import { accountLabel } from "@/lib/usernames";
 import { CompetitionRole, type CompetitionRoleName } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
+import { useEffectiveGroupRole, useMemberView } from "@/components/PlatformAdmin";
 
 type LocalizedError = { message: string; error?: string };
 
@@ -350,7 +351,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const { client, session } = useAuth();
   const [competition, setCompetition] = useState<Competition | null>(null);
   const [groupId, setGroupId] = useState<string | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  // The real role is kept; member view hides admin tools without reloading.
+  const [groupRole, setGroupRole] = useState<string | null>(null);
+  const isAdmin = useEffectiveGroupRole(groupRole) === "admin";
   const [role, setRole] = useState<CompetitionRoleName | null>(null);
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [blindEntries, setBlindEntries] = useState<BlindEntry[]>([]);
@@ -383,7 +386,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     setLoading(true);
     setError("");
     setCompetition(null);
-    setIsAdmin(false);
+    setGroupRole(null);
     setSubmission(null);
     setBlindEntries([]);
     setCategories([]);
@@ -436,7 +439,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           : Promise.resolve({ data: [], error: null }),
       ]);
       // Only decides whether to offer the admin page; the server enforces access.
-      setIsAdmin(membership.data?.role === "admin");
+      setGroupRole(membership.data?.role ?? null);
       if (mine.error) {
         setError(localizedFailure("Unable to load your submission: {error}", mine.error));
         return;
@@ -1065,6 +1068,7 @@ export function AdminSubmissions({ competitionId }: { competitionId: string }) {
 
 function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const { t, formatDateTime, locale } = useLocale();
+  const memberView = useMemberView();
   const { client, session } = useAuth();
   const [groupId, setGroupId] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -1452,7 +1456,8 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   }
 
   if (loading) return <p role="status">{t("Loading admin submissions…")}</p>;
-  if (forbidden) {
+  // In member view a group admin sees what members see here.
+  if (forbidden || memberView) {
     return (
       <Card title={t("Admin access required")}>
         <p>{t("Only group administrators can manage this competition.")}</p>

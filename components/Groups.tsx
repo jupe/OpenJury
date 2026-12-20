@@ -15,6 +15,8 @@ import Card from "@/components/Card";
 import InstallTip from "@/components/InstallTip";
 import { useLocale } from "@/lib/i18n";
 import { failureMessage } from "@/lib/errors";
+import { useEffectiveGroupRole, useMemberView } from "@/components/PlatformAdmin";
+import { effectiveGroupRole } from "@/lib/view-mode";
 import { accountLabel } from "@/lib/usernames";
 
 type Group = { id: string; name: string };
@@ -126,6 +128,7 @@ function GroupStats({ overview }: { overview: GroupOverview }) {
 }
 
 export function GroupList() {
+  const memberView = useMemberView();
   const { client, session } = useAuth();
   const { t } = useLocale();
   const router = useRouter();
@@ -244,7 +247,7 @@ export function GroupList() {
                         <Link className="inline-flex min-h-12 max-w-full items-center underline" href={`/group/${group.id}`}>{group.name}</Link>
                         {overview && <GroupStats overview={overview} />}
                       </div>
-                      {overview?.my_role === "admin" && (
+                      {effectiveGroupRole(overview?.my_role, memberView) === "admin" && (
                         <span role="img" aria-label={t("You are an admin")} title={t("You are an admin")} className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700">
                           <Icon name="admin" />
                         </span>
@@ -282,7 +285,9 @@ export function GroupDetails({ id }: { id: string }) {
   const router = useRouter();
   const [group, setGroup] = useState<Group | null>(null);
   const [overview, setOverview] = useState<GroupOverview | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  // The real role is kept; member view hides admin tools without reloading.
+  const [role, setRole] = useState<string | null>(null);
+  const isAdmin = useEffectiveGroupRole(role) === "admin";
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
@@ -297,7 +302,7 @@ export function GroupDetails({ id }: { id: string }) {
     setLoading(true);
     setError("");
     setGroup(null);
-    setIsAdmin(false);
+    setRole(null);
     setAttempt((value) => value + 1);
   }, []);
 
@@ -321,7 +326,7 @@ export function GroupDetails({ id }: { id: string }) {
           setGroup(groupResult.data);
           setOverview(overviews.get(id) ?? null);
           setName(groupResult.data?.name ?? "");
-          setIsAdmin(membershipResult.data?.role === "admin");
+          setRole(membershipResult.data?.role ?? null);
         }
       } catch {
         if (active) setError(t("Unable to load group. Please try again."));

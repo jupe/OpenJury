@@ -3741,3 +3741,109 @@ test("ordinary members do not see platform administration", async ({ page }) => 
   await expect(page.getByLabel("Platform administration", { exact: true })).toHaveCount(0);
   expect(listed).toBe(false);
 });
+
+const memberViewCompetitionId = "33333333-3333-4333-8333-333333333333";
+
+/** A platform admin (or not) who is also the admin of the Baking club group, with one open competition. */
+async function configurePlatformGroupAdmin(page: Page, platformAdmin = true) {
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/rpc/**`, (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").at(-1);
+    if (name === "is_platform_admin") return route.fulfill({ json: platformAdmin });
+    if (name === "get_group_members") return route.fulfill({ json: [{ user_id: userId, email: "member@example.com", role: "admin" }] });
+    if (name === "get_platform_users") return route.fulfill({ json: [{
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", email: "robin@example.com", display_name: "Robin Park",
+      created_at: "2026-01-01T12:00:00Z", last_active_at: null, groups: [],
+    }] });
+    if (name === "get_my_pending_competition_start_emails" || name === "get_my_pending_competition_push") return route.fulfill({ json: false });
+    return route.fulfill({ json: [] });
+  });
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [{
+    id: memberViewCompetitionId, group_id: groupId, name: "Autumn bake-off", event_type: "remote", submission_type: "photo",
+    status: "submission", submission_deadline: null, voting_deadline: null, results_publish_at: null,
+    allow_participant_voting: false, groups: { name: "Baking club" },
+  }] }));
+}
+
+async function switchView(page: Page, from: "Platform administration" | "Member view", to: "View as member" | "Back to admin view") {
+  await page.getByTitle(from, { exact: true }).click();
+  await page.getByRole("navigation", { name: "Platform administration" }).getByRole("button", { name: to }).click();
+}
+
+test("platform admins switch to member view and back instantly, without reloading @mobile", async ({ page }) => {
+  await configurePlatformGroupAdmin(page);
+  let membershipChecks = 0;
+  page.on("request", (request) => { if (request.url().includes("/rest/v1/group_members")) membershipChecks++; });
+  await page.goto(`/group/${groupId}`);
+  const adminTools = [
+    page.getByRole("heading", { name: "Add an existing account" }),
+    page.getByRole("button", { name: "Rename group" }),
+    page.getByRole("button", { name: "New competition" }),
+    page.getByRole("link", { name: "Manage Autumn bake-off" }),
+    page.getByText("Invite people"),
+  ];
+  for (const tool of adminTools) await expect(tool).toBeVisible();
+  await expectPhoneLayout(page);
+  const checksBefore = membershipChecks;
+
+  await switchView(page, "Platform administration", "View as member");
+  for (const tool of adminTools) await expect(tool).toHaveCount(0);
+  // What members see stays.
+  await expect(page.getByRole("link", { name: "Autumn bake-off", exact: true })).toBeVisible();
+  await expect(page.getByText("Open for entries")).toBeVisible();
+  // The menu only offers the way back.
+  await page.getByTitle("Member view", { exact: true }).click();
+  const menu = page.getByRole("navigation", { name: "Platform administration" });
+  await expect(menu.getByRole("link")).toHaveCount(0);
+  await expect(menu.getByRole("button")).toHaveText(["Back to admin view"]);
+  await page.keyboard.press("Escape");
+  await expectPhoneLayout(page);
+  expect(membershipChecks).toBe(checksBefore);
+
+  // The choice survives a reload, and switching back restores the tools at once.
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Autumn bake-off", exact: true })).toBeVisible();
+  for (const tool of adminTools) await expect(tool).toHaveCount(0);
+  const checksAfterReload = membershipChecks;
+  await switchView(page, "Member view", "Back to admin view");
+  for (const tool of adminTools) await expect(tool).toBeVisible();
+  expect(membershipChecks).toBe(checksAfterReload);
+  expect(await page.evaluate(() => localStorage.getItem("openjury:view-as-member"))).toBeNull();
+});
+
+test("member view shows members' access on admin pages, and the menu still switches back @mobile", async ({ page }) => {
+  await configurePlatformGroupAdmin(page);
+  // Start in member view once; later loads keep whatever the menu chose.
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("member-view-seeded")) return;
+    sessionStorage.setItem("member-view-seeded", "1");
+    localStorage.setItem("openjury:view-as-member", "1");
+  });
+  await page.goto("/platform/users");
+  await expect(page.getByRole("heading", { name: "Access denied" })).toBeVisible();
+  await expect(page.getByText("robin@example.com")).toHaveCount(0);
+  await expect(page.getByTitle("Member view", { exact: true })).toBeVisible();
+  await expectPhoneLayout(page);
+
+  await page.goto(`/competition/${memberViewCompetitionId}`);
+  await expect(page.getByText("Status: Open for entries")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Manage competition" })).toHaveCount(0);
+  await page.goto(`/competition/${memberViewCompetitionId}/admin`);
+  await expect(page.getByRole("heading", { name: "Admin access required" })).toBeVisible();
+  await switchView(page, "Member view", "Back to admin view");
+  await expect(page.getByRole("heading", { name: "Admin access required" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Competition attendees" })).toBeVisible();
+
+  await page.goto("/platform/users");
+  await expect(page.getByRole("table")).toContainText("robin@example.com");
+});
+
+test("a leftover member view setting changes nothing for accounts that are not platform admins @mobile", async ({ page }) => {
+  await configurePlatformGroupAdmin(page, false);
+  await page.addInitScript(() => localStorage.setItem("openjury:view-as-member", "1"));
+  await page.goto(`/group/${groupId}`);
+  await expect(page.getByRole("button", { name: "Rename group" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Manage Autumn bake-off" })).toBeVisible();
+  await expect(page.getByTitle("Member view", { exact: true })).toHaveCount(0);
+  await expect(page.getByTitle("Platform administration", { exact: true })).toHaveCount(0);
+});
