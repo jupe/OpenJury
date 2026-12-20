@@ -16,7 +16,8 @@ const bricolage = localFont({
 
 export const metadata: Metadata = {
   title: "OpenJury",
-  description: "A multi-tenant competition and blind-voting platform.",
+  // Finnish, the default language; the page switches to a saved choice once loaded.
+  description: "Kilpailuja ja sokkoäänestyksiä ryhmille ja yhteisöille.",
   appleWebApp: { capable: true, title: "OpenJury", statusBarStyle: "default" },
 };
 
@@ -31,7 +32,7 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={bricolage.variable}>
+    <html lang="fi" className={bricolage.variable}>
       <body>
         <Script src="/runtime-config.js" strategy="beforeInteractive" />
         <LocaleProvider><ThemeProvider><Layout>{children}</Layout></ThemeProvider></LocaleProvider>

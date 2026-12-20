@@ -26,6 +26,7 @@ let rpcError: string | null;
 let providerStatus: number;
 let providerThrows: boolean;
 let groupFails: boolean;
+let groupLocale: string | undefined;
 let linkStatus: number;
 let missingLinkToken: boolean;
 let generatedCode: unknown;
@@ -43,6 +44,8 @@ function mock() {
   providerStatus = 200;
   providerThrows = false;
   groupFails = false;
+  // Most checks read the English text; Finnish, the default, has its own test.
+  groupLocale = "en";
   linkStatus = 200;
   missingLinkToken = false;
   generatedCode = emailCode;
@@ -78,7 +81,7 @@ function mock() {
     }
     if (path === "/rest/v1/groups") {
       return groupFails ? Response.json({ message: "Private group failure" }, { status: 500 })
-        : Response.json({ name: "Baking club" });
+        : Response.json({ name: "Baking club", default_locale: groupLocale });
     }
     if (path === "/auth/v1/admin/generate_link") {
       return Response.json(linkStatus === 200 ? {
@@ -195,6 +198,23 @@ test("saves under the user's permissions and sends a private invitation to the t
   expect(JSON.stringify(email.body)).not.toContain("attacker.example");
   expect(JSON.stringify(email.body)).not.toContain(emailCode);
   expect(calls.some((call) => new URL(call.url).pathname === "/auth/v1/admin/generate_link")).toBe(false);
+});
+
+test("invitations are written in the group's language, Finnish by default", async () => {
+  process.env.SUPABASE_SERVICE_ROLE_KEY = serviceKey;
+  for (const locale of ["fi", undefined]) {
+    calls = [];
+    groupLocale = locale;
+    expect((await request()).status).toBe(200);
+    const email = calls.find((call) => call.url === "smtp://send")!;
+    expect(email.body.subject).toBe("Sinut on kutsuttu OpenJury-ryhmään");
+    expect(String(email.body.text).split("\n").slice(0, 4)).toEqual([
+      'Sinut on kutsuttu ryhmään "Baking club" OpenJuryssa.',
+      `Kirjautumiskoodi: ${emailCode}`,
+      "Käytätkö aloitusnäytön sovellusta? Avaa OpenJury ja syötä tämä koodi.",
+      "Käytä sähköpostiosoitetta new@example.com koodia syöttäessäsi.",
+    ]);
+  }
 });
 
 test("authorized invitations deliver a recipient-only sign-in code and link without returning secrets", async () => {

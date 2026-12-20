@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QRCodeSVG } from "qrcode.react";
@@ -734,6 +734,111 @@ test("group admins can rename and remove groups", async ({ page }) => {
   await confirmation.getByRole("button", { name: "Remove group" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   expect(removals).toEqual([{ p_group_id: groupId }]);
+});
+
+test("group admins choose the group language @mobile", async ({ page }) => {
+  await configure(page, true);
+  const changes: unknown[] = [];
+  let failChange = true;
+  await page.route(`${supabaseURL}/rest/v1/rpc/set_group_default_locale`, async (route) => {
+    if (failChange) {
+      failChange = false;
+      return route.fulfill({ status: 400, json: { message: "backend detail" } });
+    }
+    changes.push(route.request().postDataJSON());
+    await route.fulfill({ status: 204 });
+  });
+  await page.route(`${supabaseURL}/rest/v1/groups**`, (route) => route.fulfill({
+    json: { id: groupId, name: "Baking club", default_locale: "fi" },
+  }));
+  await page.goto(`/group/${groupId}`);
+  const settings = page.locator("section").filter({ has: page.getByRole("heading", { name: "Group settings" }) });
+  const language = settings.getByRole("combobox", { name: "Group language" });
+  await expect(language).toHaveValue("fi");
+  await expect(language).toHaveAccessibleDescription("Members who haven't chosen their own language see the group's pages in this language. Group emails use it too.");
+  await language.selectOption("en");
+  await expect(settings.getByRole("alert")).toHaveText("Unable to change the group language: backend detail");
+  await language.selectOption("fi");
+  await language.selectOption("en");
+  await expect(settings.getByRole("status")).toHaveText("Group language updated.");
+  expect(changes).toEqual([{ p_group_id: groupId, p_locale: "en" }]);
+  await expect(language).toHaveValue("en");
+  // The admin's own saved choice, English here, still decides their language.
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await expectPhoneLayout(page);
+});
+
+test.describe("without a saved language choice", () => {
+  test.use({ savedLocale: null });
+
+  test("fresh visitors get Finnish, and choosing English is kept @mobile", async ({ page }) => {
+    await configure(page);
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fi");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Kilpailuja jokaiselle yhteisölle");
+    await configure(page, true);
+    await page.goto("/dashboard");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fi");
+    await page.getByRole("button", { name: /^Tili \(/ }).click();
+    await page.getByRole("combobox", { name: "Kieli", exact: true }).selectOption("en");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBe("en");
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("button", { name: /^Account \(/ })).toBeVisible();
+  });
+
+  test("an English group's pages and invite links are in English @mobile", async ({ page }) => {
+    const competitionId = "33333333-3333-4333-8333-333333333333";
+    await configure(page, true);
+    await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: "member" }] }));
+    await page.route(`${supabaseURL}/rest/v1/groups**`, (route) => route.fulfill({
+      json: { id: groupId, name: "Baking club", default_locale: "en" },
+    }));
+    await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [{
+      id: competitionId, group_id: groupId, name: "Autumn bake-off", description: null, rules: null,
+      allow_participant_voting: false, status: "submission", submission_deadline: null, voting_deadline: null,
+      results_publish_at: null, groups: { name: "Baking club", default_locale: "en" }, competition_participants: [],
+    }] }));
+    await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [] }));
+    await page.goto("/dashboard");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fi");
+    await page.goto(`/group/${groupId}`);
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("button", { name: /^Account \(/ })).toBeVisible();
+    await page.goto(`/competition/${competitionId}`);
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByText("Open for entries", { exact: true })).toBeVisible();
+    // The group's language is no choice of the visitor's: other pages stay Finnish.
+    expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBeNull();
+
+    await configure(page, false);
+    await page.route(`${supabaseURL}/rest/v1/rpc/get_invite_preview`, (route) => route.fulfill({
+      json: [{ group_name: "Baking club", expires_at: "2026-12-31T12:00:00Z", default_locale: "en" }],
+    }));
+    await page.addInitScript(() => localStorage.removeItem("sb-foundation-auth-token"));
+    await page.goto(`/invite/${"e".repeat(64)}`);
+    await expect(page.getByRole("heading", { name: "Join Baking club" })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expectPhoneLayout(page);
+  });
+});
+
+test.describe("with Finnish as the saved choice", () => {
+  test.use({ savedLocale: "fi" });
+
+  test("an English group's page stays in Finnish @mobile", async ({ page }) => {
+    await configure(page, true);
+    await page.route(`${supabaseURL}/rest/v1/groups**`, (route) => route.fulfill({
+      json: { id: groupId, name: "Baking club", default_locale: "en" },
+    }));
+    await page.goto(`/group/${groupId}`);
+    // Loaded: the admin's settings show the group's English language.
+    await expect(page.getByRole("combobox", { name: "Ryhmän kieli" })).toHaveValue("en");
+    await expect(page.getByRole("button", { name: /^Tili \(/ })).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", "fi");
+    await expectPhoneLayout(page);
+  });
 });
 
 test("ordinary group members cannot manage group settings", async ({ page }) => {
@@ -4159,7 +4264,8 @@ test("username accounts add a verified email in Profile and keep their username"
   await expect(page.getByRole("button", { name: "Send code" })).toHaveCount(0);
   await expect(page.getByText("Username", { exact: true })).toBeVisible();
   expect(requests).toEqual([
-    { method: "POST", body: { email: "Robin@Example.com" } },
+    // The code email follows the language the app shows.
+    { method: "POST", body: { email: "Robin@Example.com", locale: "en" } },
     { method: "PUT", body: { code: "111111" } },
     { method: "PUT", body: { code: "246810" } },
   ]);
@@ -4255,8 +4361,11 @@ test("invite link previews follow the requester's language", async ({ page }) =>
   const finnish = await (await page.request.get(path, { headers: { "accept-language": "fi-FI,fi;q=0.9,en;q=0.8" } })).text();
   expect(finnish).toContain("<title>Liity ryhmään OpenJuryssa</title>");
   expect(finnish).toContain("Avaa linkki liittyäksesi ryhmään");
-  const english = await (await page.request.get(path, { headers: { "accept-language": "sv-SE,de;q=0.5" } })).text();
+  const english = await (await page.request.get(path, { headers: { "accept-language": "en-US,en;q=0.9" } })).text();
   expect(english).toContain("<title>Join a group on OpenJury</title>");
+  // Languages the app does not have fall back to Finnish, the default.
+  const unsupported = await (await page.request.get(path, { headers: { "accept-language": "sv-SE,de;q=0.5" } })).text();
+  expect(unsupported).toContain("<title>Liity ryhmään OpenJuryssa</title>");
 });
 
 test("links that need approval queue the request and show it as waiting @mobile", async ({ page }) => {

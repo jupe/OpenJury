@@ -1,4 +1,5 @@
 import { createHash, randomInt } from "node:crypto";
+import { emailConfirmationEmail, emailLocale, type EmailLocale } from "@/lib/email-text";
 import { describeMailError, mailConfiguration, mailer, sendMail } from "@/lib/mailer";
 import { rateLimited } from "@/lib/rate-limit";
 import { backendConfiguration, bearer, boundedBody, json, pushClient } from "@/lib/web-push";
@@ -30,9 +31,12 @@ async function caller(request: Request) {
 /** Sends a six-digit code to the new address. */
 export async function POST(request: Request) {
   let email: string;
+  let locale: EmailLocale;
   try {
-    const body = await boundedBody(request) as { email?: unknown } | null;
+    const body = await boundedBody(request) as { email?: unknown; locale?: unknown } | null;
     email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+    // The app's current language; Finnish by default.
+    locale = emailLocale(body?.locale);
   } catch {
     return json({ error: "Enter a valid email address" }, 400);
   }
@@ -65,8 +69,7 @@ export async function POST(request: Request) {
       await sendMail(transport, mail, {
         from: mail.from,
         to: [email],
-        subject: "Confirm your email for OpenJury",
-        text: `Your OpenJury confirmation code is ${code}.\nEnter it in Profile within 15 minutes to add this email to your account.\nIf you did not ask for this, ignore this email.`,
+        ...emailConfirmationEmail(locale, code),
       });
     } catch (failure) {
       log("smtp-rejected", describeMailError(failure, email), "error");

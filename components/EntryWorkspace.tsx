@@ -23,7 +23,7 @@ import Toast, { type ToastMessage } from "@/components/Toast";
 import { StatusBadge, nextTransition, previousTransition } from "@/components/CompetitionStatus";
 import { accountLabel } from "@/lib/usernames";
 import { CompetitionRole, type CompetitionRoleName } from "@/components/Membership";
-import { useLocale } from "@/lib/i18n";
+import { useContextLocale, useLocale } from "@/lib/i18n";
 import { useEffectiveGroupRole, useMemberView } from "@/components/PlatformAdmin";
 
 type LocalizedError = { message: string; error?: string };
@@ -84,10 +84,13 @@ type Competition = {
   voting_deadline: string | null;
   results_publish_at: string | null;
   // A many-to-one embed is one object; untyped clients infer an array.
-  groups?: { name: string } | { name: string }[] | null;
+  groups?: { name: string; default_locale?: string } | { name: string; default_locale?: string }[] | null;
   // Row-level security returns only the signed-in member's own role.
   competition_participants?: { role: CompetitionRoleName }[] | null;
 };
+
+/** The competition's group language, for people who have not chosen their own. */
+const groupLocaleOf = (competition: Competition) => [competition.groups].flat()[0]?.default_locale ?? null;
 
 function competitionCrumbs(competitionId: string, competition: Competition, groupId: string | null, t: ReturnType<typeof useLocale>["t"]): Crumb[] {
   return [
@@ -539,6 +542,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const { client, session } = useAuth();
   const [competition, setCompetition] = useState<Competition | null>(null);
   const [groupId, setGroupId] = useState<string | null>(null);
+  // Kept while the competition reloads, so the page does not switch languages back and forth.
+  const [groupLocale, setGroupLocale] = useState<string | null>(null);
+  useContextLocale(groupLocale);
   // The real role is kept; member view hides admin tools without reloading.
   const [groupRole, setGroupRole] = useState<string | null>(null);
   const isAdmin = useEffectiveGroupRole(groupRole) === "admin";
@@ -601,7 +607,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     setPublishedCategoryResults([]);
     try {
       const result = await client.from("competitions")
-        .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name),competition_participants(role)")
+        .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name,default_locale),competition_participants(role)")
         .eq("id", competitionId)
         .maybeSingle();
       if (result.error || !result.data) {
@@ -612,6 +618,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         return;
       }
       setGroupId(result.data.group_id);
+      setGroupLocale(groupLocaleOf(result.data));
       setCompetition(result.data);
       setSubmissionOpen(result.data.status === "submission"
         && (!result.data.submission_deadline
@@ -1434,6 +1441,9 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const memberView = useMemberView();
   const { client, session } = useAuth();
   const [groupId, setGroupId] = useState<string | null>(null);
+  // Kept while the competition reloads, so the page does not switch languages back and forth.
+  const [groupLocale, setGroupLocale] = useState<string | null>(null);
+  useContextLocale(groupLocale);
   const [attempt, setAttempt] = useState(0);
   const [entries, setEntries] = useState<AdminEntry[]>([]);
   const [attendees, setAttendees] = useState<CompetitionAttendee[]>([]);
@@ -1485,7 +1495,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         const [submissionResult, competitionResult, attendeeResult, participationResult, roleResult, notificationResult, pushResult, categoryResult] = await Promise.all([
           client.rpc("get_admin_submissions", { p_competition_id: competitionId }),
           client.from("competitions")
-            .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name)")
+            .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name,default_locale)")
             .eq("id", competitionId).maybeSingle(),
           client.rpc("get_admin_competition_attendees", { p_competition_id: competitionId }),
           client.rpc("get_admin_competition_participation_progress", { p_competition_id: competitionId }),
@@ -1523,6 +1533,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
           return;
         }
         setGroupId(competitionResult.data.group_id);
+        setGroupLocale(groupLocaleOf(competitionResult.data));
         setAttendees((attendeeResult.data || []) as CompetitionAttendee[]);
         setParticipationProgress(((participationResult.data || []) as ParticipationProgress[])[0] ?? {
           joined_count: 0,

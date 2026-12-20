@@ -419,6 +419,19 @@ deleted account removes its result rows without renumbering the rest. Cards
 use it for "You placed 2nd". Disqualified entries and groups the caller has
 left return nothing; anonymous callers are refused.
 
+Migration `49_group_default_locale.sql` adds `groups.default_locale` (`'fi'`
+by default, `'en'` or `'fi'` only), the group's language for people who have
+not chosen their own. Members read it with the group row, which the group page
+already loads. The admin-only, row-locked `set_group_default_locale(group, locale)`
+changes it like `rename_group` changes the name; members get "Group
+administrator access required" and other values "Group language must be en or
+fi". `get_invite_preview` and `get_group_invite` gain a trailing
+`default_locale` column, so the invite page and its link preview use the
+group's language. `claim_competition_start_email` writes competition start
+emails in that language; the payload is still frozen at the first claim. Invite
+emails read the column in `/api/groups/[groupId]/invite`. In the app a saved
+language choice always wins over the group's language (`lib/i18n.tsx`).
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is

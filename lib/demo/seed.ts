@@ -31,6 +31,8 @@ export async function seedDemo(database: DemoDatabase) {
 
   const northside = await call<string>(alex, "create_group", { group_name: "Northside Makers" });
   const riverside = await call<string>(sam, "create_group", { group_name: "Riverside Choir" });
+  // Groups use Finnish by default; this one shows the group language set to English.
+  await call(sam, "set_group_default_locale", { p_group_id: riverside, p_locale: "en" });
   // Seeded directly: in the app, members arrive through invite links.
   await database.db.query(
     "insert into public.group_members (group_id, user_id, role) values ($1, $2, 'member'), ($1, $3, 'member'), ($1, $4, 'member'), ($5, $3, 'member')",
