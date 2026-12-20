@@ -4092,9 +4092,10 @@ for (const locale of ["en", "fi"] as const) {
     await expect(summary).toContainText(locale === "fi" ? "Luonut: Alex Creator" : "Created by: Alex Creator");
     await expect(summary).toContainText(`${"creator".repeat(20)}@example.invalid`);
     await expect(summary.locator("time")).toHaveAttribute("datetime", "2026-01-02T03:04:00Z");
-    await expect(summary.locator("time")).toHaveText(new Intl.DateTimeFormat(locale === "fi" ? "fi-FI" : "en", {
+    // Format in the page: WebKit's ICU writes "Jan 2, 2026 at 5:04 AM" where Node writes "Jan 2, 2026, 5:04 AM".
+    await expect(summary.locator("time")).toHaveText(await page.evaluate((tag) => new Intl.DateTimeFormat(tag, {
       dateStyle: "medium", timeStyle: "short",
-    }).format(new Date("2026-01-02T03:04:00Z")));
+    }).format(new Date("2026-01-02T03:04:00Z")), locale === "fi" ? "fi-FI" : "en"));
     await expect(summary).toContainText(locale === "fi" ? "6 kilpailua" : "6 competitions");
     const states = summary.getByRole("list", { name: locale === "fi" ? "Kilpailujen tilat" : "Competition states" });
     await expect(states.getByRole("listitem")).toHaveText(locale === "fi"
