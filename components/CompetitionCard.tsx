@@ -6,6 +6,9 @@ import { StatusBadge } from "@/components/CompetitionStatus";
 import TopicBanner from "@/components/TopicBanner";
 import type { CompetitionRoleName } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
+import { relativeTime } from "@/lib/relativeTime";
+import { PlaceRosette } from "@/components/Podium";
+import { placeMessage, type MyResult } from "@/lib/placing";
 
 /** What a competition card needs; the group page, Home and the Competitions page each load more. */
 export type CardCompetition = {
@@ -111,11 +114,6 @@ function phaseDeadline(competition: CardCompetition) {
   return null;
 }
 
-/** "in 5 hours", "in 20 minutes", localized, for a time within DEADLINE_SOON. */
-function relativeTime(locale: string, until: number) {
-  const format = new Intl.RelativeTimeFormat(locale === "fi" ? "fi-FI" : "en", { numeric: "auto" });
-  return until >= HOUR ? format.format(Math.round(until / HOUR), "hour") : format.format(Math.max(1, Math.round(until / 60_000)), "minute");
-}
 
 /** A count against its target, as text and a bar. */
 function ProgressMeter({ label, done, total }: { label: string; done: number; total: number }) {
@@ -194,9 +192,11 @@ function CompetitionSummary({ competition, progress, now }: { competition: CardC
  * phase is going. `group` names the competition's group where the list mixes
  * groups; `action` adds the user's next step; children hold admin controls.
  */
-export function CompetitionCard({ competition, progress, now, group, action, children }: {
+export function CompetitionCard({ competition, progress, now, group, action, myResult, children }: {
   competition: CardCompetition;
   progress?: Progress;
+  /** Where the user's own entry placed, once results are published. */
+  myResult?: MyResult;
   now: number;
   group?: { id: string; name: string } | null;
   action?: CompetitionAction;
@@ -224,6 +224,14 @@ export function CompetitionCard({ competition, progress, now, group, action, chi
           <StatusBadge status={competition.status} />
         </p>
       </div>
+      {myResult && competition.status === "results_published" && (
+        <p className="flex items-center gap-2 font-semibold text-slate-900" data-testid="my-result">
+          {myResult.rank <= 3 && (
+            <span aria-hidden="true"><PlaceRosette place={myResult.rank as 1 | 2 | 3} className="h-8 w-6" /></span>
+          )}
+          {(() => { const place = placeMessage(myResult.rank, myResult.ranked_count); return t(place.message, place.values); })()}
+        </p>
+      )}
       <div className="flex flex-wrap items-end justify-end gap-x-3 gap-y-2">
         <CompetitionSummary competition={competition} progress={progress} now={now} />
         {action && (

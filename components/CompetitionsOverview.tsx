@@ -11,6 +11,7 @@ import { useMemberView } from "@/components/PlatformAdmin";
 import { effectiveGroupRole } from "@/lib/view-mode";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { useLocale } from "@/lib/i18n";
+import type { MyResult } from "@/lib/placing";
 
 type ListedCompetition = CardCompetition & {
   group_id: string;
@@ -51,6 +52,7 @@ export function CompetitionsOverview() {
   const [actions, setActions] = useState<Map<string, CompetitionAction>>(new Map());
   const [actionsFailed, setActionsFailed] = useState(false);
   const [progress, setProgress] = useState<Map<string, MyProgress>>(new Map());
+  const [myResults, setMyResults] = useState<Map<string, MyResult>>(new Map());
   const [error, setError] = useState("");
   const [showHistory, setShowHistory] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -68,7 +70,7 @@ export function CompetitionsOverview() {
         // Optional: without them the page still lists every competition.
         const optional = (name: string) =>
           client.rpc(name).abortSignal(controller.signal).then((result) => result, () => ({ data: null, error: null }));
-        const [listed, roles, todo, totals] = await Promise.all([
+        const [listed, roles, todo, totals, places] = await Promise.all([
           client.from("competitions")
             .select("id,name,status,topic,group_id,submission_deadline,voting_deadline,groups(id,name),competition_participants(role)")
             // A stable order with open competitions first (voting, submission,
@@ -79,6 +81,7 @@ export function CompetitionsOverview() {
           client.from("group_members").select("group_id,role").eq("user_id", session.user.id).abortSignal(controller.signal),
           optional("get_my_competition_actions"),
           optional("get_my_competition_progress"),
+          optional("get_my_competition_results"),
         ]);
         if (!current) return;
         if (listed.error) {
@@ -100,6 +103,8 @@ export function CompetitionsOverview() {
           : []));
         setProgress(new Map(!totals.error && Array.isArray(totals.data)
           ? (totals.data as MyProgress[]).map((row) => [row.competition_id, row]) : []));
+        setMyResults(new Map(!places.error && Array.isArray(places.data)
+          ? (places.data as MyResult[]).map((row) => [row.competition_id, row]) : []));
       } catch {
         if (current) setError(t("Unable to load competitions. Please try again."));
       }
@@ -138,7 +143,7 @@ export function CompetitionsOverview() {
       {items.map((competition) => {
         const group = [competition.groups].flat()[0];
         return (
-          <CompetitionCard key={competition.id} competition={competition} progress={progress.get(competition.id)} now={now}
+          <CompetitionCard key={competition.id} competition={competition} progress={progress.get(competition.id)} now={now} myResult={myResults.get(competition.id)}
             group={group ? { id: group.id, name: group.name } : null}
             action={withActions ? pendingAction(competition, actions, now) : undefined} />
         );

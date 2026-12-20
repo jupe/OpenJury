@@ -11,6 +11,7 @@ import IconButton, { IconLink } from "@/components/IconButton";
 import { CompetitionCard, type Progress } from "@/components/CompetitionCard";
 import ThemeSelect from "@/components/ThemeSelect";
 import { topicOf, type Topic } from "@/lib/topics";
+import type { MyResult } from "@/lib/placing";
 import type { CompetitionRoleName } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
 import { useEffectiveGroupRole } from "@/components/PlatformAdmin";
@@ -132,6 +133,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
   const { client, session } = useAuth();
   const [competitions, setCompetitions] = useState<Competition[]>([]);
   const [progress, setProgress] = useState<Record<string, Progress>>({});
+  const [myResults, setMyResults] = useState<Record<string, MyResult>>({});
   const [now, setNow] = useState(() => Date.now());
   // The real role is kept; member view hides admin tools without reloading.
   const [groupRole, setGroupRole] = useState<string | null>(null);
@@ -171,7 +173,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
     let active = true;
     void (async () => {
       try {
-        const [membership, result, progressResult] = await Promise.all([
+        const [membership, result, progressResult, placesResult] = await Promise.all([
           client.from("group_members")
             .select("role")
             .eq("group_id", groupId)
@@ -184,6 +186,8 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
             .order("name")
             .abortSignal(controller.signal),
           client.rpc("get_group_competition_progress", { p_group_id: groupId }).abortSignal(controller.signal),
+          // Optional, like progress: cards without it just leave out the user's place.
+          client.rpc("get_my_competition_results").abortSignal(controller.signal).then((places) => places, () => ({ data: null, error: true })),
         ]);
         if (!active) return;
         if (membership.error) setError({ message: "Unable to check group access: {error}", error: membership.error.message });
@@ -192,6 +196,8 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
           setGroupRole(membership.data?.role ?? null);
           // Progress is a summary: without it the cards still list every competition.
           setProgress(Object.fromEntries(((progressResult.error ? [] : progressResult.data) as Progress[] | null ?? [])
+            .map((row) => [row.competition_id, row])));
+          setMyResults(Object.fromEntries(((placesResult.error ? [] : placesResult.data) as MyResult[] | null ?? [])
             .map((row) => [row.competition_id, row])));
           setNow(Date.now());
           setCompetitions([...(result.data || [])].sort((a, b) =>
@@ -441,7 +447,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
         ) : listed.length ? (
           <ul className="space-y-4">
             {listed.map((competition) => (
-              <CompetitionCard key={competition.id} competition={competition} progress={progress[competition.id]} now={now}>
+              <CompetitionCard key={competition.id} competition={competition} progress={progress[competition.id]} now={now} myResult={myResults[competition.id]}>
                 {isAdmin && (
                   <div className="flex shrink-0">
                     {competition.status === "draft" && (
