@@ -369,6 +369,16 @@ can set or clear the publication time; non-null times must be in the future. The
 schedule is honored after the competition enters review, when the scheduler can
 publish completed results.
 
+Migration `45_competition_topics.sql` adds `topic` to competitions: one of
+`photography`, `baking`, `music`, `code`, `crafts` or `other` (the default),
+enforced by `competitions_topic_check`. It only picks the illustrated banner on
+competition cards and pages; no access rule depends on it, and members read it
+with the rest of the row. `save_draft_competition` gains a trailing optional
+`p_topic`: unknown topics are refused, and null keeps the saved topic. Like the
+other setup fields it can only change while the competition is a draft. The
+previous thirteen-argument save is kept as `save_draft_competition_scheduled`,
+callable by no client role.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is

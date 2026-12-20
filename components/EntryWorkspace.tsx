@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
+import TopicBanner from "@/components/TopicBanner";
 import Breadcrumbs, { type Crumb } from "@/components/Breadcrumbs";
 import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
@@ -59,6 +60,7 @@ type Competition = {
   submission_type?: "photo" | "text";
   allow_participant_voting: boolean;
   status: string;
+  topic?: string | null;
   submission_deadline: string | null;
   voting_deadline: string | null;
   results_publish_at: string | null;
@@ -435,7 +437,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     setPublishedCategoryResults([]);
     try {
       const result = await client.from("competitions")
-        .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,submission_deadline,voting_deadline,results_publish_at,groups(name),competition_participants(role)")
+        .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name),competition_participants(role)")
         .eq("id", competitionId)
         .maybeSingle();
       if (result.error || !result.data) {
@@ -761,6 +763,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         index === all.length - 1 ? { label: crumb.label } : crumb)} />
       <Card
         title={competition.name}
+        banner={<TopicBanner topic={competition.topic} />}
         action={
           <div className="flex shrink-0 items-center gap-1">
             <p><span className="sr-only">{t("Status:")} </span><StatusBadge status={competition.status} /></p>

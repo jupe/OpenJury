@@ -562,9 +562,10 @@ test("competition card details wrap inside the card on phones (fi) @mobile", asy
     await expect(card).toContainText("Osallistuminen päättyy 23 tunnin päästä");
     const overflow = await card.evaluate((item) => {
       const box = item.getBoundingClientRect();
+      // The topic banner's drawings run past the edge on purpose; the card clips them.
       return Array.from(item.querySelectorAll("*")).filter((child) => {
         const inner = child.getBoundingClientRect();
-        return inner.width > 0 && (inner.right > box.right + 0.5 || inner.left < box.left - 0.5);
+        return !child.closest(".topic-banner") && inner.width > 0 && (inner.right > box.right + 0.5 || inner.left < box.left - 0.5);
       }).map((child) => child.textContent);
     });
     expect(overflow).toEqual([]);
@@ -957,6 +958,8 @@ test("existing submission images are deleted only after a successful save @mobil
     return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
   });
   await page.goto(`/competition/${secondId}`);
+  // The gallery loads its images only once it nears the viewport, so scroll to the form first.
+  await page.getByRole("button", { name: "Save submission" }).scrollIntoViewIfNeeded();
   await page.getByRole("img", { name: "Your submission image 1", exact: true }).scrollIntoViewIfNeeded();
   await page.getByRole("button", { name: "Remove image 1" }).click();
   await expect(page.getByRole("status")).toContainText("Save submission to delete the removed images.");
@@ -1952,6 +1955,7 @@ test("admins can create a new competition from a past template without copying c
     submission_type: "text",
     allow_participant_voting: true,
     event_type: "live",
+    topic: "crafts",
     status: "results_published",
     submission_deadline: "2025-04-01T12:00:00Z",
     voting_deadline: "2025-04-05T12:00:00Z",
@@ -2005,6 +2009,7 @@ test("admins can create a new competition from a past template without copying c
     p_results_publish_at: null,
     p_max_submission_images: 8,
     p_submission_type: "text",
+    p_topic: "crafts",
     p_categories: [
       { name: "Originality", max_score: 4 },
       { name: "Clarity", max_score: 2 },
@@ -2338,6 +2343,55 @@ test("competition admins can create a text-entry draft", async ({ page }) => {
     p_name: "Poetry night",
     p_submission_type: "text",
   });
+});
+
+test("admins pick a competition topic, and its card shows the topic banner @mobile", async ({ page }) => {
+  await configure(page, true);
+  const competitions: Array<Record<string, unknown>> = [];
+  let saved: Record<string, unknown> | undefined;
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: competitions }));
+  await page.route(`${supabaseURL}/rest/v1/categories**`, (route) =>
+    route.fulfill({ json: [{ name: "Taste", max_score: 5 }] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/save_draft_competition`, (route) => {
+    const body = route.request().postDataJSON();
+    saved = body;
+    competitions.push({
+      id: secondId,
+      name: body.p_name,
+      topic: body.p_topic,
+      event_type: body.p_event_type,
+      status: "draft",
+      submission_deadline: null,
+      voting_deadline: null,
+    });
+    return route.fulfill({ json: secondId });
+  });
+
+  await page.goto(`/group/${groupId}`);
+  await page.getByRole("button", { name: "New competition" }).click();
+  await expect(page.getByRole("combobox", { name: "Topic" })).toHaveValue("other");
+  await page.getByLabel("Competition name").fill("Spring bake-off");
+  await page.getByRole("combobox", { name: "Topic" }).selectOption("baking");
+  await page.getByLabel("Category name").fill("Taste");
+  await page.getByRole("button", { name: "Create competition" }).click();
+  await expect(page.getByRole("link", { name: "Spring bake-off", exact: true })).toBeVisible();
+  expect(saved).toMatchObject({ p_name: "Spring bake-off", p_topic: "baking" });
+
+  // The banner is decoration: drawn for the topic, hidden from screen readers.
+  const card = page.locator("#competitions").getByRole("listitem").filter({ hasText: "Spring bake-off" });
+  const banner = card.locator(".topic-banner");
+  await expect(banner).toHaveAttribute("data-topic", "baking");
+  await expect(banner).toHaveAttribute("aria-hidden", "true");
+  await expect(banner).toBeVisible();
+
+  // Editing the draft starts from its saved topic.
+  await card.getByRole("button", { name: /Edit/ }).click();
+  await expect(page.getByRole("combobox", { name: "Topic" })).toHaveValue("baking");
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(banner).toBeVisible();
+  await expectPhoneLayout(page);
 });
 
 test("published results lead with the winning photo and a top 3 podium that shares tied places @mobile", async ({ page }) => {
