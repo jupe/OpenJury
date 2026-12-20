@@ -2340,7 +2340,7 @@ test("competition admins can create a text-entry draft", async ({ page }) => {
   });
 });
 
-test("published results lead with a top 3 podium that shares tied places @mobile", async ({ page }) => {
+test("published results lead with the winning photo and a top 3 podium that shares tied places @mobile", async ({ page }) => {
   const competitionId = "55555555-5555-4555-8555-555555555551";
   await mockRealtime(page);
   await configure(page, true);
@@ -2354,12 +2354,16 @@ test("published results lead with a top 3 podium that shares tied places @mobile
   for (const rpc of ["get_my_submission", "get_blind_voting_entries", "get_my_ballot", "get_published_competition_category_results"]) {
     await page.route(`${supabaseURL}/rest/v1/rpc/${rpc}`, (route) => route.fulfill({ json: [] }));
   }
-  const result = (rank: number, title: string, name: string, score: number | null, disqualified = false) => ({
-    rank, score, vote_count: 2, title, creator_id: `${title}-id`, creator_name: name, is_disqualified: disqualified, media_keys: [],
+  const result = (rank: number, title: string, name: string, score: number | null, disqualified = false, media_keys: string[] = []) => ({
+    rank, score, vote_count: 2, title, creator_id: `${title}-id`, creator_name: name, is_disqualified: disqualified, media_keys,
   });
+  await page.route(`${supabaseURL}/storage/v1/object/**`, (route) => route.fulfill({
+    contentType: "image/png",
+    body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64"),
+  }));
   await page.route(`${supabaseURL}/rest/v1/rpc/get_published_competition_results`, (route) => route.fulfill({
     json: [
-      result(1, "Lemon tart", "Alex Baker", 9),
+      result(1, "Lemon tart", "Alex Baker", 9, false, ["entries/lemon-tart.png"]),
       result(1, "Apple pie", "Sam Lee", 9),
       result(3, "Rye bread", "Robin Park", 7.5),
       result(4, "Scones", "Kai Moreno", 6),
@@ -2378,6 +2382,15 @@ test("published results lead with a top 3 podium that shares tied places @mobile
   await expect(podium.getByRole("listitem").nth(1)).toContainText("9 points");
   await expect(podium.getByRole("listitem").nth(2)).toContainText("3rd place");
   await expect(podium).not.toContainText("Scones");
+  // Each place has a named rosette; tied winners both get the 1st-place one.
+  await expect(podium.getByRole("img", { name: "1st place" })).toHaveCount(2);
+  await expect(podium.getByRole("img", { name: "3rd place" })).toHaveCount(1);
+  // The winner with a photo becomes the cover.
+  await expect(page.getByRole("img", { name: "Winning photo: Lemon tart" })).toBeVisible();
+  await expect(page.getByRole("figure")).toContainText("Winner: Lemon tart");
+  // The results list repeats the rosettes, but not for places below 3rd or disqualified entries.
+  const list = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Rank 4: Scones" }) });
+  await expect(list.getByRole("img", { name: /place$/ })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Rank 4: Scones" })).toBeVisible();
   await expectPhoneLayout(page);
 });

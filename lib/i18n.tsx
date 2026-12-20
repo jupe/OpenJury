@@ -741,6 +741,7 @@ const finnish: Record<string, string> = {
   "1st place": "1. sija",
   "2nd place": "2. sija",
   "3rd place": "3. sija",
+  "Winning photo: {title}": "Voittajakuva: {title}",
   "{count} wins": "{count} voittoa",
   "{count} podiums": "{count} palkintosijaa",
   "{count} admins": "{count} ylläpitäjää",

@@ -8,7 +8,8 @@ import { failureMessage } from "@/lib/errors";
 import Breadcrumbs, { type Crumb } from "@/components/Breadcrumbs";
 import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
-import Podium, { type PodiumPlace } from "@/components/Podium";
+import Podium, { PlaceRosette, type PodiumPlace } from "@/components/Podium";
+import Rosette from "@/components/Rosette";
 import IconButton, { Icon, IconLink } from "@/components/IconButton";
 import ImageLightbox from "@/components/ImageLightbox";
 import Toast, { type ToastMessage } from "@/components/Toast";
@@ -193,6 +194,44 @@ function localDateTime(value: string | null) {
   if (!value) return "";
   const date = new Date(new Date(value).getTime() - new Date(value).getTimezoneOffset() * 60_000);
   return date.toISOString().slice(0, 16);
+}
+
+/**
+ * The winning entry's first photo as the cover of published results, with a
+ * small winner badge. Members can already open this image in the results list.
+ */
+function WinnerCover({ client, mediaKey, title }: {
+  client: ReturnType<typeof useAuth>["client"];
+  mediaKey: string;
+  title: string;
+}) {
+  const { t } = useLocale();
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let active = true;
+    let objectUrl = "";
+    void client.storage.from("competition-submissions").download(mediaKey).then(({ data, error }) => {
+      if (!active || error || !data) return;
+      objectUrl = URL.createObjectURL(data);
+      setUrl(objectUrl);
+    });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [client, mediaKey]);
+  // Without the image there is no cover; the results below still name the winner.
+  if (!url) return null;
+  return (
+    <figure className="winner-cover relative mb-4 overflow-hidden rounded-xl">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a private blob URL, not an optimizable asset */}
+      <img src={url} alt={t("Winning photo: {title}", { title })} className="h-44 w-full object-cover sm:h-64" />
+      <figcaption className="winner-cover-badge absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-full py-1 pr-3 pl-1 text-sm font-semibold">
+        <Rosette petal="var(--color-golden)" tail="var(--color-rosette)" className="h-8 w-6 shrink-0" />
+        <span className="truncate">{t("Winner:")} {title}</span>
+      </figcaption>
+    </figure>
+  );
 }
 
 function MediaGallery({
@@ -710,6 +749,8 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     .filter((result) => !result.is_disqualified && result.rank >= 1 && result.rank <= 3)
     .sort((a, b) => a.rank - b.rank)
     .slice(0, 3);
+  // The cover shows the first winner that has a photo; text entries have none.
+  const winnerCover = podium.find((result) => result.rank === 1 && (result.media_keys?.length ?? 0) > 0);
 
   if (loading) return <p role="status">{t("Loading competition…")}</p>;
   if (!competition) return <p role="alert"><ErrorText error={error || { message: "Competition is unavailable." }} /></p>;
@@ -998,6 +1039,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       )}
       {competition.status === "results_published" && (
         <Card title={t("Published results")}>
+          {winnerCover?.media_keys?.[0] && (
+            <WinnerCover client={client} mediaKey={winnerCover.media_keys[0]} title={winnerCover.title} />
+          )}
           {podium.length > 0 && (
             <section className="mb-6">
               <h2 className="sr-only">{t("Top 3 winners")}</h2>
@@ -1016,18 +1060,22 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
             <ol className="space-y-3">
               {publishedResults.map((result) => (
                 <li key={`${result.rank}:${result.creator_id}`} className={`space-y-2 rounded-xl border border-slate-200 p-4 ${result.rank === 1 && !result.is_disqualified ? "winner-result" : ""}`}>
-                  {result.rank === 1 && !result.is_disqualified && (
-                    <span className="winner-badge"><Icon name="trophy" className="size-4" />{t("Winner:")}</span>
-                  )}
-                  <h2 className="font-semibold">{t("Rank {rank}: {title}", { rank: result.rank, title: result.title })}</h2>
-                  <p>{t("Submitted by {name}", { name: accountLabel(result.creator_name) || t("Participant") })}</p>
+                  <div className="flex items-start gap-3">
+                    {!result.is_disqualified && result.rank >= 1 && result.rank <= 3 && (
+                      <PlaceRosette place={result.rank as PodiumPlace} className="h-12 w-10" />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h2 className="font-semibold">{t("Rank {rank}: {title}", { rank: result.rank, title: result.title })}</h2>
+                      <p>{t("Submitted by {name}", { name: accountLabel(result.creator_name) || t("Participant") })}</p>
+                    </div>
+                  </div>
                   {result.media_keys && result.media_keys.length > 0 && (
                     <MediaGallery client={client} mediaKeys={result.media_keys} label={`${result.title} image`} />
                   )}
                   <SubmissionText text={result.submission_text} />
                   {result.is_disqualified
                     ? <p>{t("Disqualified")}</p>
-                    : <p>{result.score === null ? "—" : `${formatPoints(result.score, locale)} ${t("points")}`} · {t("{count} complete ballots", { count: result.vote_count })}</p>}
+                    : <p><span className="result-score text-slate-900">{result.score === null ? "—" : `${formatPoints(result.score, locale)} ${t("points")}`}</span> · {t("{count} complete ballots", { count: result.vote_count })}</p>}
                 </li>
               ))}
             </ol>
