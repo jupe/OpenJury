@@ -69,7 +69,7 @@ type Competition = {
 
 function competitionCrumbs(competitionId: string, competition: Competition, groupId: string | null, t: ReturnType<typeof useLocale>["t"]): Crumb[] {
   return [
-    { label: t("Dashboard"), href: "/dashboard" },
+    { label: t("Groups"), href: "/dashboard" },
     ...(groupId ? [{ label: [competition.groups].flat()[0]?.name || t("Group"), href: `/group/${encodeURIComponent(groupId)}` }] : []),
     { label: competition.name, href: `/competition/${encodeURIComponent(competitionId)}` },
   ];

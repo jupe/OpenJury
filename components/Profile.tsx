@@ -87,7 +87,7 @@ export function ProfileSettings() {
 
   return (
     <>
-      <Breadcrumbs items={[{ label: t("Dashboard"), href: "/dashboard" }, { label: t("Profile") }]} />
+      <Breadcrumbs items={[{ label: t("Home"), href: "/" }, { label: t("Profile") }]} />
       <Card title={t("Account details")}>
         <dl>
           {username && <>

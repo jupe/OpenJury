@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "@/components/AuthBoundary";
 import Card from "@/components/Card";
-import { StatusBadge } from "@/components/CompetitionStatus";
+import { CompetitionCard, pendingAction, useNow, type CompetitionAction } from "@/components/CompetitionCard";
 import { Icon, type IconName } from "@/components/IconButton";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { useLocale } from "@/lib/i18n";
@@ -18,13 +18,8 @@ type Overview = {
   podium_count: number;
 };
 
-type Action = "join" | "submit" | "vote";
-
-const actionLabels: Record<Action, string> = {
-  join: "Choose your role",
-  submit: "Submit your entry",
-  vote: "Vote now",
-};
+/** Home lists this many of the competitions waiting for the user; the Competitions page has the rest. */
+const WAITING_ON_HOME = 3;
 
 type ActiveCompetition = {
   id: string;
@@ -32,7 +27,7 @@ type ActiveCompetition = {
   status: "submission" | "voting";
   submission_deadline: string | null;
   voting_deadline: string | null;
-  groups: { name: string } | { name: string }[] | null;
+  groups: { id: string; name: string } | { id: string; name: string }[] | null;
   competition_participants: { role: "participant" | "audience" }[] | null;
 };
 
@@ -51,13 +46,15 @@ function StatTile({ icon, label, value, detail }: { icon: IconName; label: strin
   );
 }
 
-/** The signed-in home page: personal totals and the competitions open right now. */
+/** The signed-in home page: personal totals and the competitions waiting for the user. */
 export function HomeOverview() {
-  const { t, formatDateTime } = useLocale();
+  const { t } = useLocale();
+  const now = useNow();
   const { client, session } = useAuth();
   const [overview, setOverview] = useState<Overview | null>(null);
   const [active, setActive] = useState<ActiveCompetition[] | null>(null);
-  const [actions, setActions] = useState<Map<string, Action>>(new Map());
+  const [actions, setActions] = useState<Map<string, CompetitionAction>>(new Map());
+  const [actionsFailed, setActionsFailed] = useState(false);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const displayName = typeof session.user.user_metadata.display_name === "string"
@@ -77,15 +74,16 @@ export function HomeOverview() {
           optional("get_my_overview"),
           optional("get_my_competition_actions"),
           client.from("competitions")
-            .select("id,name,status,submission_deadline,voting_deadline,groups(name),competition_participants(role)")
+            .select("id,name,status,submission_deadline,voting_deadline,groups(id,name),competition_participants(role)")
             .in("status", ["submission", "voting"])
             .abortSignal(controller.signal),
         ]);
         if (!current) return;
         const row = Array.isArray(stats.data) ? stats.data[0] : null;
         setOverview(stats.error || !row ? null : row as Overview);
+        setActionsFailed(!!todo.error || !Array.isArray(todo.data));
         setActions(new Map(!todo.error && Array.isArray(todo.data)
-          ? (todo.data as { competition_id: string; action: Action }[]).map((item) => [item.competition_id, item.action])
+          ? (todo.data as { competition_id: string; action: CompetitionAction }[]).map((item) => [item.competition_id, item.action])
           : []));
         if (competitions.error) setError(t("Unable to load competitions: {error}", { error: t(competitions.error.message) }));
         else {
@@ -100,6 +98,9 @@ export function HomeOverview() {
     })();
     return () => { current = false; controller.abort(); };
   }, [client, attempt, t]);
+
+  // Competitions where the user still has to act, soonest deadline first.
+  const waiting = (active ?? []).filter((competition) => pendingAction(competition, actions, now));
 
   return (
     <>
@@ -127,45 +128,29 @@ export function HomeOverview() {
         );
       })()}
 
-      <Card title={t("Happening now")} action={<Link href="/dashboard" className="text-sm font-semibold text-indigo-700 hover:underline">{t("All groups")}</Link>}>
-        {error ? <p role="alert">{error}</p> : active === null ? <p role="status">{t("Loading competitions…")}</p> : active.length ? (
-          <ul className="space-y-2">
-            {/* Competitions waiting on the user come first, each still by deadline. */}
-            {[...active].sort((a, b) => Number(actions.has(b.id)) - Number(actions.has(a.id))).map((competition) => {
-              const action = actions.get(competition.id);
-              const group = [competition.groups].flat()[0]?.name;
-              const role = competition.competition_participants?.[0]?.role;
-              const deadline = competition.status === "submission" ? competition.submission_deadline : competition.voting_deadline;
-              return (
-                <li key={competition.id} className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border p-3 ${action ? "border-indigo-200 bg-indigo-50" : "border-slate-100"}`}>
-                  <div className="min-w-0 flex-1">
-                    <Link href={`/competition/${encodeURIComponent(competition.id)}`} className="font-semibold break-words text-slate-900 underline">
-                      {competition.name}
-                    </Link>
-                    <p className="text-sm text-slate-500">
-                      {group}
-                      {deadline && ` · ${t(competition.status === "submission" ? "Submissions close {date}" : "Voting closes {date}", { date: formatDateTime(deadline) })}`}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 text-sm">
-                    {role && <span className="text-slate-500">{t(role === "participant" ? "Participant" : "Audience")}</span>}
-                    <StatusBadge status={competition.status} />
-                    {action && (
-                      <Link
-                        href={`/competition/${encodeURIComponent(competition.id)}`}
-                        aria-label={`${t(actionLabels[action])}: ${competition.name}`}
-                        className="inline-flex min-h-11 items-center rounded-xl bg-indigo-600 px-3 font-semibold text-white hover:bg-indigo-700"
-                      >
-                        {t(actionLabels[action])}
-                      </Link>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
+      <Card title={t("Waiting for you")} action={<Link href="/competitions" className="text-sm font-semibold text-indigo-700 hover:underline">{t("All competitions")}</Link>}>
+        {error ? <p role="alert">{error}</p> : active === null ? <p role="status">{t("Loading competitions…")}</p> : waiting.length ? (
+          <>
+            <ul className="space-y-2">
+              {waiting.slice(0, WAITING_ON_HOME).map((competition) => {
+                const group = [competition.groups].flat()[0];
+                return (
+                  <CompetitionCard key={competition.id} competition={competition} now={now}
+                    group={group ? { id: group.id, name: group.name } : null} action={pendingAction(competition, actions, now)} />
+                );
+              })}
+            </ul>
+            {waiting.length > WAITING_ON_HOME && (
+              <Link href="/competitions" className="inline-flex min-h-11 items-center text-sm font-semibold text-indigo-700 underline">
+                {t("{count} more waiting for you", { count: waiting.length - WAITING_ON_HOME })}
+              </Link>
+            )}
+          </>
+        ) : actionsFailed && active.length ? (
+          // Without the lookup, an empty list would wrongly say nothing is waiting.
+          <p role="status">{t("Your next steps could not be loaded. Open a competition to see what it needs.")}</p>
         ) : (
-          <p>{t("No competitions are open right now.")}</p>
+          <p>{t("Nothing is waiting for you right now.")}</p>
         )}
       </Card>
     </>

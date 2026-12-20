@@ -1,5 +1,5 @@
 import AuthBoundary from "@/components/AuthBoundary";
-import ActiveCompetitionRedirect from "@/components/ActiveCompetitionRedirect";
+import { CompetitionsOverview } from "@/components/CompetitionsOverview";
 import { LocalizedText } from "@/lib/i18n";
 
 export default function CompetitionsPage() {
@@ -7,7 +7,7 @@ export default function CompetitionsPage() {
     <>
       <h1 className="text-3xl font-bold"><LocalizedText message="Competitions" /></h1>
       <AuthBoundary>
-        <ActiveCompetitionRedirect />
+        <CompetitionsOverview />
       </AuthBoundary>
     </>
   );

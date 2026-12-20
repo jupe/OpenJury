@@ -1,14 +1,13 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import AddButton from "@/components/AddButton";
 import Button from "@/components/Button";
-import { StatusBadge } from "@/components/CompetitionStatus";
 import Card from "@/components/Card";
 import IconButton, { IconLink } from "@/components/IconButton";
+import { CompetitionCard, type Progress } from "@/components/CompetitionCard";
 import type { CompetitionRoleName } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
 import { useEffectiveGroupRole } from "@/components/PlatformAdmin";
@@ -32,46 +31,6 @@ type Competition = {
   competition_participants?: { role: CompetitionRoleName }[] | null;
 };
 
-const roleBadges: Record<CompetitionRoleName, { tip: string; className: string; icon: string }> = {
-  participant: {
-    tip: "You are a participant: you submit an entry",
-    className: "border-indigo-200 bg-indigo-50 text-indigo-700",
-    icon: "M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16v4ZM13.5 6.5l4 4",
-  },
-  audience: {
-    tip: "You are in the audience: you score the entries",
-    className: "border-amber-200 bg-amber-50 text-amber-700",
-    icon: "m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8L12 3Z",
-  },
-};
-
-/** The signed-in user's own role in a competition, as an icon with a tooltip shown on hover, tap or focus. */
-function RoleBadge({ role }: { role: CompetitionRoleName }) {
-  const { t } = useLocale();
-  const badge = roleBadges[role];
-  return (
-    // The tooltip positions against the surrounding badge row, so it stays inside the card.
-    <span className="group inline-flex">
-      <span
-        role="img"
-        tabIndex={0}
-        aria-label={t(badge.tip)}
-        className={`flex h-7 w-7 cursor-help items-center justify-center rounded-full border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${badge.className}`}
-      >
-        <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
-          <path d={badge.icon} />
-        </svg>
-      </span>
-      <span
-        aria-hidden
-        className="pointer-events-none absolute top-full right-0 z-20 mt-1.5 w-max max-w-56 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
-      >
-        {t(badge.tip)}
-      </span>
-    </span>
-  );
-}
-
 /** The competition's latest scheduled date; undated competitions sort last. */
 function latestDate(competition: Competition) {
   const date = competition.voting_deadline ?? competition.submission_deadline ?? competition.results_publish_at;
@@ -82,104 +41,6 @@ function statusOrder(status: string) {
   if (status === "draft") return 0;
   if (status === "results_published") return 2;
   return 1;
-}
-
-type Progress = {
-  competition_id: string;
-  joined_count: number;
-  participant_count: number;
-  submitted_count: number;
-  complete_ballot_count: number;
-  eligible_voter_count: number;
-};
-
-const HOUR = 3_600_000;
-/** A phase's deadline is shown on the card only when it is this close. */
-const DEADLINE_SOON = 48 * HOUR;
-
-/** The deadline of the phase the competition is in, if it has one. */
-function phaseDeadline(competition: Competition) {
-  if (competition.status === "submission") return competition.submission_deadline;
-  if (competition.status === "voting") return competition.voting_deadline;
-  return null;
-}
-
-/** "in 5 hours", "in 20 minutes", localized, for a time within DEADLINE_SOON. */
-function relativeTime(locale: string, until: number) {
-  const format = new Intl.RelativeTimeFormat(locale === "fi" ? "fi-FI" : "en", { numeric: "auto" });
-  return until >= HOUR ? format.format(Math.round(until / HOUR), "hour") : format.format(Math.max(1, Math.round(until / 60_000)), "minute");
-}
-
-/** A count against its target, as text and a bar. */
-function ProgressMeter({ label, done, total }: { label: string; done: number; total: number }) {
-  return (
-    <span className="flex min-w-0 flex-[1_1_9rem] flex-col gap-1">
-      <span className="tabular-nums">{label}</span>
-      <progress aria-label={label} value={done} max={Math.max(total, 1)} className="h-1.5 w-full accent-emerald-600" />
-    </span>
-  );
-}
-
-/**
- * How the competition is going in its current phase: who has joined and
- * submitted while entries are open, who has voted after that. The deadline
- * appears only when it is near or has passed while the phase is still open.
- */
-function CompetitionSummary({ competition, progress, now }: { competition: Competition; progress?: Progress; now: number }) {
-  const { t, locale, formatDateTime } = useLocale();
-  const deadline = phaseDeadline(competition);
-  const until = deadline ? Date.parse(deadline) - now : Infinity;
-  const entries = (count: number) => t(count === 1 ? "1 entry" : "{count} entries", { count });
-  let stats: ReactNode = null;
-  if (progress && competition.status === "submission") {
-    stats = (
-      <>
-        <span className="tabular-nums">{t("{count} joined", { count: progress.joined_count })}</span>
-        {progress.participant_count > 0 && (
-          <ProgressMeter
-            label={t("{done} of {total} submitted", { done: progress.submitted_count, total: progress.participant_count })}
-            done={progress.submitted_count}
-            total={progress.participant_count}
-          />
-        )}
-      </>
-    );
-  } else if (progress && (competition.status === "voting" || competition.status === "review_pending")) {
-    stats = (
-      <>
-        <span className="tabular-nums">{entries(progress.submitted_count)}</span>
-        {progress.eligible_voter_count > 0 && (
-          <ProgressMeter
-            label={t("{done} of {total} voted", { done: progress.complete_ballot_count, total: progress.eligible_voter_count })}
-            done={progress.complete_ballot_count}
-            total={progress.eligible_voter_count}
-          />
-        )}
-      </>
-    );
-  } else if (progress && competition.status === "results_published") {
-    stats = (
-      <span className="tabular-nums">
-        {entries(progress.submitted_count)} · {t("{count} voted", { count: progress.complete_ballot_count })}
-      </span>
-    );
-  }
-  const closing = deadline && until <= DEADLINE_SOON && (
-    <p className="text-sm font-semibold text-amber-800">
-      <time dateTime={deadline} title={formatDateTime(deadline)}>
-        {until <= 0
-          ? t(competition.status === "submission" ? "Submission deadline passed" : "Voting deadline passed")
-          : t(competition.status === "submission" ? "Submissions close {when}" : "Voting closes {when}", { when: relativeTime(locale, until) })}
-      </time>
-    </p>
-  );
-  if (!stats && !closing) return null;
-  return (
-    <div className="min-w-0 flex-1 space-y-1">
-      {stats && <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">{stats}</p>}
-      {closing}
-    </div>
-  );
 }
 
 type CategoryDraft = { name: string; max_score: number };
@@ -568,39 +429,27 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
         ) : competitions.length ? (
           <ul className="space-y-4">
             {competitions.map((competition) => (
-              <li key={competition.id} className="space-y-2 rounded border border-slate-200 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-x-3">
-                  <Link className="inline-flex min-h-11 min-w-0 flex-[1_1_10rem] items-center font-semibold break-words underline" href={`/competition/${encodeURIComponent(competition.id)}`}>
-                    {competition.name}
-                  </Link>
-                  <p className="relative ml-auto flex min-h-11 shrink-0 items-center gap-2 text-sm text-slate-600">
-                    {competition.competition_participants?.[0] && <RoleBadge role={competition.competition_participants[0].role} />}
-                    <StatusBadge status={competition.status} />
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-end justify-end gap-x-3 gap-y-1">
-                  <CompetitionSummary competition={competition} progress={progress[competition.id]} now={now} />
-                  {isAdmin && (
-                    <div className="flex shrink-0">
-                      {competition.status === "draft" && (
-                        <IconButton icon="edit" disabled={loadingEdit} aria-label={t(loadingEdit ? "Loading…" : "Edit draft")} onClick={() => void editCompetition(competition)} />
-                      )}
-                      <IconLink
-                        icon="manage"
-                        href={`/competition/${encodeURIComponent(competition.id)}/admin`}
-                        aria-label={t("Manage {name}", { name: competition.name })}
-                      />
-                      <IconButton
-                        icon="remove"
-                        tone="danger"
-                        disabled={deletingId !== null || saving || loadingEdit}
-                        aria-label={t(deletingId === competition.id ? "Working…" : "Remove {name}", { name: competition.name })}
-                        onClick={() => openRemoveDialog(competition)}
-                      />
-                    </div>
-                  )}
-                </div>
-              </li>
+              <CompetitionCard key={competition.id} competition={competition} progress={progress[competition.id]} now={now}>
+                {isAdmin && (
+                  <div className="flex shrink-0">
+                    {competition.status === "draft" && (
+                      <IconButton icon="edit" disabled={loadingEdit} aria-label={t(loadingEdit ? "Loading…" : "Edit draft")} onClick={() => void editCompetition(competition)} />
+                    )}
+                    <IconLink
+                      icon="manage"
+                      href={`/competition/${encodeURIComponent(competition.id)}/admin`}
+                      aria-label={t("Manage {name}", { name: competition.name })}
+                    />
+                    <IconButton
+                      icon="remove"
+                      tone="danger"
+                      disabled={deletingId !== null || saving || loadingEdit}
+                      aria-label={t(deletingId === competition.id ? "Working…" : "Remove {name}", { name: competition.name })}
+                      onClick={() => openRemoveDialog(competition)}
+                    />
+                  </div>
+                )}
+              </CompetitionCard>
             ))}
           </ul>
         ) : <p>{t("No competitions have been created for this group yet.")}</p>}

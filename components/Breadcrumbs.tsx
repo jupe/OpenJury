@@ -3,7 +3,7 @@ import { useLocale } from "@/lib/i18n";
 
 export type Crumb = { label: string; href?: string };
 
-/** Where the current page sits: Dashboard › Group › Competition › Admin. */
+/** Where the current page sits: Groups › Group › Competition › Manage. */
 export default function Breadcrumbs({ items }: { items: Crumb[] }) {
   const { t } = useLocale();
   return (

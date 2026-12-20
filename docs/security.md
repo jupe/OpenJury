@@ -147,6 +147,8 @@ refuses non-members. Members could already see how many entries and voters there
 are once results are published; now they also see joined, submitted and
 complete-ballot totals while a competition runs. No identities are returned, so
 who has or has not submitted or voted stays visible to admins only.
+Migration `43_my_competition_progress.sql` returns the same totals for all of the
+caller's groups at once, and only for groups the caller belongs to.
 Migration `11_review_enhancements.sql` adds admin-only category review projections,
 disqualification dispositions, audited reinstatement, and an admin-editable
 publication schedule. Content removal clears the entry's title and media references,

@@ -53,7 +53,7 @@ export default function AccountMenu({ displayName, email, signingOut, onSignOut 
         <span aria-hidden className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-100 font-semibold text-indigo-700">
           {initial}
         </span>
-        <span aria-hidden className="hidden text-sm font-semibold sm:inline">{t("Account")}</span>
+        <span aria-hidden className="hidden text-sm font-semibold lg:inline">{t("Account")}</span>
         <svg aria-hidden viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${open ? "rotate-180" : ""}`}>
           <path d="m5 8 5 5 5-5" />
         </svg>

@@ -189,6 +189,11 @@ html[data-theme="dark"] main a.text-charcoal {
   color: var(--color-charcoal);
 }
 
+/* Filled link buttons keep their white text on the coral fill (≥ 4.5:1). */
+html[data-theme="dark"] main a.text-white {
+  color: #fff;
+}
+
 html[data-theme="dark"] :where(.bg-white) {
   background-color: #111827;
 }
@@ -414,6 +419,26 @@ html[data-theme="dark"] .category-winner {
   display: none;
 }
 
+.desktop-sections {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+/* Between the phone layout and wide screens the header also holds the section
+   links, so the wordmark stays only as the logo link's name. */
+@media (min-width: 640px) and (max-width: 1023px) {
+  .site-nav > a:first-child > span:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 @media (min-width: 640px) {
   .site-nav {
     padding: 1rem max(1.5rem, env(safe-area-inset-right)) 1rem max(1.5rem, env(safe-area-inset-left));
@@ -425,6 +450,10 @@ html[data-theme="dark"] .category-winner {
 }
 
 @media (max-width: 639px) {
+  .desktop-sections {
+    display: none;
+  }
+
   .site-nav {
     min-height: 3.5rem;
     padding-top: 0.25rem;
@@ -466,8 +495,9 @@ html[data-theme="dark"] .category-winner {
     bottom: 0;
     left: 0;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    padding: 0.5rem max(1.5rem, env(safe-area-inset-right)) calc(0.5rem + env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.25rem;
+    padding: 0.5rem max(0.75rem, env(safe-area-inset-right)) calc(0.5rem + env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
     border-top: 1px solid var(--color-slate-200);
     background: rgb(255 248 240 / 96%);
     backdrop-filter: blur(18px);

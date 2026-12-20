@@ -3,7 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ConnectionBanner, ConnectionDot } from "@/components/ConnectionStatus";
-import MobileNavigation from "@/components/MobileNavigation";
+import MobileNavigation, { DesktopSections } from "@/components/MobileNavigation";
 import { LocalizedText, useLocale } from "@/lib/i18n";
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -19,6 +19,7 @@ export default function Layout({ children }: { children: ReactNode }) {
             <span aria-hidden="true" className="brand-mark flex h-9 w-9 items-center justify-center rounded-xl text-sm">OJ</span>
             <span>OpenJury</span>
           </Link>
+          <DesktopSections />
           <div className="flex items-center gap-2">
             <ConnectionDot />
             {/* Filled with the account menu by AuthBoundary once signed in. */}
