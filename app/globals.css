@@ -488,6 +488,11 @@ html[data-theme="dark"] .category-winner {
   font-weight: 700;
 }
 
+/* A ballot's lead photo: letterboxed on a quiet ground so the whole photo is judged. */
+html[data-theme="dark"] .featured-photo {
+  background: #0b0d18;
+}
+
 /* A card that heads its page carries the page's only h1. */
 .app-card h1.card-title {
   font-size: 1.6rem;

@@ -274,6 +274,7 @@ function MediaGallery({
   onRemove,
   pendingFiles = NO_PENDING_FILES,
   onRemovePending,
+  featured = false,
 }: {
   client: ReturnType<typeof useAuth>["client"];
   mediaKeys: string[];
@@ -283,6 +284,8 @@ function MediaGallery({
   onRemove?: (key: string) => void;
   pendingFiles?: File[];
   onRemovePending?: (index: number) => void;
+  /** For judging: the first photo spans the full width; the rest follow as thumbnails. */
+  featured?: boolean;
 }) {
   const { t } = useLocale();
   const [images, setImages] = useState<Array<{ key: string; url: string }>>([]);
@@ -365,10 +368,52 @@ function MediaGallery({
     ...images.filter(({ key }) => mediaKeys.includes(key)),
     ...pendingImages,
   ];
+  const [lead, ...rest] = featured ? shown : [];
   return (
-    <div ref={gallery} className={mediaKeys.length || pendingFiles.length ? "min-h-24 sm:min-h-28" : ""}>
+    <div ref={gallery} className={featured && mediaKeys.length ? "space-y-2" : mediaKeys.length || pendingFiles.length ? "min-h-24 sm:min-h-28" : ""}>
       {error && mediaKeys.length > 0 && <p role="alert">{t(error)}</p>}
-      {shown.length > 0 && (
+      {featured && mediaKeys.length > 0 && (
+        // The space is held while the photo loads, so the ballot below doesn't jump.
+        <div className="featured-photo aspect-[4/3] w-full overflow-hidden rounded-xl bg-slate-100">
+          {lead && (
+            <button
+              type="button"
+              title={t("Open gallery")}
+              onClick={() => setOpenAt(0)}
+              className="block size-full cursor-zoom-in"
+            >
+              <Image
+                src={lead.url}
+                alt={`${label} 1`}
+                width={1200}
+                height={900}
+                unoptimized
+                className="size-full object-contain"
+              />
+            </button>
+          )}
+        </div>
+      )}
+      {featured && mediaKeys.length > 1 && (
+        // Held before any download finishes: thumbnail, its 1 px border each side, and pb-1.
+        // No scrollbar, which would add its own height once many photos overflow;
+        // the row still scrolls by swipe, wheel and keyboard focus.
+        <ul className="flex min-h-[4.375rem] snap-x gap-2 overflow-x-auto pb-1 [scrollbar-width:none] sm:min-h-[5.375rem] [&::-webkit-scrollbar]:hidden">
+          {rest.map((image, index) => (
+            <li key={image.key} className="shrink-0 snap-start">
+              <button
+                type="button"
+                title={t("Open gallery")}
+                onClick={() => setOpenAt(index + 1)}
+                className="block cursor-zoom-in overflow-hidden rounded-lg border border-slate-200 hover:border-indigo-400"
+              >
+                <Image src={image.url} alt={`${label} ${index + 2}`} width={160} height={160} unoptimized className="h-16 w-16 object-cover sm:h-20 sm:w-20" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!featured && shown.length > 0 && (
         <ul className="flex snap-x gap-2 overflow-x-auto pb-1">
           {shown.map((image, index) => (
             <li key={image.key} className="relative shrink-0 snap-start">
@@ -1194,6 +1239,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                     ) : (
                       <MediaGallery
                         client={client}
+                        featured
                         mediaKeys={entry.media_keys}
                         label={t("Anonymous entry {number} image", { number: entry.entry_number })}
                       />
