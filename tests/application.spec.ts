@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 
 // The demo runs Postgres in the browser, which is slow in WebKit and under parallel load.
 const demoExpect = expect.configure({ timeout: 30_000 });
@@ -240,7 +240,7 @@ test("runtime public configuration is uncached and injected @smoke", async ({ pa
 test("web-app manifest and icons support Home Screen installation @mobile", async ({ request }) => {
   const response = await request.get("/manifest.webmanifest");
   expect(response.ok()).toBe(true);
-  expect(await response.json()).toMatchObject({ id: "/", display: "standalone", start_url: "/", scope: "/",
+  expect(await response.json()).toMatchObject({ id: "/", display: "standalone", start_url: "/", scope: "/", lang: "fi",
     icons: [{ src: "/icon-192", sizes: "192x192" }, { src: "/icon", sizes: "512x512" }] });
   for (const path of ["/icon-192", "/icon", "/apple-icon"]) {
     const icon = await request.get(path);

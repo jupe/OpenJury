@@ -15,13 +15,13 @@ import Card from "@/components/Card";
 import { StatusBadge } from "@/components/CompetitionStatus";
 import { useNow } from "@/components/CompetitionCard";
 import InstallTip from "@/components/InstallTip";
-import { useLocale } from "@/lib/i18n";
+import { useContextLocale, useLocale, type Locale } from "@/lib/i18n";
 import { failureMessage } from "@/lib/errors";
 import { useEffectiveGroupRole, useMemberView } from "@/components/PlatformAdmin";
 import { effectiveGroupRole } from "@/lib/view-mode";
 import { accountLabel } from "@/lib/usernames";
 
-type Group = { id: string; name: string };
+type Group = { id: string; name: string; default_locale?: Locale };
 type Invitation = { group_id: string; group_name: string; invited_by_name: string | null; created_at: string };
 
 /** Invitations waiting for this account; optional, so an older database without the RPC shows none. */
@@ -365,6 +365,9 @@ export function GroupDetails({ id }: { id: string }) {
   // The real role is kept; member view hides admin tools without reloading.
   const [role, setRole] = useState<string | null>(null);
   const isAdmin = useEffectiveGroupRole(role) === "admin";
+  // Kept while the group reloads, so the page does not switch languages back and forth.
+  const [groupLocale, setGroupLocale] = useState<Locale | null>(null);
+  useContextLocale(groupLocale);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [name, setName] = useState("");
@@ -392,7 +395,7 @@ export function GroupDetails({ id }: { id: string }) {
       try {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return;
         const [groupResult, membershipResult, overviews] = await Promise.all([
-          client.from("groups").select("id,name").eq("id", id).abortSignal(controller.signal).maybeSingle(),
+          client.from("groups").select("id,name,default_locale").eq("id", id).abortSignal(controller.signal).maybeSingle(),
           client.from("group_members").select("role").eq("group_id", id).eq("user_id", session.user.id).abortSignal(controller.signal).maybeSingle(),
           loadOverviews(client, controller.signal),
         ]);
@@ -401,6 +404,7 @@ export function GroupDetails({ id }: { id: string }) {
         else if (membershipResult.error) setError(t("Unable to check group access: {error}", { error: t(membershipResult.error.message) }));
         else {
           setGroup(groupResult.data);
+          setGroupLocale(groupResult.data?.default_locale ?? null);
           setOverview(overviews.get(id) ?? null);
           setName(groupResult.data?.name ?? "");
           setRole(membershipResult.data?.role ?? null);
@@ -429,11 +433,35 @@ export function GroupDetails({ id }: { id: string }) {
       else {
         setGroup({ ...group, name: name.trim() });
         setName(name.trim());
-        setSaveMessage(t("Group name updated."));
+        setSaveMessage("Group name updated.");
         setEditing(false);
       }
     } catch {
       setSaveError(t("Unable to rename group. Please try again."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function changeGroupLocale(locale: Locale) {
+    if (saving || !group || locale === group.default_locale) return;
+    setSaving(true);
+    setSaveError("");
+    setSaveMessage("");
+    try {
+      const { error: rpcError } = await client.rpc("set_group_default_locale", {
+        p_group_id: group.id,
+        p_locale: locale,
+      });
+      if (rpcError) setSaveError(t("Unable to change the group language: {error}", { error: t(rpcError.message) }));
+      else {
+        setGroup({ ...group, default_locale: locale });
+        setGroupLocale(locale);
+        // A key, so the message follows the page if it switches to the new language.
+        setSaveMessage("Group language updated.");
+      }
+    } catch {
+      setSaveError(t("Unable to change the group language. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -496,8 +524,19 @@ export function GroupDetails({ id }: { id: string }) {
                 <IconButton icon="remove" tone="danger" aria-label={t("Remove group")} disabled={saving} onClick={openRemoveDialog} />
               </div>
             )}
+            <div className="space-y-1 border-t border-slate-100 pt-4">
+              <label className="block font-semibold text-slate-900">{t("Group language")}
+                <select value={group.default_locale ?? "fi"} disabled={saving} aria-describedby="group-language-help"
+                  onChange={(event) => void changeGroupLocale(event.target.value as Locale)}
+                  className="mt-1 block min-h-12 w-full cursor-pointer rounded border border-slate-300 p-2 font-normal sm:w-auto">
+                  <option value="fi" lang="fi">Suomi</option>
+                  <option value="en" lang="en">English</option>
+                </select>
+              </label>
+              <p id="group-language-help" className="text-sm text-slate-600">{t("Members who haven't chosen their own language see the group's pages in this language. Group emails use it too.")}</p>
+            </div>
             {saveError && <p role="alert">{saveError}</p>}
-            {saveMessage && <p role="status">{saveMessage}</p>}
+            {saveMessage && <p role="status">{t(saveMessage)}</p>}
           </Card>
           <dialog ref={removeDialog} aria-labelledby="remove-group-title" onClose={() => setRemoveError("")} className="app-dialog m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl p-5 shadow-xl">
             <div className="space-y-4" aria-busy={saving}>

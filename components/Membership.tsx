@@ -6,7 +6,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
-import { useLocale } from "@/lib/i18n";
+import { useContextLocale, useLocale } from "@/lib/i18n";
 import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
 import IconButton, { Icon, IconLink } from "@/components/IconButton";
@@ -59,7 +59,7 @@ export function ResumePendingInvite() {
   return null;
 }
 
-type InviteDetails = { group_id: string; group_name: string; is_member: boolean; is_pending?: boolean; requires_approval?: boolean };
+type InviteDetails = { group_id: string; group_name: string; is_member: boolean; is_pending?: boolean; requires_approval?: boolean; default_locale?: string };
 
 export function InviteAcceptance({ token }: { token: string }) {
   const { t } = useLocale();
@@ -69,6 +69,8 @@ export function InviteAcceptance({ token }: { token: string }) {
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState("");
+  // Visitors without their own language choice see the group's.
+  useContextLocale(invite?.default_locale);
 
   useEffect(() => {
     writePendingInvite(null);

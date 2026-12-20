@@ -5,22 +5,44 @@ import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, ty
 export type Locale = "en" | "fi";
 
 const STORAGE_KEY = "openjury:locale";
+/** The language for anyone who has not chosen one, where no group decides it. */
+export const DEFAULT_LOCALE: Locale = "fi";
 const localeListeners = new Set<() => void>();
-let currentLocale: Locale | null = null;
+
+const isLocale = (value: unknown): value is Locale => value === "en" || value === "fi";
+
+/*
+ * Two kinds of language:
+ * - the explicit choice the person saved with the language switch, which always wins;
+ * - the default when there is none: the context's language (a group's pages use
+ *   the group's language), else DEFAULT_LOCALE.
+ */
+// The explicit choice, kept in memory when browser storage is unavailable.
+// Undefined until read from storage; null when there is no explicit choice.
+let explicitLocale: Locale | null | undefined;
+// Languages pages provide for their context, latest last.
+const contextLocales: { locale: Locale }[] = [];
+
+function readExplicitLocale(): Locale | null {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    return isLocale(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function notifyLocale() {
+  localeListeners.forEach((listener) => listener());
+}
 
 function getLocaleSnapshot(): Locale {
-  if (currentLocale !== null) return currentLocale;
-  try {
-    const savedLocale = window.localStorage.getItem(STORAGE_KEY);
-    if (savedLocale === "en" || savedLocale === "fi") return savedLocale;
-  } catch {
-    return "en";
-  }
-  return "en";
+  if (explicitLocale === undefined) explicitLocale = readExplicitLocale();
+  return explicitLocale ?? contextLocales.at(-1)?.locale ?? DEFAULT_LOCALE;
 }
 
 function getServerLocaleSnapshot(): Locale {
-  return "en";
+  return DEFAULT_LOCALE;
 }
 
 function subscribeToLocale(listener: () => void) {
@@ -28,8 +50,8 @@ function subscribeToLocale(listener: () => void) {
   const handleStorage = (event: StorageEvent) => {
     if (event.key !== STORAGE_KEY && event.key !== null) return;
     try {
-      const savedLocale = window.localStorage.getItem(STORAGE_KEY);
-      currentLocale = savedLocale === "en" || savedLocale === "fi" ? savedLocale : "en";
+      const saved = window.localStorage.getItem(STORAGE_KEY);
+      explicitLocale = isLocale(saved) ? saved : null;
     } catch {
       // Keep the in-memory language when browser storage is unavailable.
     }
@@ -43,14 +65,35 @@ function subscribeToLocale(listener: () => void) {
   };
 }
 
+/** Saves an explicit choice, which then wins over every default. */
 function updateLocale(locale: Locale) {
-  currentLocale = locale;
+  explicitLocale = locale;
   try {
     window.localStorage.setItem(STORAGE_KEY, locale);
   } catch {
     // Language preference remains available for this session.
   }
-  localeListeners.forEach((listener) => listener());
+  notifyLocale();
+}
+
+/**
+ * Sets the language of the page's context, such as a group's language on its
+ * pages, while the calling component is mounted. It applies only to people
+ * without an explicit choice. Pass null while it is unknown, e.g. loading.
+ */
+export function useContextLocale(locale: string | null | undefined) {
+  const contextLocale = isLocale(locale) ? locale : null;
+  useEffect(() => {
+    if (!contextLocale) return;
+    const entry = { locale: contextLocale };
+    contextLocales.push(entry);
+    notifyLocale();
+    return () => {
+      const index = contextLocales.indexOf(entry);
+      if (index >= 0) contextLocales.splice(index, 1);
+      notifyLocale();
+    };
+  }, [contextLocale]);
 }
 
 const finnish: Record<string, string> = {
@@ -425,6 +468,12 @@ const finnish: Record<string, string> = {
   "Unable to create group. Please try again.": "Ryhmän luominen epäonnistui. Yritä uudelleen.",
   "Unable to load group. Please try again.": "Ryhmän lataaminen epäonnistui. Yritä uudelleen.",
   "Unable to rename group. Please try again.": "Ryhmän uudelleennimeäminen epäonnistui. Yritä uudelleen.",
+  "Group language": "Ryhmän kieli",
+  "Members who haven't chosen their own language see the group's pages in this language. Group emails use it too.": "Jäsenet, jotka eivät ole valinneet omaa kieltään, näkevät ryhmän sivut tällä kielellä. Ryhmän sähköpostit käyttävät myös sitä.",
+  "Group language updated.": "Ryhmän kieli päivitetty.",
+  "Unable to change the group language: {error}": "Ryhmän kielen vaihtaminen epäonnistui: {error}",
+  "Unable to change the group language. Please try again.": "Ryhmän kielen vaihtaminen epäonnistui. Yritä uudelleen.",
+  "Group language must be en or fi": "Ryhmän kielen on oltava en tai fi",
   "Unable to remove group. Please try again.": "Ryhmän poistaminen epäonnistui. Yritä uudelleen.",
   "Competitions unavailable": "Kilpailut eivät ole käytettävissä",
   "Retry competitions": "Yritä ladata kilpailut uudelleen",

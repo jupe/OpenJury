@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
-import { invitePreviewText, previewLocale } from "@/lib/invite-preview";
+import { invitePreviewLocale, invitePreviewText } from "@/lib/invite-preview";
 import { InvitePageContent } from "@/components/InviteRegistration";
 import { LocalizedText } from "@/lib/i18n";
 
 type Props = { params: Promise<{ token: string }> };
 
 // Chat apps such as WhatsApp show this preview when the link is shared.
-// Holding the token authorizes seeing the group's name, as on the page itself.
-async function inviteGroupName(token: string) {
+// Holding the token authorizes seeing the group's name and language, as on the page itself.
+async function inviteGroup(token: string): Promise<{ name: string; locale: unknown } | null> {
   const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   if (!url || !key || !/^[0-9a-f]{64}$/.test(token)) return null;
@@ -21,8 +21,8 @@ async function inviteGroupName(token: string) {
       signal: AbortSignal.timeout(3_000),
     });
     if (!response.ok) return null;
-    const rows = await response.json() as { group_name?: unknown }[];
-    return typeof rows[0]?.group_name === "string" ? rows[0].group_name : null;
+    const rows = await response.json() as { group_name?: unknown; default_locale?: unknown }[];
+    return typeof rows[0]?.group_name === "string" ? { name: rows[0].group_name, locale: rows[0].default_locale } : null;
   } catch {
     return null;
   }
@@ -30,9 +30,9 @@ async function inviteGroupName(token: string) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { token } = await params;
-  const [groupName, requestHeaders] = await Promise.all([inviteGroupName(token), headers()]);
-  const text = invitePreviewText[previewLocale(requestHeaders.get("accept-language"))];
-  const title = groupName ? text.named(groupName) : text.unnamed;
+  const [group, requestHeaders] = await Promise.all([inviteGroup(token), headers()]);
+  const text = invitePreviewText[invitePreviewLocale(group?.locale, requestHeaders.get("accept-language"))];
+  const title = group ? text.named(group.name) : text.unnamed;
   const description = text.description;
   return {
     title,

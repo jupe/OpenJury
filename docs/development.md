@@ -215,8 +215,15 @@ Migration 23 adds the home page's personal totals and per-competition next steps
 Without it, the home page still lists open competitions without totals or highlights.
 Migration 27 switches result scoring to absolute category points and converts
 existing published result snapshots.
-Competition setup and details support English and Finnish through `lib/i18n.tsx`.
-Choose the language from the account menu; the preference is stored in the browser.
+The interface supports Finnish and English through `lib/i18n.tsx`. Finnish is the
+default. Choose the language from the account menu; that explicit choice is stored
+in the browser and always wins. Without one, a group's pages, its competitions and
+its invite links use the group's language, which its admins set in Group settings
+(migration 49); everywhere else uses Finnish. Server-sent emails are in Finnish and
+English (`lib/email-text.ts`): group emails use the group's language, and the
+account email code uses the language the app shows.
+Browser tests save English as the visitor's choice in `tests/fixtures.ts`; use
+`test.use({ savedLocale: null })` to test what a fresh visitor sees.
 Translate interface labels and messages, not user-provided competition names,
 descriptions, or rules.
 

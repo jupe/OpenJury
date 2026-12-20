@@ -215,7 +215,7 @@ function ChangePassword() {
 
 /** Username accounts may add an email, for recovery and notifications, with an emailed code. */
 function AddEmail() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { client } = useAuth();
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -242,7 +242,8 @@ function AddEmail() {
     setPending(true);
     setError("");
     try {
-      await call("POST", { email: email.trim() });
+      // The code email is written in the language the app shows.
+      await call("POST", { email: email.trim(), locale });
       setSentTo(email.trim().toLowerCase());
       setCode("");
     } catch (failure) {

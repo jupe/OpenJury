@@ -25,7 +25,7 @@ let passwordOk: boolean;
 let mustChange: boolean;
 let startError: string | null;
 let confirmResult: Record<string, unknown>;
-let sent: Array<{ to: string[]; text: string }>;
+let sent: Array<{ to: string[]; subject: string; text: string }>;
 
 function mock() {
   previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
@@ -40,7 +40,7 @@ function mock() {
   sent = [];
   originalCreateTransport = mailer.createTransport;
   mailer.createTransport = () => ({
-    async sendMail(message) { sent.push({ to: message.to, text: message.text }); return { messageId: "<id@smtp>" }; },
+    async sendMail(message) { sent.push({ to: message.to, subject: message.subject, text: message.text }); return { messageId: "<id@smtp>" }; },
     close() {},
   });
   originalFetch = globalThis.fetch;
@@ -143,11 +143,17 @@ test("adding an email sends a hashed code and sets the verified address with the
   expect(sentResponse.status).toBe(200);
   expect(sent).toHaveLength(1);
   expect(sent[0].to).toEqual(["robin@example.com"]);
+  // Without a language from the app, the code email is in Finnish.
+  expect(sent[0].subject).toBe("Vahvista sähköpostiosoitteesi OpenJuryyn");
   const code = sent[0].text.match(/\b(\d{6})\b/)![1];
   const start = calls.find((call) => call.path === "/rest/v1/rpc/start_account_email_verification")!;
   // Only a hash bound to the account is stored.
   expect(start.body).toEqual({ p_user_id: userId, p_email: "robin@example.com",
     p_code_hash: createHash("sha256").update(`${userId}:${code}`).digest("hex") });
+
+  expect((await post(sendEmailCode, "/api/account/email", { email: "robin@example.com", locale: "en" })).status).toBe(200);
+  expect(sent[1].subject).toBe("Confirm your email for OpenJury");
+  expect(sent[1].text).toMatch(/^Your OpenJury confirmation code is \d{6}\.\n/);
 
   for (const [error, status] of [["P0001", 409], ["42501", 403], ["22023", 400]] as const) {
     startError = error;

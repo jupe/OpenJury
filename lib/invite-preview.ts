@@ -13,7 +13,7 @@ export const invitePreviewText = {
   },
 };
 
-/** The preferred supported language from Accept-Language, English by default. */
+/** The preferred supported language from Accept-Language, Finnish by default. */
 export function previewLocale(acceptLanguage: string | null): keyof typeof invitePreviewText {
   const ranked = (acceptLanguage || "").split(",").map((part, index) => {
     const [tag, ...parameters] = part.trim().toLowerCase().split(";");
@@ -22,5 +22,13 @@ export function previewLocale(acceptLanguage: string | null): keyof typeof invit
   }).filter((entry) => entry.language && entry.quality > 0)
     .sort((a, b) => b.quality - a.quality || a.index - b.index);
   const match = ranked.find((entry) => entry.language in invitePreviewText);
-  return match ? match.language as keyof typeof invitePreviewText : "en";
+  return match ? match.language as keyof typeof invitePreviewText : "fi";
+}
+
+/**
+ * The preview's language: the group's own language when the group has one,
+ * since the link is shared with its members; otherwise the request's.
+ */
+export function invitePreviewLocale(groupLocale: unknown, acceptLanguage: string | null): keyof typeof invitePreviewText {
+  return groupLocale === "en" || groupLocale === "fi" ? groupLocale : previewLocale(acceptLanguage);
 }

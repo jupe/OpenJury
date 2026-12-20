@@ -8,7 +8,7 @@ import Button from "@/components/Button";
 import Card from "@/components/Card";
 import { offerInstallTip } from "@/components/InstallTip";
 import { InviteAcceptance, RememberInvite, forgetPendingInvite } from "@/components/Membership";
-import { useLocale } from "@/lib/i18n";
+import { useContextLocale, useLocale } from "@/lib/i18n";
 import { signInWithUsername } from "@/lib/username-sign-in";
 import {
   DISPLAY_NAME_MAX_LENGTH, isValidUsername, normalizeUsername, passwordProblem,
@@ -29,7 +29,7 @@ export function InvitePageContent({ token }: { token: string }) {
   );
 }
 
-type Preview = { group_name: string; expires_at: string; requires_approval?: boolean };
+type Preview = { group_name: string; expires_at: string; requires_approval?: boolean; default_locale?: string };
 
 function InviteRegistration({ token, client, demo }: { token: string; client: SupabaseClient; demo: boolean }) {
   const { t, formatDateTime } = useLocale();
@@ -41,6 +41,8 @@ function InviteRegistration({ token, client, demo }: { token: string; client: Su
   const [confirmation, setConfirmation] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  // Visitors without their own language choice see the group's.
+  useContextLocale(preview?.default_locale);
 
   useEffect(() => {
     let active = true;
