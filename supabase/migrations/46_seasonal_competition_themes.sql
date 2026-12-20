@@ -109,10 +109,12 @@ begin
     p_competition_id, p_name, p_description, p_rules, p_max_submission_images
   );
 
+  -- Every competition update is broadcast to members, so skip a no-op one.
   if p_topic is not null then
     update public.competitions
       set topic = p_topic
-      where id = saved_competition_id;
+      where id = saved_competition_id
+        and topic is distinct from p_topic;
   end if;
 
   return saved_competition_id;

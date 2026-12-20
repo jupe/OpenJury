@@ -2166,7 +2166,8 @@ test("admins edit competition details after opening; members read plain text det
   await page.getByLabel("Rules (optional)").fill("");
   await page.getByRole("button", { name: "Save details" }).click();
   await expect(page.getByRole("status")).toHaveText("Competition details saved.");
-  expect(saves[2]).toMatchObject({ p_description: null, p_rules: null });
+  // An unchanged theme is sent as null, keeping whatever is stored.
+  expect(saves[2]).toMatchObject({ p_description: null, p_rules: null, p_topic: null });
   await expect(page.getByRole("heading", { name: "Description", exact: true })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Rules", exact: true })).toHaveCount(0);
 
@@ -2248,7 +2249,7 @@ test("competition details follow the selected language without translating user 
   await expect(page.getByRole("status")).toHaveText("Kilpailun tiedot tallennettu.");
   expect(saved).toEqual({
     p_competition_id: competitionId, p_name: "Winter bake-off", p_description: "Description", p_rules: "Rules",
-    p_max_submission_images: 5,
+    p_max_submission_images: 5, p_topic: null,
   });
   await expectPhoneLayout(page);
 
@@ -2514,6 +2515,35 @@ test("participants refetch authorized competition data after reconnect", async (
   await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await reconnect;
   await expect(page.getByRole("heading", { name: "Published results" })).toBeVisible();
+});
+
+test("a realtime reload after an admin edit keeps a participant's unsaved entry", async ({ page }) => {
+  const competitionId = "33333333-3333-4333-8333-333333333333";
+  let topic = "baking";
+  const realtime = await mockRealtime(page);
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: competitionId, group_id: groupId, name: "Theme bake-off", status: "submission", topic,
+      submission_type: "text", submission_deadline: null, voting_deadline: null,
+      competition_participants: [{ role: "participant" }],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/categories**`, (route) => route.fulfill({ json: [] }));
+
+  await page.goto(`/competition/${competitionId}`);
+  await expect.poll(() => realtime.hasChannel(`group:${groupId}`)).toBe(true);
+  await page.getByLabel("Entry title").fill("Half-written title");
+  await page.getByLabel("Your text entry").fill("Unsaved words");
+
+  topic = "christmas";
+  const refetch = page.waitForRequest((request) => request.url().includes("/rest/v1/competitions"));
+  realtime.broadcast(`group:${groupId}`, "data_changed");
+  await refetch;
+  await expect(page.locator(".topic-banner")).toHaveAttribute("data-topic", "christmas");
+  await expect(page.getByLabel("Entry title")).toHaveValue("Half-written title");
+  await expect(page.getByLabel("Your text entry")).toHaveValue("Unsaved words");
 });
 
 test("admins discard private review data after membership is revoked", async ({ page }) => {

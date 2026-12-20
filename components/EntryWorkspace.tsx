@@ -417,6 +417,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const [title, setTitle] = useState("");
   const [submissionText, setSubmissionText] = useState("");
   const [newFiles, setNewFiles] = useState<File[]>([]);
+  // What the last load showed for this competition. A realtime reload, such as
+  // after an admin edits the details, keeps fields the member has changed since.
+  const loaded = useRef<{ id: string; title: string; text: string; ballots: Record<number, Record<string, string>> } | null>(null);
   const [removedKeys, setRemovedKeys] = useState<string[]>([]);
   const [cleanupKeys, setCleanupKeys] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -427,6 +430,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const captureInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
+    const previous = loaded.current?.id === competitionId ? loaded.current : null;
     setLoading(true);
     setError("");
     setCompetition(null);
@@ -434,7 +438,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     setSubmission(null);
     setBlindEntries([]);
     setCategories([]);
-    setBallotScores({});
+    if (!previous) setBallotScores({});
     setSavedBallots({});
     setPublishedResults([]);
     setPublishedCategoryResults([]);
@@ -490,8 +494,10 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       }
       const own = (mine.data || [])[0] as Submission | undefined;
       setSubmission(own || null);
-      setTitle(own?.title || "");
-      setSubmissionText(own?.submission_text || "");
+      const ownTitle = own?.title || "";
+      const ownText = own?.submission_text || "";
+      setTitle((current) => previous && current !== previous.title ? current : ownTitle);
+      setSubmissionText((current) => previous && current !== previous.text ? current : ownText);
       if (blind.error) {
         setError(localizedFailure("Unable to load anonymous entries: {error}", blind.error));
         return;
@@ -526,8 +532,16 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         }),
         {},
       );
-      setBallotScores(saved);
+      setBallotScores((current) => {
+        if (!previous) return saved;
+        const merged = { ...saved };
+        for (const [entry, scores] of Object.entries(current)) {
+          if (JSON.stringify(scores) !== JSON.stringify(previous.ballots[Number(entry)] ?? {})) merged[Number(entry)] = scores;
+        }
+        return merged;
+      });
       setSavedBallots(saved);
+      loaded.current = { id: competitionId, title: ownTitle, text: ownText, ballots: saved };
     } catch {
       setError({ message: "Unable to load competition submissions. Please try again." });
     } finally {
@@ -1154,7 +1168,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const [notificationsPending, setNotificationsPending] = useState(false);
   const [pushPending, setPushPending] = useState(false);
   const [sendingPush, setSendingPush] = useState(false);
-  const [detailsDraft, setDetailsDraft] = useState<{ name: string; description: string; rules: string; maxSubmissionImages: number; topic: Topic } | null>(null);
+  const [detailsDraft, setDetailsDraft] = useState<{ name: string; description: string; rules: string; maxSubmissionImages: number; topic: Topic; openedTopic: Topic } | null>(null);
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<LocalizedError | null>(null);
   const [detailsMessage, setDetailsMessage] = useState("");
@@ -1273,7 +1287,8 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         p_description: detailsDraft.description.trim() || null,
         p_rules: detailsDraft.rules.trim() || null,
         p_max_submission_images: detailsDraft.maxSubmissionImages,
-        p_topic: detailsDraft.topic,
+        // Null keeps the stored theme, so an unchanged pick cannot undo another admin's change.
+        p_topic: detailsDraft.topic === detailsDraft.openedTopic ? null : detailsDraft.topic,
       });
       if (saveError) throw saveError;
       setDetailsDraft(null);
@@ -1614,7 +1629,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
               />
             ) : !detailsDraft && (
               <IconButton icon="edit" aria-label={t("Edit competition details")} onClick={() => {
-                setDetailsDraft({ name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES, topic: topicOf(competition.topic) });
+                setDetailsDraft({ name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES, topic: topicOf(competition.topic), openedTopic: topicOf(competition.topic) });
                 setDetailsError(null);
                 setDetailsMessage("");
               }} />

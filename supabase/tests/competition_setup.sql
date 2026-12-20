@@ -482,12 +482,22 @@ begin
         is not null then
     raise exception 'Draft RPC must not be overloaded';
   end if;
+  -- The theme wrapper (migration 46) delegates the row lock to the
+  -- photo-limit save it wraps, which only the wrapper may call.
   if not exists (
     select 1 from pg_proc
-    where oid = 'public.save_competition_details(uuid,text,text,text,integer)'::regprocedure
+    where oid = 'public.save_competition_details(uuid,text,text,text,integer,text)'::regprocedure
+      and prosecdef and proconfig @> array['search_path=""']
+      and lower(prosrc) like '%save_competition_details_photo_limit(%'
+  ) or not exists (
+    select 1 from pg_proc
+    where oid = 'public.save_competition_details_photo_limit(uuid,text,text,text,integer)'::regprocedure
       and prosecdef and proconfig @> array['search_path=""']
       and lower(prosrc) like '%for update%'
-  ) then
+  ) or (select count(*) from pg_proc
+        where pronamespace = 'public'::regnamespace and proname = 'save_competition_details') <> 1
+     or has_function_privilege('authenticated',
+          'public.save_competition_details_photo_limit(uuid,text,text,text,integer)', 'execute') then
     raise exception 'Metadata RPC must be security definer, empty search path, and row locked';
   end if;
 end;
