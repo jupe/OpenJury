@@ -346,7 +346,7 @@ test("iOS browser explains Home Screen installation without requesting permissio
 });
 
 for (const platform of ["ios", "android"] as const) {
-test(`${platform} notification denial does not register a subscription @mobile`, async ({ page }) => {
+test(`${platform} notification denial does not register a subscription, with directions for that platform @mobile`, async ({ page }) => {
   await configure(page, true);
   let posts = 0;
   await page.route("**/api/push/subscriptions", (route) => {
@@ -369,10 +369,114 @@ test(`${platform} notification denial does not register a subscription @mobile`,
   }, platform);
   await page.goto("/profile");
   await page.getByRole("button", { name: "Enable notifications", exact: true }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Notifications were not allowed" })).toBeVisible();
+  // The Home Screen app on iOS has no address bar to find site settings in.
+  await expect(page.getByRole("alert").filter({ hasText: "Notifications are blocked for OpenJury" }))
+    .toContainText(platform === "ios" ? "Settings → Notifications → OpenJury" : "lock icon in the address bar");
   expect(posts).toBe(0);
 });
 }
+
+test("enabling notifications answers instead of hanging when Android never replies @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.clock.install();
+  let posts = 0;
+  await page.route("**/api/push/subscriptions", (route) => {
+    if (route.request().method() === "POST") posts++;
+    return route.fulfill({ json: { publicKey: Buffer.alloc(65, 1).toString("base64url") } });
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 14; SM-S918B) Chrome/131.0 Mobile" });
+    Object.defineProperty(navigator, "platform", { value: "Linux armv8l" });
+    // Each step hangs as Samsung phones were seen to: first the permission
+    // request (a quiet bell instead of a dialog), then push registration.
+    const hang = () => new Promise(() => {});
+    const state = {
+      permission: "default", answer: hang as () => Promise<string>,
+      lookupDelay: 0, subscribeDelay: -1, subscribeCalls: 0, unsubscribed: 0,
+    };
+    const later = <T,>(ms: number, value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+    const subscription = {
+      endpoint: "https://fcm.googleapis.com/fcm/send/late-device",
+      toJSON() { return { endpoint: this.endpoint, keys: {} }; },
+      unsubscribe: async () => { state.unsubscribed++; return true; },
+    };
+    const worker = { pushManager: {
+      getSubscription: () => later(state.lookupDelay, null),
+      subscribe: () => {
+        state.subscribeCalls++;
+        return state.subscribeDelay < 0 ? hang() : later(state.subscribeDelay, subscription);
+      },
+    } };
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: { register: async () => worker, ready: Promise.resolve(worker) },
+    });
+    Object.defineProperty(window, "PushManager", { value: class {} });
+    Object.defineProperty(window, "Notification", { value: {
+      get permission() { return state.permission; },
+      requestPermission: () => state.answer(),
+    } });
+    Object.assign(window, { notificationState: state });
+  });
+  await page.goto("/profile");
+  // Next.js has its own route announcer alert; read the notifications card's.
+  const alert = page.getByRole("alert").filter({ hasNotText: /^$/ }).filter({ hasText: /notification|OpenJury/i });
+  const enable = page.getByRole("button", { name: "Enable notifications", exact: true });
+  await enable.click();
+  await expect(page.getByRole("button", { name: "Updating…" })).toBeDisabled();
+  await page.clock.fastForward(30_000);
+  await expect(alert).toContainText("No answer to the notification request. If the address bar shows a bell");
+  await expect(enable).toBeEnabled();
+
+  // Allowed now, but registering with the push service never finishes.
+  await page.evaluate(() => {
+    const state = (window as unknown as { notificationState: { permission: string; answer: () => Promise<string> } }).notificationState;
+    state.permission = "granted";
+    state.answer = async () => "granted";
+  });
+  await enable.click();
+  await page.clock.fastForward(20_000);
+  await expect(alert).toContainText("This device could not register for notifications.");
+  await expect(enable).toBeEnabled();
+
+  // A registration that arrives after the attempt gave up is removed again,
+  // not left behind unsaved.
+  type State = { permission: string; answer: () => Promise<string>; lookupDelay: number; subscribeDelay: number; subscribeCalls: number; unsubscribed: number };
+  const state = () => page.evaluate(() => (window as unknown as { notificationState: State }).notificationState);
+  await page.evaluate(() => { (window as unknown as { notificationState: State }).notificationState.subscribeDelay = 25_000; });
+  await enable.click();
+  await page.clock.fastForward(20_000);
+  await expect(alert).toContainText("This device could not register for notifications.");
+  // fastForward jumps first and then runs due timers, so the late registration
+  // (scheduled when the lookup finished) needs a jump past its full delay.
+  await page.clock.fastForward(30_000);
+  await expect.poll(async () => (await state()).unsubscribed).toBe(1);
+
+  // An attempt that gave up while still looking up its subscription starts none.
+  await page.evaluate(() => {
+    const value = (window as unknown as { notificationState: State }).notificationState;
+    value.lookupDelay = 25_000;
+    value.subscribeDelay = 0;
+  });
+  const calls = (await state()).subscribeCalls;
+  await enable.click();
+  await page.clock.fastForward(20_000);
+  await expect(alert).toContainText("This device could not register for notifications.");
+  await page.clock.fastForward(30_000);
+  await expect.poll(async () => (await state()).subscribeCalls, { timeout: 1_000 }).toBe(calls);
+  await page.waitForTimeout(100);
+  expect((await state()).subscribeCalls).toBe(calls);
+
+  // Blocked in site settings: say where to allow it, without asking again.
+  await page.evaluate(() => {
+    const state = (window as unknown as { notificationState: { permission: string; answer: () => Promise<string> } }).notificationState;
+    state.permission = "denied";
+    state.answer = async () => { throw new Error("Must not ask once blocked"); };
+  });
+  await enable.click();
+  await expect(alert).toContainText("Notifications are blocked for OpenJury.");
+  expect(posts).toBe(0);
+  await expectPhoneLayout(page);
+});
 
 test("Android without push APIs shows a supported-browser hint without requesting permission @mobile", async ({ page }) => {
   await configure(page, true);
