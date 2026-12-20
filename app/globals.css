@@ -421,6 +421,19 @@ html[data-theme="dark"] .category-winner {
   gap: 0.25rem;
 }
 
+/* Between the phone layout and wide screens the header also holds the section
+   links, so the wordmark stays only as the logo link's name. */
+@media (min-width: 640px) and (max-width: 1023px) {
+  .site-nav > a:first-child > span:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 @media (min-width: 640px) {
   .site-nav {
     padding: 1rem max(1.5rem, env(safe-area-inset-right)) 1rem max(1.5rem, env(safe-area-inset-left));

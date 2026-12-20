@@ -1222,6 +1222,26 @@ test("members see no preparation section or admin note on the competitions page"
   await expect(page.getByText("No results were published in the last 14 days.")).toBeVisible();
 });
 
+test("platform admins in member view see the competitions page as members do", async ({ page }) => {
+  await configure(page, true);
+  await page.addInitScript(() => localStorage.setItem("openjury:view-as-member", "1"));
+  await page.route(`${supabaseURL}/rest/v1/rpc/is_platform_admin`, (route) => route.fulfill({ json: true }));
+  await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ group_id: groupId, role: "admin" }] }));
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [
+    { id: secondId, name: "Draft", status: "draft", group_id: groupId, submission_deadline: null, voting_deadline: null,
+      results_publish_at: null, groups: { id: groupId, name: "Baking club" }, competition_participants: [] },
+  ] }));
+  await page.goto("/competitions");
+  await expect(page.getByTitle("Member view", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Open now" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Being prepared" })).toHaveCount(0);
+  await expect(page.getByText("Create new competitions from the group page.")).toHaveCount(0);
+  // Back in admin view, the same group's draft is listed again, without a reload.
+  await page.getByTitle("Member view", { exact: true }).click();
+  await page.getByRole("button", { name: "Back to admin view" }).click();
+  await expect(page.getByRole("heading", { name: "Being prepared" })).toBeVisible();
+});
+
 test("a competition's breadcrumb leads back to its group", async ({ page }) => {
   await configure(page, true);
   await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [{

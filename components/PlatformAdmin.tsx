@@ -125,7 +125,7 @@ export function PlatformAdminMenu() {
       <summary aria-label={label} title={label}
         className="flex min-h-12 min-w-12 cursor-pointer list-none items-center justify-center gap-2 rounded-full px-3 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
         <Icon name={memberView ? "view" : "admin"} className="size-5 text-indigo-700" />
-        <span className="hidden text-sm font-semibold sm:inline">{label}</span>
+        <span className="hidden text-sm font-semibold lg:inline">{label}</span>
       </summary>
       <nav aria-label={t("Platform administration")} className="absolute top-full right-0 z-40 mt-2 w-56 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl">
         {memberView ? (
