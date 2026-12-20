@@ -32,6 +32,25 @@
   --color-slate-900: #171a2b;
 }
 
+/* Topic banners: a light tint behind line drawings in a deeper shade. */
+:root {
+  --t-photography-bg: #e8edff; --t-photography: #2e4fe0;
+  --t-baking-bg: #fff0d9; --t-baking: #b86e00;
+  --t-music-bg: #efeaff; --t-music: #6a46f0;
+  --t-code-bg: #dcf4ea; --t-code: #13805b;
+  --t-crafts-bg: #ffe6e4; --t-crafts: #d2332f;
+  --t-other-bg: #fff4d6; --t-other: #b07a00;
+}
+
+html[data-theme="dark"] {
+  --t-photography-bg: #1e2652; --t-photography: #9fb0ff;
+  --t-baking-bg: #3a2c14; --t-baking: #ffc766;
+  --t-music-bg: #2a2154; --t-music: #b9a6ff;
+  --t-code-bg: #133a2c; --t-code: #6be0b3;
+  --t-crafts-bg: #44201f; --t-crafts: #ff8a86;
+  --t-other-bg: #3a3018; --t-other: #f4c64e;
+}
+
 @layer base {
   html {
     color-scheme: light;
@@ -784,5 +803,47 @@ html[data-theme="dark"] input.vote-score-range {
 
   .demo-mode .toast-region {
     bottom: calc(8.75rem + env(safe-area-inset-bottom));
+  }
+}
+
+/* A banner fills the card's top edge: the margins cancel the card padding. */
+.app-card > .card-banner {
+  margin: -1rem -1rem 0;
+}
+
+.topic-banner {
+  position: relative;
+  height: 4.75rem;
+  overflow: hidden;
+}
+
+.topic-banner svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.6;
+}
+
+.topic-banner[data-topic="photography"] { background: var(--t-photography-bg); color: var(--t-photography); }
+.topic-banner[data-topic="baking"] { background: var(--t-baking-bg); color: var(--t-baking); }
+.topic-banner[data-topic="music"] { background: var(--t-music-bg); color: var(--t-music); }
+.topic-banner[data-topic="code"] { background: var(--t-code-bg); color: var(--t-code); }
+.topic-banner[data-topic="crafts"] { background: var(--t-crafts-bg); color: var(--t-crafts); }
+.topic-banner[data-topic="other"] { background: var(--t-other-bg); color: var(--t-other); }
+
+@media (min-width: 640px) {
+  .topic-banner {
+    height: 5.75rem;
+  }
+
+  .app-card > .card-banner {
+    margin: -1.5rem -1.5rem 0;
+  }
+}
+
+@media (max-width: 639px) {
+  .app-card > .card-banner {
+    margin: -1.125rem -1.125rem 0;
   }
 }

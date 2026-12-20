@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { StatusBadge } from "@/components/CompetitionStatus";
+import TopicBanner from "@/components/TopicBanner";
 import type { CompetitionRoleName } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
 
@@ -13,6 +14,8 @@ export type CardCompetition = {
   status: string;
   submission_deadline: string | null;
   voting_deadline: string | null;
+  /** Picks the illustrated banner; missing or unknown shows "other". */
+  topic?: string | null;
   // Row-level security returns only the signed-in user's own role row.
   competition_participants?: { role: CompetitionRoleName }[] | null;
 };
@@ -203,7 +206,8 @@ export function CompetitionCard({ competition, progress, now, group, action, chi
   const href = `/competition/${encodeURIComponent(competition.id)}`;
   const role = competition.competition_participants?.[0]?.role;
   return (
-    <li className={`space-y-2 rounded border p-4 ${action ? "border-indigo-200 bg-indigo-50" : "border-slate-200"}`}>
+    <li className={`space-y-2 overflow-hidden rounded-xl border p-4 ${action ? "border-indigo-200 bg-indigo-50" : "border-slate-200"}`}>
+      <TopicBanner topic={competition.topic} className="-mx-4 -mt-4 mb-3" />
       <div className="flex flex-wrap items-start justify-between gap-x-3">
         <div className="min-w-0 flex-[1_1_10rem]">
           <Link className="inline-flex min-h-11 items-center font-semibold break-words underline" href={href}>

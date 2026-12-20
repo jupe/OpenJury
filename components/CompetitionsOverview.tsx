@@ -69,7 +69,7 @@ export function CompetitionsOverview() {
           client.rpc(name).abortSignal(controller.signal).then((result) => result, () => ({ data: null, error: null }));
         const [listed, roles, todo, totals] = await Promise.all([
           client.from("competitions")
-            .select("id,name,status,group_id,submission_deadline,voting_deadline,groups(id,name),competition_participants(role)")
+            .select("id,name,status,topic,group_id,submission_deadline,voting_deadline,groups(id,name),competition_participants(role)")
             // A stable order with open competitions first (voting, submission,
             // then the rest); the page sorts each section itself.
             .order("status", { ascending: false })

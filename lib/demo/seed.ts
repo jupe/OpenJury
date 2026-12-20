@@ -1,5 +1,6 @@
 import { registerSampleObject, type Actor, type DemoDatabase } from "@/lib/demo/client";
 import { alex, kai, pat, personas, robin, sam, type Persona } from "@/lib/demo/personas";
+import type { Topic } from "@/lib/topics";
 
 /*
  * Fictional starting data. Everything after the accounts goes through the
@@ -36,7 +37,7 @@ export async function seedDemo(database: DemoDatabase) {
     [northside, sam.id, robin.id, kai.id, riverside],
   );
 
-  async function competition(name: string, eventType: "live" | "remote", deadlines: [string | null, string | null], categories: [string, number][], allowParticipantVoting = false) {
+  async function competition(name: string, topic: Topic, eventType: "live" | "remote", deadlines: [string | null, string | null], categories: [string, number][], allowParticipantVoting = false) {
     return call<string>(alex, "save_draft_competition", {
       p_competition_id: null,
       p_group_id: northside,
@@ -46,6 +47,7 @@ export async function seedDemo(database: DemoDatabase) {
       p_voting_deadline: deadlines[1],
       p_categories: categories.map(([category, maxScore]) => ({ name: category, max_score: maxScore })),
       p_allow_participant_voting: allowParticipantVoting,
+      p_topic: topic,
     });
   }
 
@@ -88,7 +90,7 @@ export async function seedDemo(database: DemoDatabase) {
   }
 
   // Results published: shows the final leaderboard and category winners.
-  const photo = await competition("Winter Photo Walk", "remote", [null, null], [["Composition", 5], ["Mood", 5]]);
+  const photo = await competition("Winter Photo Walk", "photography", "remote", [null, null], [["Composition", 5], ["Mood", 5]]);
   await call(alex, "transition_competition", { p_competition_id: photo, p_target_status: "submission" });
   for (const persona of [sam, robin, kai]) await call(persona, "join_competition", { p_competition_id: photo, p_role: "participant" });
   await call(alex, "join_competition", { p_competition_id: photo, p_role: "audience" });
@@ -101,7 +103,7 @@ export async function seedDemo(database: DemoDatabase) {
   await call(alex, "publish_competition_results", { p_competition_id: photo });
 
   // Voting open: Alex is an audience member; Robin is a participant who has already voted.
-  const bakeoff = await competition("Spring Bake-off", "live", [null, inDays(5)], [["Presentation", 5], ["Taste", 5]], true);
+  const bakeoff = await competition("Spring Bake-off", "baking", "live", [null, inDays(5)], [["Presentation", 5], ["Taste", 5]], true);
   await call(alex, "transition_competition", { p_competition_id: bakeoff, p_target_status: "submission" });
   for (const persona of [sam, kai, robin]) await call(persona, "join_competition", { p_competition_id: bakeoff, p_role: "participant" });
   await call(alex, "join_competition", { p_competition_id: bakeoff, p_role: "audience" });
@@ -112,12 +114,12 @@ export async function seedDemo(database: DemoDatabase) {
   await vote(robin, bakeoff, [[4, 5], [5, 3]]);
 
   // Submissions open: Sam has an entry, Robin joined without one yet.
-  const garden = await competition("Summer Garden Show", "remote", [inDays(7), inDays(14)], [["Colour", 5], ["Creativity", 5], ["Care", 3]]);
+  const garden = await competition("Summer Garden Show", "photography", "remote", [inDays(7), inDays(14)], [["Colour", 5], ["Creativity", 5], ["Care", 3]]);
   await call(alex, "transition_competition", { p_competition_id: garden, p_target_status: "submission" });
   await call(sam, "join_competition", { p_competition_id: garden, p_role: "participant" });
   await call(robin, "join_competition", { p_competition_id: garden, p_role: "participant" });
   await submit(sam, garden, "Flower-filled balcony", ["flower-balcony.jpg"]);
 
   // Draft: only admins see it until submissions open.
-  await competition("Autumn Karaoke Night", "live", [inDays(20), inDays(21)], [["Vocals", 5], ["Stage presence", 5]]);
+  await competition("Autumn Karaoke Night", "music", "live", [inDays(20), inDays(21)], [["Vocals", 5], ["Stage presence", 5]]);
 }

@@ -8,6 +8,7 @@ import Button from "@/components/Button";
 import Card from "@/components/Card";
 import IconButton, { IconLink } from "@/components/IconButton";
 import { CompetitionCard, type Progress } from "@/components/CompetitionCard";
+import { topicLabels, topicOf, topics, type Topic } from "@/lib/topics";
 import type { CompetitionRoleName } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
 import { useEffectiveGroupRole } from "@/components/PlatformAdmin";
@@ -24,6 +25,7 @@ type Competition = {
   allow_participant_voting: boolean;
   event_type: "live" | "remote";
   status: string;
+  topic?: string | null;
   submission_deadline: string | null;
   voting_deadline: string | null;
   results_publish_at: string | null;
@@ -56,6 +58,7 @@ type CompetitionDraft = {
   resultsPublishAt: string;
   maxSubmissionImages: number;
   submissionType: "photo" | "text";
+  topic: Topic;
   categories: CategoryDraft[];
 };
 
@@ -72,6 +75,7 @@ function emptyDraft(): CompetitionDraft {
     resultsPublishAt: "",
     maxSubmissionImages: 5,
     submissionType: "photo",
+    topic: "other",
     categories: [{ name: "", max_score: 5 }],
   };
 }
@@ -173,7 +177,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
             .abortSignal(controller.signal)
             .maybeSingle(),
           client.from("competitions")
-            .select("id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,event_type,status,submission_deadline,voting_deadline,results_publish_at,competition_participants(role)")
+            .select("id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,event_type,status,topic,submission_deadline,voting_deadline,results_publish_at,competition_participants(role)")
             .eq("group_id", groupId)
             .order("name")
             .abortSignal(controller.signal),
@@ -260,6 +264,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
         eventType: template.event_type,
         maxSubmissionImages: template.max_submission_images ?? 5,
         submissionType: template.submission_type ?? "photo",
+        topic: topicOf(template.topic),
         categories: (data || []).length
           ? (data || []).map((category) => ({
               name: category.name,
@@ -313,6 +318,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
         resultsPublishAt: toLocalInput(competition.results_publish_at),
         maxSubmissionImages: competition.max_submission_images ?? 5,
         submissionType: competition.submission_type ?? "photo",
+        topic: topicOf(competition.topic),
         categories: (data || []).map((category) => ({
           name: category.name,
           max_score: category.max_score,
@@ -365,6 +371,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
         p_results_publish_at: toTimestamp(draft.resultsPublishAt),
         p_max_submission_images: draft.maxSubmissionImages,
         p_submission_type: draft.submissionType,
+        p_topic: draft.topic,
         p_categories: draft.categories.map((category) => ({
           name: category.name.trim(),
           max_score: category.max_score,
@@ -513,6 +520,12 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
             <label className="block">{t("Competition name")}
               <input required maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
             </label>
+            <div>
+              <SetupLabel label="Topic" htmlFor="competition-topic" help="Chooses the illustration on the competition's card and page." />
+              <select id="competition-topic" value={draft.topic} onChange={(event) => setDraft({ ...draft, topic: topicOf(event.target.value) })} className="mt-1 block w-full rounded border border-slate-300 p-2">
+                {topics.map((topic) => <option key={topic} value={topic}>{t(topicLabels[topic])}</option>)}
+              </select>
+            </div>
             <div>
               <SetupLabel label="Description (optional)" htmlFor="competition-description" help="Tell members what the competition is about, such as the theme, location, or what to submit. You can update the description and rules later." />
               <textarea id="competition-description" maxLength={10000} rows={3} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
