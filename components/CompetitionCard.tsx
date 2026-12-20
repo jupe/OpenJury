@@ -56,42 +56,34 @@ export function useNow() {
   return now;
 }
 
-const roleBadges: Record<CompetitionRoleName, { tip: string; className: string; icon: string }> = {
+const roleBadges: Record<CompetitionRoleName, { label: string; tip: string; className: string; icon: string }> = {
   participant: {
+    label: "Participant",
     tip: "You are a participant: you submit an entry",
-    className: "border-indigo-200 bg-indigo-50 text-indigo-700",
+    className: "bg-indigo-50 text-indigo-700",
     icon: "M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16v4ZM13.5 6.5l4 4",
   },
   audience: {
+    label: "Audience",
     tip: "You are in the audience: you score the entries",
-    className: "border-amber-200 bg-amber-50 text-amber-700",
+    className: "bg-amber-50 text-amber-700",
     icon: "m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8L12 3Z",
   },
 };
 
-/** The signed-in user's own role in a competition, as an icon with a tooltip shown on hover, tap or focus. */
+/**
+ * The signed-in user's own role in a competition, as a text label. It is not
+ * a control, so it must not look like one: no round outline, no focus stop.
+ */
 function RoleBadge({ role }: { role: CompetitionRoleName }) {
   const { t } = useLocale();
   const badge = roleBadges[role];
   return (
-    // The tooltip positions against the surrounding badge row, so it stays inside the card.
-    <span className="group inline-flex">
-      <span
-        role="img"
-        tabIndex={0}
-        aria-label={t(badge.tip)}
-        className={`flex h-7 w-7 cursor-help items-center justify-center rounded-full border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${badge.className}`}
-      >
-        <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
-          <path d={badge.icon} />
-        </svg>
-      </span>
-      <span
-        aria-hidden
-        className="pointer-events-none absolute top-full right-0 z-20 mt-1.5 w-max max-w-56 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
-      >
-        {t(badge.tip)}
-      </span>
+    <span title={t(badge.tip)} className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold ${badge.className}`}>
+      <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+        <path d={badge.icon} />
+      </svg>
+      {t(badge.label)}
     </span>
   );
 }
@@ -223,7 +215,7 @@ export function CompetitionCard({ competition, progress, now, group, action, chi
             </Link>
           )}
         </div>
-        <p className="relative ml-auto flex min-h-11 shrink-0 items-center gap-2 text-sm text-slate-600">
+        <p className="ml-auto flex min-h-11 max-w-full flex-wrap items-center justify-end gap-2 text-sm text-slate-600">
           {role && <RoleBadge role={role} />}
           <StatusBadge status={competition.status} />
         </p>

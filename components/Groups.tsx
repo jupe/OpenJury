@@ -248,8 +248,9 @@ export function GroupList() {
                         {overview && <GroupStats overview={overview} />}
                       </div>
                       {effectiveGroupRole(overview?.my_role, memberView) === "admin" && (
-                        <span role="img" aria-label={t("You are an admin")} title={t("You are an admin")} className="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700">
-                          <Icon name="admin" />
+                        <span title={t("You are an admin")} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">
+                          <Icon name="admin" className="size-3.5" />
+                          {t("Admin")}
                         </span>
                       )}
                     </div>

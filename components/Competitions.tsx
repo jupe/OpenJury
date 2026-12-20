@@ -582,10 +582,12 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
                       categories: draft.categories.map((item, itemIndex) => itemIndex === index ? { ...item, max_score: Number(event.target.value) } : item),
                     })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
                   </label>
-                  <IconButton icon="remove" tone="danger" aria-label={t("Remove category")} disabled={draft.categories.length === 1} onClick={() => setDraft({
-                    ...draft,
-                    categories: draft.categories.filter((_, itemIndex) => itemIndex !== index),
-                  })} />
+                  {draft.categories.length > 1 ? (
+                    <IconButton icon="remove" tone="danger" aria-label={t("Remove category")} onClick={() => setDraft({
+                      ...draft,
+                      categories: draft.categories.filter((_, itemIndex) => itemIndex !== index),
+                    })} />
+                  ) : <span aria-hidden className="size-12 shrink-0" />}
                 </div>
               ))}
             </fieldset>

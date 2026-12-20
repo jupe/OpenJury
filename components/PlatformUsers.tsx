@@ -123,9 +123,9 @@ export default function PlatformUsers() {
                   {(user.username || usernameFromEmail(user.email)) && !demo && <IconButton icon="key"
                     aria-label={t("Set a new password for {name}", { name: user.display_name || accountLabel(user.email) })}
                     onClick={() => setResetting(user)} />}
-                  <IconButton icon="remove" tone="danger" disabled={demo}
+                  {!demo && <IconButton icon="remove" tone="danger"
                     aria-label={t("Delete account for {name}", { name: user.display_name || accountLabel(user.email) || t("Unnamed account") })}
-                    onClick={() => setSelected(user)} />
+                    onClick={() => setSelected(user)} />}
                   </div>
                 </td>
               </tr>
