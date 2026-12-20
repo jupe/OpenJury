@@ -2593,12 +2593,14 @@ test("the competition page leads with the member's next step, and voting moves t
   const lookId = "55555555-5555-4555-8555-555555555555";
   let status = "submission";
   let role: string | null = "participant";
+  let submissionDeadline: string | null = null;
+  let failSaves = false;
   await configure(page, true);
   await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
     json: [{
       id: competitionId, group_id: groupId, name: "Harbour lights", status, rules: "One photo each.",
       description: "Photograph the harbour after dark.\n".repeat(30),
-      submission_deadline: null, voting_deadline: null,
+      submission_deadline: submissionDeadline, voting_deadline: null,
       competition_participants: role ? [{ role }] : [],
     }],
   }));
@@ -2610,7 +2612,9 @@ test("the competition page leads with the member's next step, and voting moves t
     json: [7, 8, 9].map((entry_number) => ({ entry_number, media_keys: [], submission_text: `Entry text ${entry_number}` })),
   }));
   await page.route(`${supabaseURL}/rest/v1/rpc/get_my_ballot`, (route) => route.fulfill({ json: [] }));
-  await page.route(`${supabaseURL}/rest/v1/rpc/save_ballot`, (route) => route.fulfill({ status: 204 }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/save_ballot`, (route) => failSaves
+    ? route.fulfill({ status: 500, json: { message: "Save failed" } })
+    : route.fulfill({ status: 204 }));
 
   // The competition's name heads the page; a missing entry is the next step.
   await page.goto(`/competition/${competitionId}`);
@@ -2634,6 +2638,12 @@ test("the competition page leads with the member's next step, and voting moves t
   await expect(step).toContainText("Choose how you take part to join.");
   await expect(step.getByRole("link", { name: "Take part" })).toHaveAttribute("href", "#take-part");
   await expect(page.locator("#take-part")).toBeVisible();
+
+  // Joining stays open after the submission deadline, so the step still offers it.
+  submissionDeadline = new Date(Date.now() - 3_600_000).toISOString();
+  await page.reload();
+  await expect(step.getByRole("link", { name: "Take part" })).toBeVisible();
+  submissionDeadline = null;
 
   // While voting, rules and scoring fold away and the step counts votes.
   status = "voting";
@@ -2665,6 +2675,14 @@ test("the competition page leads with the member's next step, and voting moves t
   await expect(step).toContainText("1 of 3 entries voted.");
   await expect(step.getByRole("link", { name: "Continue voting" })).toBeAttached();
   await expect(entry(8).getByText("Not voted yet", { exact: true })).toBeVisible();
+
+  // A vote that fails to save stays in view and keeps focus nearby.
+  failSaves = true;
+  await entry(8).getByRole("group", { name: /^Look / }).getByRole("button", { name: "1 of 3 points" }).click();
+  await entry(8).getByRole("group", { name: /^Mood / }).getByRole("button", { name: "1 of 3 points" }).click();
+  await expect(page.getByRole("status")).toContainText("Couldn't save your vote for Entry 8");
+  await expect(entry(9).getByRole("heading", { name: "Entry 9" })).not.toBeFocused();
+  await expect(entry(8).getByRole("heading", { name: "Entry 8" })).toBeInViewport();
 });
 
 test("admins discard private review data after membership is revoked", async ({ page }) => {

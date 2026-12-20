@@ -419,8 +419,9 @@ function memberNextStep({ status, role, submissionOpen, votingOpen, canVote, has
   total: number;
 }): NextStep | null {
   if (status === "submission") {
-    if (!submissionOpen) return { message: "Entries are closed. Voting starts soon." };
+    // Joining stays open for the whole submission phase, even after its deadline.
     if (!role) return { message: "Choose how you take part to join.", href: "#take-part", action: "Take part" };
+    if (!submissionOpen) return { message: "Entries are closed. Voting starts soon." };
     if (role === "audience") return { message: "You vote once entries close. Entries stay anonymous while you vote." };
     if (!hasEntry) return { message: "Your entry is still missing.", href: "#your-entry", action: "Submit your entry" };
     return { message: "Your entry is in. You can edit it until entries close." };
@@ -465,9 +466,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const dismissToast = useCallback(() => setToast(null), []);
   // Slider moves are saved after a short pause; saves for one entry run in order.
   const pendingBallots = useRef(new Map<number, { timer: number; save: () => void }>());
-  // The pending move to the next unscored entry, and the scores it rechecks.
-  const advanceTimer = useRef<number | undefined>(undefined);
+  // The entry whose first complete ballot, once saved, moves on to the next
+  // unscored entry; and the latest scores, which that move checks again.
+  const advanceFrom = useRef<number | null>(null);
   const latestScores = useRef<Record<number, Record<string, string>>>({});
+  const mounted = useRef(true);
   const ballotQueue = useRef(new Map<number, Promise<void>>());
   const [publishedResults, setPublishedResults] = useState<PublishedResult[]>([]);
   const [publishedCategoryResults, setPublishedCategoryResults] = useState<PublishedCategoryResult[]>([]);
@@ -803,7 +806,27 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       root.style.removeProperty("--site-header-height");
     };
   }, [ballotShown]);
-  useEffect(() => () => window.clearTimeout(advanceTimer.current), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  /** Moves view and keyboard focus to the first unscored entry after this one. */
+  function advanceAfter(entryNumber: number) {
+    const unscored = (entry: number) => categories.some((category) => (latestScores.current[entry]?.[category.id] || "0") === "0");
+    const from = blindEntries.findIndex((item) => item.entry_number === entryNumber);
+    const next = blindEntries.slice(from + 1).find((entry) => unscored(entry.entry_number));
+    const heading = next && document.getElementById(`entry-${next.entry_number}-heading`);
+    if (!heading) return;
+    // Clear of the sticky header and progress bar at their current heights.
+    const covered = (document.querySelector(".site-header")?.getBoundingClientRect().height ?? 0)
+      + (document.querySelector("[data-testid=ballot-progress]")?.getBoundingClientRect().height ?? 0) + 16;
+    heading.focus({ preventScroll: true });
+    window.scrollTo({
+      top: (heading.closest("li") ?? heading).getBoundingClientRect().top + window.scrollY - covered,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }
 
   // Leaving the page saves any score change still waiting for its pause.
   useEffect(() => {
@@ -845,6 +868,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           loaded.current = { ...loaded.current, ballots: { ...loaded.current.ballots, [entryNumber]: scores } };
         }
         setToast({ id: Date.now(), text: t("Vote recorded · Entry {number}", { number: entryNumber }), tone: "success" });
+        // Only a saved vote moves on, and only while the screen still shows it.
+        if (mounted.current && advanceFrom.current === entryNumber && sameScores(latestScores.current[entryNumber] ?? {}, scores)) {
+          advanceFrom.current = null;
+          advanceAfter(entryNumber);
+        }
       } catch {
         setToast({ id: Date.now(), text: t("Couldn't save your vote for Entry {number}. Select a score to try again.", { number: entryNumber }), tone: "error" });
       }
@@ -860,25 +888,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     };
     const wasIncomplete = categories.some((category) => ballotScore(entryNumber, category) === "0");
     setBallotScores((current) => ({ ...current, [entryNumber]: scores }));
-    // Scoring the last category of an entry moves on to the next unscored one.
-    // Any later edit cancels the move; when it runs, both entries are checked again.
-    window.clearTimeout(advanceTimer.current);
-    if (wasIncomplete && !Object.values(scores).some((score) => Number(score) < 1)) {
-      const unscored = (entry: number) => categories.some((category) => (latestScores.current[entry]?.[category.id] || "0") === "0");
-      const from = blindEntries.findIndex((item) => item.entry_number === entryNumber);
-      advanceTimer.current = window.setTimeout(() => {
-        if (unscored(entryNumber)) return;
-        const next = blindEntries.slice(from + 1).find((entry) => unscored(entry.entry_number));
-        const heading = next && document.getElementById(`entry-${next.entry_number}-heading`);
-        if (!heading) return;
-        // Focus follows the view, so keyboard users continue in the entry now shown.
-        heading.focus({ preventScroll: true });
-        heading.closest("li")?.scrollIntoView({
-          behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-          block: "start",
-        });
-      }, 450);
-    }
+    // Completing an entry's ballot moves on to the next unscored entry once
+    // the vote is saved. Editing another entry or emptying this one cancels it.
+    const complete = !Object.values(scores).some((score) => Number(score) < 1);
+    if (wasIncomplete && complete) advanceFrom.current = entryNumber;
+    else if (advanceFrom.current !== entryNumber || !complete) advanceFrom.current = null;
     const pending = pendingBallots.current;
     window.clearTimeout(pending.get(entryNumber)?.timer);
     pending.delete(entryNumber);
@@ -1112,7 +1126,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                 const incomplete = categories.some((category) => ballotScore(entry.entry_number, category) === "0");
                 const helpId = `ballot-help-${entry.entry_number}`;
                 return (
-                  <li key={entry.entry_number} id={`entry-${entry.entry_number}`} className="scroll-mt-32 space-y-3 sm:scroll-mt-40">
+                  <li key={entry.entry_number} id={`entry-${entry.entry_number}`} className="space-y-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 id={`entry-${entry.entry_number}-heading`} tabIndex={-1} className="font-semibold">{t("Entry {number}", { number: entry.entry_number })}</h2>
                       {/* One short state per entry; the ballot's instructions are above. */}
