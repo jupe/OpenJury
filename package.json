@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.10",
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
     "@supabase/supabase-js": "^2.117.2",
     "next": "16.4.1",
     "nodemailer": "^10.1.4",

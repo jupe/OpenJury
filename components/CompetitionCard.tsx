@@ -119,7 +119,7 @@ function ProgressMeter({ label, done, total }: { label: string; done: number; to
   return (
     <span className="flex min-w-0 flex-[1_1_9rem] flex-col gap-1">
       <span className="tabular-nums">{label}</span>
-      <progress aria-label={label} value={done} max={Math.max(total, 1)} className="h-1.5 w-full accent-emerald-600" />
+      <progress aria-label={label} value={done} max={Math.max(total, 1)} className="h-1.5 w-full [--progress-fill:var(--color-emerald-600)]" />
     </span>
   );
 }

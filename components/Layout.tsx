@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ConnectionBanner, ConnectionDot } from "@/components/ConnectionStatus";
 import MobileNavigation, { DesktopSections } from "@/components/MobileNavigation";
+import Rosette from "@/components/Rosette";
 import { LocalizedText, useLocale } from "@/lib/i18n";
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -13,11 +14,11 @@ export default function Layout({ children }: { children: ReactNode }) {
       <a href="#main-content" className="sr-only focus:not-sr-only focus:absolute focus:z-10 focus:rounded-xl focus:bg-white focus:p-4">
         <LocalizedText message="Skip to content" />
       </a>
-      <header className="site-header border-b border-slate-200 bg-white">
+      <header className="site-header border-b border-slate-200">
         <nav aria-label={t("Main navigation")} className="site-nav mx-auto flex max-w-5xl items-center justify-between gap-3">
           <Link href="/" className="flex min-h-12 items-center gap-2 text-xl font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4">
-            <span aria-hidden="true" className="brand-mark flex h-9 w-9 items-center justify-center rounded-xl text-sm">OJ</span>
-            <span>OpenJury</span>
+            <Rosette className="brand-mark">OJ</Rosette>
+            <span className="brand-name">OpenJury</span>
           </Link>
           <DesktopSections />
           <div className="flex items-center gap-2">
