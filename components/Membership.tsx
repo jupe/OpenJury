@@ -368,7 +368,7 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
   // Joined members, join requests, and invitations each get a counted heading row.
   const sectionHeading = (label: string) => (
     <tr className="border-b border-slate-200">
-      <th scope="colgroup" colSpan={3} className="pt-3 pb-1 text-sm font-semibold text-slate-700">{label}</th>
+      <th scope="rowgroup" colSpan={3} className="pt-3 pb-1 text-sm font-semibold text-slate-700">{label}</th>
     </tr>
   );
   const inviteUrl = (token: string) => `${window.location.origin}/invite/${token}`;

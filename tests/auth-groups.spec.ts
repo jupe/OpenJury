@@ -3449,7 +3449,7 @@ test("invite links can be shared and show when they expire", async ({ page }) =>
   await expect(page.getByText("kim@example.com · waiting for them to accept")).toBeVisible();
   await expect(page.getByText("new@example.com · waiting to sign in")).toBeVisible();
   // Joined members come first, then invitations, each under a counted heading.
-  await expect(page.getByRole("columnheader", { name: /^(Joined|Wants to join|Invited) \(\d+\)$/ }))
+  await expect(page.getByRole("rowheader", { name: /^(Joined|Wants to join|Invited) \(\d+\)$/ }))
     .toHaveText(["Joined (2)", "Invited (2)"]);
   // Adding existing accounts directly is for platform admins only.
   await expect(page.getByRole("heading", { name: "Add an existing account" })).toHaveCount(0);
@@ -3579,7 +3579,7 @@ test("group admins create limited or approval links, see their use, and decide o
   await expect(page.getByText(/Joined via a link created .*no longer active/)).toBeVisible();
   await expect(page.getByText("Wants to join").first()).toBeVisible();
   // Requests waiting on an admin come right after the joined members.
-  await expect(page.getByRole("columnheader", { name: /^(Joined|Wants to join|Invited) \(\d+\)$/ }))
+  await expect(page.getByRole("rowheader", { name: /^(Joined|Wants to join|Invited) \(\d+\)$/ }))
     .toHaveText(["Joined (2)", "Wants to join (1)"]);
   await page.getByRole("button", { name: "Approve Robin Park" }).click();
   await expect(page.getByRole("button", { name: "Approve Robin Park" })).toHaveCount(0);
