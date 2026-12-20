@@ -56,6 +56,19 @@ const MEDIA_TYPES = new Map([
   ["image/heic", "heic"],
   ["image/heif", "heif"],
 ]);
+const EXTENSION_TYPES: Record<string, string> = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic", heif: "image/heif",
+};
+
+/**
+ * The file's image type. Some Android pickers and camera apps hand over
+ * photos with no type (or a generic one), so the file name decides then.
+ */
+function mediaType(file: File) {
+  if (MEDIA_TYPES.has(file.type)) return file.type;
+  if (file.type && file.type !== "application/octet-stream") return file.type;
+  return EXTENSION_TYPES[file.name.split(".").pop()?.toLowerCase() ?? ""] ?? file.type;
+}
 
 type Competition = {
   id: string;
@@ -700,7 +713,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       if (!append) setNewFiles([]);
       return;
     }
-    if (selected.some((file) => !MEDIA_TYPES.has(file.type) || file.size < 1 || file.size > MAX_MEDIA_SIZE)) {
+    if (selected.some((file) => !MEDIA_TYPES.has(mediaType(file)) || file.size < 1 || file.size > MAX_MEDIA_SIZE)) {
       setError(t("Choose JPEG, PNG, WebP, HEIC, or HEIF images no larger than 10 MB each."));
       if (!append) setNewFiles([]);
       return;
@@ -763,14 +776,17 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       entryId = savedEntryId;
 
       for (const file of newFiles) {
-        const extension = MEDIA_TYPES.get(file.type);
+        const type = mediaType(file);
+        const extension = MEDIA_TYPES.get(type);
         if (!extension) throw new Error(t("Choose a supported image type."));
         const key = `${competitionId}/${savedEntryId}/${crypto.randomUUID()}.${extension}`;
         const { error: uploadError } = await client.storage
           .from("competition-submissions")
-          .upload(key, file, {
+          // Storage reads the type from the file itself (sent as a form part),
+          // so a file that came without one gets it set here.
+          .upload(key, file.type === type ? file : new File([file], file.name, { type }), {
             cacheControl: "0",
-            contentType: file.type,
+            contentType: type,
             upsert: false,
           });
         if (uploadError) throw uploadError;
@@ -1073,10 +1089,14 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                   <IconButton icon="addImage" aria-label={t("Add images")} onClick={() => fileInput.current?.click()} />
                   <p className="ml-2 text-xs text-slate-500">{t("JPEG, PNG, WebP, HEIC, or HEIF · up to {count} images, 10 MB each", { count: maxSubmissionImages })}</p>
                 </div>
+                {/* image/* rather than a list of types: Android only opens its
+                    photo picker (the gallery) for image/*. With a list it shows
+                    a generic chooser of camera, camcorder and files instead.
+                    The types are checked on selection. */}
                 <input
                   ref={fileInput}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                  accept="image/*"
                   multiple
                   aria-label={t("Add images")}
                   onChange={(event) => {
@@ -1088,7 +1108,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                 <input
                   ref={captureInput}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                  accept="image/*"
                   capture="environment"
                   aria-label={t("Take a photo")}
                   onChange={(event) => {

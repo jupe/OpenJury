@@ -764,6 +764,7 @@ test("phone image upload, uncropped preview and removal work @mobile", async ({ 
   await page.setViewportSize({ width: 320, height: 568 });
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
   const saves: Array<{ p_title: string; p_media_keys: string[] }> = [];
+  const uploadTypes: string[] = [];
   const deletions: string[][] = [];
   await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
     json: [{ id: secondId, group_id: groupId, name: "Phone photos", max_submission_images: 2, status: "submission", submission_deadline: null, voting_deadline: null, competition_participants: [{ role: "participant" }] }],
@@ -774,7 +775,10 @@ test("phone image upload, uncropped preview and removal work @mobile", async ({ 
     return route.fulfill({ json: groupId });
   });
   await page.route(`${supabaseURL}/storage/v1/object/**`, (route) => {
-    if (route.request().method() === "POST") return route.fulfill({ json: { Key: "uploaded.png" } });
+    if (route.request().method() === "POST") {
+      uploadTypes.push(/Content-Type: (\S+)/i.exec(route.request().postDataBuffer()?.toString("latin1") ?? "")?.[1] ?? "");
+      return route.fulfill({ json: { Key: "uploaded.png" } });
+    }
     if (route.request().method() === "DELETE") {
       deletions.push(route.request().postDataJSON().prefixes);
       return route.fulfill({ json: [] });
@@ -785,13 +789,28 @@ test("phone image upload, uncropped preview and removal work @mobile", async ({ 
   await page.getByRole("textbox", { name: "Entry title" }).fill("My phone photo");
   await expect(page.getByRole("button", { name: "Take a photo" })).toBeVisible();
   const cameraInput = page.locator('input[type="file"][capture="environment"]');
-  await expect(cameraInput).toHaveAttribute("accept", "image/jpeg,image/png,image/webp,image/heic,image/heif");
+  // image/* lets Android open its photo picker (gallery) and the camera
+  // directly; a list of types brought up a generic chooser on Samsung phones.
+  await expect(cameraInput).toHaveAttribute("accept", "image/*");
+  await expect(page.locator('input[type="file"][multiple]')).toHaveAttribute("accept", "image/*");
+  // Types are still checked on selection.
+  await cameraInput.setInputFiles({ name: "animation.gif", mimeType: "image/gif", buffer: png });
+  await expect(page.locator("form").filter({ has: page.getByRole("textbox", { name: "Entry title" }) })
+    .getByRole("alert")).toContainText("Choose JPEG, PNG, WebP, HEIC, or HEIF images");
   await cameraInput.setInputFiles({ name: "phone.png", mimeType: "image/png", buffer: png });
   await expect(page.getByText("1 new image selected.")).toBeVisible();
   const pendingPreview = page.getByRole("img", { name: "Your submission image 1", exact: true });
   await expect(pendingPreview).toBeVisible();
   await expect.poll(() => pendingPreview.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBe(1);
-  await page.locator('input[type="file"][multiple]').setInputFiles({ name: "phone.heic", mimeType: "image/heic", buffer: png });
+  // Some Android pickers hand over photos without a type: the name decides.
+  await page.locator('input[type="file"][multiple]').evaluate((element, bytes) => {
+    const input = element as HTMLInputElement;
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(bytes)], "phone.HEIC", { type: "" }));
+    input.files = transfer.files;
+    if (input.files[0].type !== "") throw new Error("Expected an untyped photo");
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, Array.from(png));
   await expect(page.getByText("2 new images selected.")).toBeVisible();
   await expect(page.getByText("JPEG, PNG, WebP, HEIC, or HEIF · up to 2 images, 10 MB each")).toBeVisible();
   await page.locator('input[type="file"][multiple]').setInputFiles({ name: "extra.png", mimeType: "image/png", buffer: png });
@@ -814,6 +833,7 @@ test("phone image upload, uncropped preview and removal work @mobile", async ({ 
   expect(saves[1].p_title).toBe("My phone photo");
   expect(saves[1].p_media_keys).toHaveLength(1);
   expect(saves[1].p_media_keys[0]).toMatch(/\.heic$/);
+  expect(uploadTypes).toEqual(["image/heic"]);
   const preview = page.getByRole("img", { name: "Your submission image 1", exact: true });
   await preview.scrollIntoViewIfNeeded();
   await expect(preview).toBeVisible();
