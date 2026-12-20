@@ -448,7 +448,8 @@ html[data-theme="dark"] .category-winner {
 }
 
 .app-card > h2,
-.app-card > div:first-child > h2 {
+.app-card > div:first-child > h2,
+.app-card .card-title {
   font-size: 1.2rem;
   font-weight: 700;
 }
@@ -806,9 +807,11 @@ html[data-theme="dark"] input.vote-score-range {
   }
 }
 
-/* A banner fills the card's top edge: the margins cancel the card padding. */
+/* A banner fills the card's top edge: the margins cancel the card padding.
+   The bottom margin keeps the card's space-y-4 gap, which Tailwind 4 puts on
+   the preceding child's bottom margin. */
 .app-card > .card-banner {
-  margin: -1rem -1rem 0;
+  margin: -1rem -1rem 1rem;
 }
 
 .topic-banner {
@@ -838,12 +841,12 @@ html[data-theme="dark"] input.vote-score-range {
   }
 
   .app-card > .card-banner {
-    margin: -1.5rem -1.5rem 0;
+    margin: -1.5rem -1.5rem 1rem;
   }
 }
 
 @media (max-width: 639px) {
   .app-card > .card-banner {
-    margin: -1.125rem -1.125rem 0;
+    margin: -1.125rem -1.125rem 1rem;
   }
 }

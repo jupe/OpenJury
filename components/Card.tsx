@@ -17,7 +17,7 @@ export default function Card({
   /** Omit for a title-only card. */
   children?: ReactNode;
 }) {
-  const heading = <h2 className="text-xl font-semibold tracking-tight">{title}</h2>;
+  const heading = <h2 className="card-title text-xl font-semibold tracking-tight">{title}</h2>;
   return (
     <section id={id} className={`app-card min-w-0 scroll-mt-24 space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6 ${banner ? "overflow-hidden" : ""}`}>
       {banner && <div className="card-banner">{banner}</div>}
