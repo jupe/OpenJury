@@ -1,8 +1,12 @@
 import { createECDH, ECDH } from "node:crypto";
-import webPush from "web-push";
+import { generateVAPIDKeys, sendNotification } from "web-push";
 import { createClient } from "@supabase/supabase-js";
 
-export const pushSender = webPush;
+/**
+ * The web-push calls the app uses. web-push 4 is an ES module with named
+ * exports only, so this plain object is what tests replace sendNotification on.
+ */
+export const pushSender = { sendNotification, generateVAPIDKeys };
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type PushSubscription = { endpoint: string; keys: { p256dh: string; auth: string } };
 
