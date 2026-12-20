@@ -1,5 +1,6 @@
 "use client";
 
+import EmptyState from "@/components/EmptyState";
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "@/components/AuthBoundary";
@@ -150,7 +151,7 @@ export function HomeOverview() {
           // Without the lookup, an empty list would wrongly say nothing is waiting.
           <p role="status">{t("Your next steps could not be loaded. Open a competition to see what it needs.")}</p>
         ) : (
-          <p>{t("Nothing is waiting for you right now.")}</p>
+          <EmptyState icon="ribbon" tint="other"><p>{t("Nothing is waiting for you right now.")}</p></EmptyState>
         )}
       </Card>
     </>

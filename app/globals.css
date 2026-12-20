@@ -850,3 +850,18 @@ html[data-theme="dark"] input.vote-score-range {
     margin: -1.125rem -1.125rem 1rem;
   }
 }
+
+/* Empty states: a small tinted tile with a line drawing beside the message. */
+.empty-state-art {
+  display: grid;
+  width: 4rem;
+  height: 4rem;
+  flex: none;
+  place-items: center;
+  border-radius: 1.25rem;
+}
+
+.empty-state-art svg {
+  width: 2.25rem;
+  height: 2.25rem;
+}

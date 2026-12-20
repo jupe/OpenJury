@@ -1,5 +1,6 @@
 "use client";
 
+import EmptyState from "@/components/EmptyState";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthBoundary";
@@ -151,7 +152,9 @@ export function CompetitionsOverview() {
       {waiting.length > 0 && <Card title={t("Waiting for you")}>{list(waiting, true)}</Card>}
       <Card title={t("Open now")}>
         {openNow.length ? list(openNow) : (
-          <p>{t(waiting.length ? "Nothing else is open right now." : "No competitions are open right now.")}</p>
+          <EmptyState icon="trophy" tint="code">
+            <p>{t(waiting.length ? "Nothing else is open right now." : "No competitions are open right now.")}</p>
+          </EmptyState>
         )}
       </Card>
       {preparing.length > 0 && <Card title={t("Being prepared")}>{list(preparing)}</Card>}
@@ -163,7 +166,9 @@ export function CompetitionsOverview() {
       )}
       <Card title={t("Finished")}>
         {recent.length ? list(recent) : (
-          <p>{t("No results were published in the last {days} days.", { days: RECENT_DAYS })}</p>
+          <EmptyState icon="ribbon" tint="baking">
+            <p>{t("No results were published in the last {days} days.", { days: RECENT_DAYS })}</p>
+          </EmptyState>
         )}
         {history.length > 0 && (showHistory ? (
           <section aria-label={t("History")} className="space-y-3 border-t border-slate-200 pt-4">

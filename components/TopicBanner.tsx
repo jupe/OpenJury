@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { topicOf, type Topic } from "@/lib/topics";
 
 /* Hand-drawn line icons on a 48 × 48 grid, stroked in the banner's colour. */
-const icons = {
+export const icons = {
   camera: <><rect x="5" y="14" width="38" height="26" rx="5" /><path d="M16 14l3-5h10l3 5" /><circle cx="24" cy="27" r="7.5" /><circle cx="36.5" cy="19.5" r="1.2" /></>,
   frame: <><rect x="7" y="9" width="34" height="30" rx="3" /><path d="M11 34l9-10 7 7 4-4 6 7" /><circle cx="30" cy="18" r="3" /></>,
   sparkle: <path d="M24 6v36M8.4 15l31.2 18M8.4 33l31.2-18M20 9l4 4 4-4M20 39l4-4 4 4" />,
@@ -20,9 +20,11 @@ const icons = {
   star: <path d="M24 6l5.3 11 12 1.7-8.7 8.5 2 12L24 33.5 13.4 39.2l2-12-8.7-8.5 12-1.7z" />,
   ribbon: <><circle cx="24" cy="18" r="11" /><circle cx="24" cy="18" r="5" /><path d="M17 27l-4 16 6-3 4 5 1-14M31 27l4 16-6-3-4 5-1-14" /></>,
   confetti: <path d="M8 12l5 3M20 6l-1 6M34 8l-3 5M40 20l-6 1M12 30l4-4M26 22l4 4M18 40l3-5M36 36l-5-2M30 44l1-5" />,
+  trophy: <><path d="M15 7h18v10a9 9 0 0 1-18 0z" /><path d="M15 10H8v3a7 7 0 0 0 7 7M33 10h7v3a7 7 0 0 1-7 7" /><path d="M24 26v8M17 41h14M19 41l1.5-7h7l1.5 7" /></>,
+  people: <><circle cx="18" cy="16" r="6" /><path d="M6 40c0-7 5-12 12-12s12 5 12 12" /><circle cx="33" cy="18" r="5" /><path d="M31 28c6 0 11 4 11 11" /></>,
 } satisfies Record<string, ReactNode>;
 
-type Icon = keyof typeof icons;
+export type Icon = keyof typeof icons;
 
 /** Each topic's icons, repeated left to right across the strip. */
 const sets: Record<Topic, Icon[]> = {

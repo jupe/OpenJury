@@ -1,5 +1,6 @@
 "use client";
 
+import EmptyState from "@/components/EmptyState";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -260,7 +261,11 @@ export function GroupList() {
             })}
           </tbody>
         </table>
-      ) : <p>{t("You do not belong to any groups yet. Open an invite link from a group admin, or create a group with +.")}</p>}
+      ) : (
+        <EmptyState icon="people" tint="photography">
+          <p>{t("You do not belong to any groups yet. Open an invite link from a group admin, or create a group with +.")}</p>
+        </EmptyState>
+      )}
       {createdId && <p role="status">{t("Group created.")} <Link className="underline" href={`/group/${createdId}`}>{t("Open group")}</Link></p>}
       <dialog ref={dialog} aria-labelledby="new-group-title" onClose={() => setCreateError("")} className="app-dialog m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl p-5 shadow-xl">
         <form onSubmit={createGroup} className="space-y-4" aria-busy={creating}>
