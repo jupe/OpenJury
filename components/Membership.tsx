@@ -810,11 +810,12 @@ function AddExistingMember({ groupId, onAdded }: { groupId: string; onAdded: () 
   return (
     <div className="space-y-2 border-t border-slate-200 pt-4">
       <h3 className="font-semibold text-slate-900">{t("Add an existing account")}</h3>
-      <form onSubmit={find} aria-busy={pending} className="flex items-center gap-1">
+      {/* Phones make submit buttons full width, so the button wraps below the field there. */}
+      <form onSubmit={find} aria-busy={pending} className="flex flex-wrap items-center gap-2">
         <input type="text" autoCapitalize="none" spellCheck={false} maxLength={320} aria-label={t("Username or email")}
           aria-describedby="add-existing-hint" placeholder={t("@username or email")} value={query} disabled={pending}
           onChange={(event) => { setQuery(event.target.value); setFound(undefined); setAdded(""); }}
-          className="block min-h-12 min-w-0 flex-1 rounded border border-slate-300 p-2" />
+          className="block min-h-12 min-w-0 flex-[1_1_12rem] rounded border border-slate-300 p-2" />
         <Button type="submit" variant="secondary" disabled={pending || !query.trim()}>{t("Find")}</Button>
       </form>
       <p id="add-existing-hint" className="text-xs text-slate-500">{t("Platform admin: enter an exact username or email. They join right away, without an invitation.")}</p>
