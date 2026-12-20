@@ -412,6 +412,13 @@ every status. Realtime broadcasts carry no row data, only a "something changed"
 signal on the group topic, so members refetch and row-level security leaves the
 draft out.
 
+Migration `48_my_competition_results.sql` adds `get_my_competition_results()`:
+for each published competition in the caller's groups, the best rank of the
+caller's own non-disqualified entries. It returns no entry count, because a
+deleted account removes its result rows without renumbering the rest. Cards
+use it for "You placed 2nd". Disqualified entries and groups the caller has
+left return nothing; anonymous callers are refused.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is

@@ -7,6 +7,9 @@ import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
 import TopicBanner from "@/components/TopicBanner";
+import { useNow } from "@/components/CompetitionCard";
+import { relativeTime } from "@/lib/relativeTime";
+import { placeMessage } from "@/lib/placing";
 import ThemeSelect from "@/components/ThemeSelect";
 import { topicOf, type Topic } from "@/lib/topics";
 import Breadcrumbs, { type Crumb } from "@/components/Breadcrumbs";
@@ -398,6 +401,32 @@ function MediaGallery({
         <ImageLightbox images={shown} label={label} start={Math.min(openAt, shown.length - 1)} onClose={() => setOpenAt(null)} />
       )}
     </div>
+  );
+}
+
+/**
+ * A deadline as members read it: "Voting closes in 5 days" with the exact
+ * time beside it, or when it closed once it has passed. An admin can close a
+ * phase before its deadline; `closed` then says so without the stale date.
+ * Updates every minute.
+ */
+function Deadline({ at, upcoming, passed, closed, closedEarly }: { at: string; upcoming: string; passed: string; closed: boolean; closedEarly: string }) {
+  const { t, locale, formatDateTime } = useLocale();
+  const now = useNow();
+  const until = Date.parse(at) - now;
+  const exact = formatDateTime(at);
+  if (closed && until > 0) return <p>{t(closedEarly)}</p>;
+  return (
+    <p>
+      <time dateTime={at} title={exact}>
+        {until > 0 ? (
+          <>
+            <span className="font-semibold text-slate-900">{t(upcoming, { when: relativeTime(locale, until) })}</span>
+            <span className="text-slate-500"> · {exact}</span>
+          </>
+        ) : t(passed, { date: exact })}
+      </time>
+    </p>
   );
 }
 
@@ -909,6 +938,10 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     .filter((result) => !result.is_disqualified && result.rank >= 1 && result.rank <= 3)
     .sort((a, b) => a.rank - b.rank)
     .slice(0, 3);
+  // The member's own best placed entry, as the first thing in the results.
+  const ranked = publishedResults.filter((result) => !result.is_disqualified);
+  const mine = ranked.filter((result) => result.creator_id === session.user.id).sort((a, b) => a.rank - b.rank)[0];
+  const myPlace = mine ? { rank: mine.rank, title: mine.title, ...placeMessage(mine.rank, locale) } : null;
   // The cover shows the first winner that has a photo; text entries have none.
   const winnerCover = podium.find((result) => result.rank === 1 && (result.media_keys?.length ?? 0) > 0);
 
@@ -950,8 +983,8 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       >
         {(competition.submission_deadline || competition.voting_deadline) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            {competition.submission_deadline && <p>{t("Submissions close {date}", { date: formatDateTime(competition.submission_deadline) })}</p>}
-            {competition.voting_deadline && <p>{t("Voting closes {date}", { date: formatDateTime(competition.voting_deadline) })}</p>}
+            {competition.submission_deadline && <Deadline at={competition.submission_deadline} upcoming="Submissions close {when}" passed="Submissions closed {date}" closedEarly="Submissions closed" closed={!["draft", "submission"].includes(competition.status)} />}
+            {competition.voting_deadline && <Deadline at={competition.voting_deadline} upcoming="Voting closes {when}" passed="Voting closed {date}" closedEarly="Voting closed" closed={["review_pending", "results_published"].includes(competition.status)} />}
           </div>
         )}
         {/* The task comes before the description and rules, however long they are. */}
@@ -1246,6 +1279,15 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       )}
       {competition.status === "results_published" && (
         <Card title={t("Published results")}>
+          {myPlace && (
+            <p className="flex items-center gap-3 rounded-xl bg-amber-50 p-3 font-semibold text-slate-900" data-testid="my-result">
+              {myPlace.rank <= 3 && <span aria-hidden="true"><PlaceRosette place={myPlace.rank as PodiumPlace} className="h-10 w-8" /></span>}
+              <span>
+                {t(myPlace.message, myPlace.values)}
+                <span className="block text-sm font-normal text-slate-600">{myPlace.title}</span>
+              </span>
+            </p>
+          )}
           {winnerCover?.media_keys?.[0] && (
             <WinnerCover client={client} mediaKey={winnerCover.media_keys[0]} title={winnerCover.title} />
           )}

@@ -2499,6 +2499,65 @@ test("admins pick a competition theme, and its card shows the theme banner @mobi
   await expectPhoneLayout(page);
 });
 
+test("members see their own place first, on results and on cards, and deadlines read as time left @mobile", async ({ page }) => {
+  const competitionId = "55555555-5555-4555-8555-555555555552";
+  let status = "results_published";
+  const inFiveDays = new Date(Date.now() + 5 * 24 * 3_600_000 + 60_000).toISOString();
+  const yesterday = new Date(Date.now() - 24 * 3_600_000).toISOString();
+  await mockRealtime(page);
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: competitionId, group_id: groupId, name: "Place bake-off", status,
+      submission_deadline: yesterday, voting_deadline: inFiveDays, competition_participants: [{ role: "participant" }],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/categories**`, (route) => route.fulfill({ json: [] }));
+  for (const rpc of ["get_my_submission", "get_blind_voting_entries", "get_my_ballot", "get_published_competition_category_results", "get_group_competition_progress"]) {
+    await page.route(`${supabaseURL}/rest/v1/rpc/${rpc}`, (route) => route.fulfill({ json: [] }));
+  }
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_published_competition_results`, (route) => route.fulfill({
+    json: [
+      { rank: 1, score: 9, vote_count: 2, title: "Apple pie", creator_id: "someone-else", creator_name: "Sam Lee", is_disqualified: false, media_keys: [] },
+      { rank: 2, score: 7, vote_count: 2, title: "Rye bread", creator_id: userId, creator_name: "Me", is_disqualified: false, media_keys: [] },
+      { rank: 3, score: null, vote_count: 0, title: "Copied cake", creator_id: "copier", creator_name: "Pat", is_disqualified: true, media_keys: [] },
+    ],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_competition_results`, (route) => route.fulfill({
+    json: [{ competition_id: competitionId, rank: 2 }],
+  }));
+
+  await page.goto(`/competition/${competitionId}`);
+  const mine = page.getByTestId("my-result");
+  await expect(mine).toContainText("You placed 2nd");
+  await expect(mine).toContainText("Rye bread");
+  // The rosette is decoration beside the words.
+  await expect(mine.getByRole("img")).toHaveCount(0);
+  // A passed deadline shows its date. Results are out though voting was
+  // scheduled to run 5 more days: the early close shows no stale "closes in".
+  await expect(page.getByText(/^Submissions closed /)).toBeVisible();
+  await expect(page.getByText("Voting closes in 5 days")).toHaveCount(0);
+  await expect(page.getByText("Voting closed", { exact: true })).toBeVisible();
+  await expectPhoneLayout(page);
+
+  // The group page's card says where the member placed.
+  await page.goto(`/group/${groupId}`);
+  const card = page.locator("#competitions").getByRole("listitem").filter({ hasText: "Place bake-off" });
+  await expect(card.getByTestId("my-result")).toContainText("You placed 2nd");
+  await expect(card.getByTestId("my-result").getByRole("img")).toHaveCount(0);
+
+  // Until results are out, cards show no place.
+  status = "voting";
+  await page.reload();
+  await expect(card).toBeVisible();
+  await expect(card.getByTestId("my-result")).toHaveCount(0);
+
+  // While voting is open, its deadline reads as time left, with the exact time.
+  await page.goto(`/competition/${competitionId}`);
+  await expect(page.getByText("Voting closes in 5 days")).toBeVisible();
+  await expect(page.locator("main time").filter({ hasText: "Voting closes" })).toHaveAttribute("datetime", inFiveDays);
+});
+
 test("published results lead with the winning photo and a top 3 podium that shares tied places @mobile", async ({ page }) => {
   const competitionId = "55555555-5555-4555-8555-555555555551";
   await mockRealtime(page);
