@@ -32,7 +32,8 @@
   --color-slate-900: #171a2b;
 }
 
-/* Topic banners: a light tint behind line drawings in a deeper shade. */
+/* Theme banners: a light tint behind line drawings in a deeper shade.
+   Winter and Christmas turn it around, light drawings on a deep ground. */
 :root {
   --t-photography-bg: #e8edff; --t-photography: #2e4fe0;
   --t-baking-bg: #fff0d9; --t-baking: #b86e00;
@@ -40,6 +41,11 @@
   --t-code-bg: #dcf4ea; --t-code: #13805b;
   --t-crafts-bg: #ffe6e4; --t-crafts: #d2332f;
   --t-other-bg: #fff4d6; --t-other: #b07a00;
+  --t-spring-bg: #e4f5dc; --t-spring: #3f8a2a;
+  --t-summer-bg: #dcf2fb; --t-summer: #0b7fa6;
+  --t-autumn-bg: #fde3d0; --t-autumn: #b5501a;
+  --t-winter-bg: #2b3a67; --t-winter: #e3ecff;
+  --t-christmas-bg: #a82630; --t-christmas: #ffd98a;
 }
 
 html[data-theme="dark"] {
@@ -49,6 +55,11 @@ html[data-theme="dark"] {
   --t-code-bg: #133a2c; --t-code: #6be0b3;
   --t-crafts-bg: #44201f; --t-crafts: #ff8a86;
   --t-other-bg: #3a3018; --t-other: #f4c64e;
+  --t-spring-bg: #1d3519; --t-spring: #9ad97f;
+  --t-summer-bg: #12313d; --t-summer: #7fd3f0;
+  --t-autumn-bg: #3d2415; --t-autumn: #ffa36b;
+  --t-winter-bg: #1b2647; --t-winter: #cfe0ff;
+  --t-christmas-bg: #4a1418; --t-christmas: #ffc94d;
 }
 
 @layer base {
@@ -828,12 +839,22 @@ html[data-theme="dark"] input.vote-score-range {
   opacity: 0.6;
 }
 
+.topic-banner.theme-preview {
+  height: 3.5rem;
+  border-radius: 0.75rem;
+}
+
 .topic-banner[data-topic="photography"] { background: var(--t-photography-bg); color: var(--t-photography); }
 .topic-banner[data-topic="baking"] { background: var(--t-baking-bg); color: var(--t-baking); }
 .topic-banner[data-topic="music"] { background: var(--t-music-bg); color: var(--t-music); }
 .topic-banner[data-topic="code"] { background: var(--t-code-bg); color: var(--t-code); }
 .topic-banner[data-topic="crafts"] { background: var(--t-crafts-bg); color: var(--t-crafts); }
 .topic-banner[data-topic="other"] { background: var(--t-other-bg); color: var(--t-other); }
+.topic-banner[data-topic="spring"] { background: var(--t-spring-bg); color: var(--t-spring); }
+.topic-banner[data-topic="summer"] { background: var(--t-summer-bg); color: var(--t-summer); }
+.topic-banner[data-topic="autumn"] { background: var(--t-autumn-bg); color: var(--t-autumn); }
+.topic-banner[data-topic="winter"] { background: var(--t-winter-bg); color: var(--t-winter); }
+.topic-banner[data-topic="christmas"] { background: var(--t-christmas-bg); color: var(--t-christmas); }
 
 @media (min-width: 640px) {
   .topic-banner {

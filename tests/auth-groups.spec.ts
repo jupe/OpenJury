@@ -2078,7 +2078,7 @@ test("admins edit competition details after opening; members read plain text det
   await configure(page, true);
   const competitionId = "33333333-3333-4333-8333-333333333333";
   const competition = {
-    id: competitionId, group_id: groupId, name: "Autumn bake-off", max_submission_images: 5,
+    id: competitionId, group_id: groupId, name: "Autumn bake-off", max_submission_images: 5, topic: "baking",
     description: "Original description" as string | null, rules: null as string | null,
     status: "submission", submission_deadline: null, voting_deadline: null,
     groups: { name: "Baking club" },
@@ -2095,7 +2095,7 @@ test("admins edit competition details after opening; members read plain text det
     const body = route.request().postDataJSON();
     saves.push(body);
     if (failSave) return route.fulfill({ status: 400, json: { message: "Please try again" } });
-    Object.assign(competition, { name: body.p_name, description: body.p_description, rules: body.p_rules, max_submission_images: body.p_max_submission_images });
+    Object.assign(competition, { name: body.p_name, description: body.p_description, rules: body.p_rules, max_submission_images: body.p_max_submission_images, topic: body.p_topic });
     return route.fulfill({ json: null });
   });
   await page.goto(`/competition/${competitionId}/admin`);
@@ -2125,6 +2125,10 @@ test("admins edit competition details after opening; members read plain text det
   await page.getByLabel("Description (optional)").fill("  Share your best bakes.\nEveryone is welcome.  ");
   await page.getByLabel("Rules (optional)").fill("<b>No identifying marks.</b>\nOne entry per person.");
   await page.getByLabel("Maximum photos per entry").fill("8");
+  // The theme stays changeable after opening; the preview follows the pick.
+  await expect(page.getByLabel("Competition theme")).toHaveValue("baking");
+  await page.getByLabel("Competition theme").selectOption("christmas");
+  await expect(page.locator(".theme-preview")).toHaveAttribute("data-topic", "christmas");
   await page.getByRole("button", { name: "Save details" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("Unable to save competition details: Please try again");
   await expect(page.getByLabel("Competition name")).toHaveValue("  Winter bake-off  ");
@@ -2138,6 +2142,7 @@ test("admins edit competition details after opening; members read plain text det
     p_description: "Share your best bakes.\nEveryone is welcome.",
     p_rules: "<b>No identifying marks.</b>\nOne entry per person.",
     p_max_submission_images: 8,
+    p_topic: "christmas",
   });
   await expect(page.getByText("Status: Open for entries")).toBeVisible();
   await expectPhoneLayout(page);
@@ -2145,6 +2150,7 @@ test("admins edit competition details after opening; members read plain text det
   await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: "member" }] }));
   await page.goto(`/competition/${competitionId}`);
   await expect(page.getByRole("heading", { name: "Description", exact: true })).toBeVisible();
+  await expect(page.locator(".topic-banner")).toHaveAttribute("data-topic", "christmas");
   await expect(page.getByRole("heading", { name: "Scoring categories", exact: true })).toBeVisible();
   await expect(page.getByText("Creativity (4 points)")).toBeVisible();
   await expect(page.getByText("Share your best bakes. Everyone is welcome.")).toBeVisible();
@@ -2348,7 +2354,7 @@ test("competition admins can create a text-entry draft", async ({ page }) => {
   });
 });
 
-test("admins pick a competition topic, and its card shows the topic banner @mobile", async ({ page }) => {
+test("admins pick a competition theme, and its card shows the theme banner @mobile", async ({ page }) => {
   await configure(page, true);
   const competitions: Array<Record<string, unknown>> = [];
   let saved: Record<string, unknown> | undefined;
@@ -2372,24 +2378,25 @@ test("admins pick a competition topic, and its card shows the topic banner @mobi
 
   await page.goto(`/group/${groupId}`);
   await page.getByRole("button", { name: "New competition" }).click();
-  await expect(page.getByRole("combobox", { name: "Topic" })).toHaveValue("other");
+  await expect(page.getByRole("combobox", { name: "Competition theme" })).toHaveValue("other");
   await page.getByLabel("Competition name").fill("Spring bake-off");
-  await page.getByRole("combobox", { name: "Topic" }).selectOption("baking");
+  await page.getByRole("combobox", { name: "Competition theme" }).selectOption("winter");
+  await expect(page.locator("dialog .theme-preview")).toHaveAttribute("data-topic", "winter");
   await page.getByLabel("Category name").fill("Taste");
   await page.getByRole("button", { name: "Create competition" }).click();
   await expect(page.getByRole("link", { name: "Spring bake-off", exact: true })).toBeVisible();
-  expect(saved).toMatchObject({ p_name: "Spring bake-off", p_topic: "baking" });
+  expect(saved).toMatchObject({ p_name: "Spring bake-off", p_topic: "winter" });
 
-  // The banner is decoration: drawn for the topic, hidden from screen readers.
+  // The banner is decoration: drawn for the theme, hidden from screen readers.
   const card = page.locator("#competitions").getByRole("listitem").filter({ hasText: "Spring bake-off" });
   const banner = card.locator(".topic-banner");
-  await expect(banner).toHaveAttribute("data-topic", "baking");
+  await expect(banner).toHaveAttribute("data-topic", "winter");
   await expect(banner).toHaveAttribute("aria-hidden", "true");
   await expect(banner).toBeVisible();
 
-  // Editing the draft starts from its saved topic.
+  // Editing the draft starts from its saved theme.
   await card.getByRole("button", { name: /Edit/ }).click();
-  await expect(page.getByRole("combobox", { name: "Topic" })).toHaveValue("baking");
+  await expect(page.getByRole("combobox", { name: "Competition theme" })).toHaveValue("winter");
   await page.getByRole("button", { name: "Cancel" }).click();
 
   await page.setViewportSize({ width: 320, height: 568 });

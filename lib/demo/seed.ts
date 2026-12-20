@@ -90,7 +90,7 @@ export async function seedDemo(database: DemoDatabase) {
   }
 
   // Results published: shows the final leaderboard and category winners.
-  const photo = await competition("Winter Photo Walk", "photography", "remote", [null, null], [["Composition", 5], ["Mood", 5]]);
+  const photo = await competition("Winter Photo Walk", "winter", "remote", [null, null], [["Composition", 5], ["Mood", 5]]);
   await call(alex, "transition_competition", { p_competition_id: photo, p_target_status: "submission" });
   for (const persona of [sam, robin, kai]) await call(persona, "join_competition", { p_competition_id: photo, p_role: "participant" });
   await call(alex, "join_competition", { p_competition_id: photo, p_role: "audience" });
@@ -114,7 +114,7 @@ export async function seedDemo(database: DemoDatabase) {
   await vote(robin, bakeoff, [[4, 5], [5, 3]]);
 
   // Submissions open: Sam has an entry, Robin joined without one yet.
-  const garden = await competition("Summer Garden Show", "photography", "remote", [inDays(7), inDays(14)], [["Colour", 5], ["Creativity", 5], ["Care", 3]]);
+  const garden = await competition("Summer Garden Show", "summer", "remote", [inDays(7), inDays(14)], [["Colour", 5], ["Creativity", 5], ["Care", 3]]);
   await call(alex, "transition_competition", { p_competition_id: garden, p_target_status: "submission" });
   await call(sam, "join_competition", { p_competition_id: garden, p_role: "participant" });
   await call(robin, "join_competition", { p_competition_id: garden, p_role: "participant" });

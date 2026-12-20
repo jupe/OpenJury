@@ -7,6 +7,8 @@ import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
 import TopicBanner from "@/components/TopicBanner";
+import ThemeSelect from "@/components/ThemeSelect";
+import { topicOf, type Topic } from "@/lib/topics";
 import Breadcrumbs, { type Crumb } from "@/components/Breadcrumbs";
 import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
@@ -1152,7 +1154,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const [notificationsPending, setNotificationsPending] = useState(false);
   const [pushPending, setPushPending] = useState(false);
   const [sendingPush, setSendingPush] = useState(false);
-  const [detailsDraft, setDetailsDraft] = useState<{ name: string; description: string; rules: string; maxSubmissionImages: number } | null>(null);
+  const [detailsDraft, setDetailsDraft] = useState<{ name: string; description: string; rules: string; maxSubmissionImages: number; topic: Topic } | null>(null);
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<LocalizedError | null>(null);
   const [detailsMessage, setDetailsMessage] = useState("");
@@ -1176,7 +1178,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         const [submissionResult, competitionResult, attendeeResult, participationResult, roleResult, notificationResult, pushResult, categoryResult] = await Promise.all([
           client.rpc("get_admin_submissions", { p_competition_id: competitionId }),
           client.from("competitions")
-            .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,submission_deadline,voting_deadline,results_publish_at,groups(name)")
+            .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name)")
             .eq("id", competitionId).maybeSingle(),
           client.rpc("get_admin_competition_attendees", { p_competition_id: competitionId }),
           client.rpc("get_admin_competition_participation_progress", { p_competition_id: competitionId }),
@@ -1271,6 +1273,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         p_description: detailsDraft.description.trim() || null,
         p_rules: detailsDraft.rules.trim() || null,
         p_max_submission_images: detailsDraft.maxSubmissionImages,
+        p_topic: detailsDraft.topic,
       });
       if (saveError) throw saveError;
       setDetailsDraft(null);
@@ -1611,7 +1614,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
               />
             ) : !detailsDraft && (
               <IconButton icon="edit" aria-label={t("Edit competition details")} onClick={() => {
-                setDetailsDraft({ name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES });
+                setDetailsDraft({ name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES, topic: topicOf(competition.topic) });
                 setDetailsError(null);
                 setDetailsMessage("");
               }} />
@@ -1623,6 +1626,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                   <label className="block">{t("Competition name")}
                     <input required maxLength={100} value={detailsDraft.name} onChange={(event) => setDetailsDraft({ ...detailsDraft, name: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
                   </label>
+                  <ThemeSelect value={detailsDraft.topic} onChange={(topic) => setDetailsDraft({ ...detailsDraft, topic })} />
                   <label className="block">{t("Description (optional)")}
                     <textarea maxLength={10000} rows={3} value={detailsDraft.description} onChange={(event) => setDetailsDraft({ ...detailsDraft, description: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
                   </label>
