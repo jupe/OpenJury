@@ -47,7 +47,7 @@ async function checkLandingNavigation(page: Page) {
   await demoExpect(page).toHaveURL(/\/group\/[^/]+$/);
   await page.getByRole("link", { name: "Spring Bake-off", exact: true }).click();
   await demoExpect(page).toHaveURL(/\/competition\/[^/]+$/);
-  await demoExpect(page.getByRole("heading", { level: 1 })).toHaveText("Competition");
+  await demoExpect(page.getByRole("heading", { level: 1 })).toHaveText("Spring Bake-off");
   await demoExpect(page.getByRole("heading", { name: "Anonymous entries" })).toBeVisible();
   await page.getByRole("link", { name: "Manage competition" }).click();
   await demoExpect(page).toHaveURL(/\/competition\/[^/]+\/admin$/);

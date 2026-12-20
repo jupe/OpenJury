@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import { useAuth } from "@/components/AuthBoundary";
@@ -693,6 +693,7 @@ export function CompetitionRole({
   role,
   hasEntry,
   allowParticipantVoting = false,
+  inline = false,
   onChanged,
 }: {
   competitionId: string;
@@ -700,10 +701,13 @@ export function CompetitionRole({
   role: CompetitionRoleName | null;
   hasEntry: boolean;
   allowParticipantVoting?: boolean;
+  /** Inside the competition's own card: a chosen role takes one row, not a card. */
+  inline?: boolean;
   onChanged: () => void;
 }) {
   const { t } = useLocale();
   const { client } = useAuth();
+  const headingId = useId();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const beforeVoting = status === "draft" || status === "submission";
@@ -734,8 +738,28 @@ export function CompetitionRole({
     : null;
   const roleStyle = (name: CompetitionRoleName) => name === "participant" ? "bg-indigo-50 text-indigo-700" : "bg-amber-50 text-amber-700";
 
+  if (inline && role) {
+    return (
+      <section aria-labelledby={headingId} className="border-t border-slate-100 pt-4">
+        <h2 id={headingId} className="sr-only">{t("How you take part")}</h2>
+        <div className="flex items-center gap-3">
+          <span aria-hidden className={`flex size-10 shrink-0 items-center justify-center rounded-full ${roleStyle(role)}`}><Icon name={role} /></span>
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-slate-900">{t(role === "participant" ? "You are taking part as a participant." : "You are taking part as audience.")}</p>
+            <p className="text-sm">{t(summary(role))}</p>
+            {fixedReason && <p className="mt-1 text-sm text-slate-500">{t(fixedReason)}</p>}
+          </div>
+          {available.map((next) => (
+            <IconButton key={next} icon="swap" disabled={working} aria-label={t(next === "participant" ? "Switch to participant" : "Switch to audience")} onClick={() => void choose(next)} />
+          ))}
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </section>
+    );
+  }
+
   return (
-    <Card title={t(role ? "How you take part" : "Take part")}>
+    <Card id="take-part" title={t(role ? "How you take part" : "Take part")}>
       {role ? (
         <div className="flex items-center gap-3">
           <span aria-hidden className={`flex size-10 shrink-0 items-center justify-center rounded-full ${roleStyle(role)}`}><Icon name={role} /></span>

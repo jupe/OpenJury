@@ -2587,6 +2587,73 @@ test("a realtime reload keeps a partial ballot only while the same ballot stays 
   await expect(page.getByRole("button", { pressed: true })).toHaveCount(0);
 });
 
+test("the competition page leads with the member's next step, and voting moves to the next entry @mobile", async ({ page }) => {
+  const competitionId = "33333333-3333-4333-8333-333333333333";
+  const tasteId = "44444444-4444-4444-8444-444444444444";
+  const lookId = "55555555-5555-4555-8555-555555555555";
+  let status = "submission";
+  let role: string | null = "participant";
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: competitionId, group_id: groupId, name: "Harbour lights", status, rules: "One photo each.",
+      submission_deadline: null, voting_deadline: null,
+      competition_participants: role ? [{ role }] : [],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/categories**`, (route) => route.fulfill({
+    json: [{ id: lookId, name: "Look", max_score: 3 }, { id: tasteId, name: "Mood", max_score: 3 }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_blind_voting_entries`, (route) => route.fulfill({
+    json: [7, 8, 9].map((entry_number) => ({ entry_number, media_keys: [], submission_text: `Entry text ${entry_number}` })),
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_ballot`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/save_ballot`, (route) => route.fulfill({ status: 204 }));
+
+  // The competition's name heads the page; a missing entry is the next step.
+  await page.goto(`/competition/${competitionId}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Harbour lights");
+  const step = page.getByTestId("next-step");
+  await expect(step).toContainText("Your entry is still missing.");
+  await expect(step.getByRole("link", { name: "Submit your entry" })).toHaveAttribute("href", "#your-entry");
+  // A chosen role is one row in the competition's card, not a card of its own.
+  await expect(page.getByRole("heading", { name: "How you take part" })).toHaveCount(1);
+  await expect(page.locator("#take-part")).toHaveCount(0);
+  await expect(page.getByText("One photo each.")).toBeVisible();
+  await expectPhoneLayout(page);
+
+  // Without a role, the step points at choosing one.
+  role = null;
+  await page.reload();
+  await expect(step).toContainText("Choose how you take part to join.");
+  await expect(step.getByRole("link", { name: "Take part" })).toHaveAttribute("href", "#take-part");
+  await expect(page.locator("#take-part")).toBeVisible();
+
+  // While voting, rules and scoring fold away and the step counts votes.
+  status = "voting";
+  role = "audience";
+  await page.reload();
+  await expect(step).toContainText("0 of 3 entries voted.");
+  await expect(page.getByText("One photo each.")).toBeHidden();
+  await page.getByText("Rules and scoring").click();
+  await expect(page.getByText("One photo each.")).toBeVisible();
+  await step.getByRole("link", { name: "Start voting" }).click();
+  await expect(page.getByRole("heading", { name: "Anonymous entries" })).toBeInViewport();
+
+  // Scoring an entry's last category moves on to the next unscored entry.
+  const entry = (number: number) => page.locator(`#entry-${number}`);
+  await entry(7).getByRole("group", { name: /^Look / }).getByRole("button", { name: "2 of 3 points" }).click();
+  await entry(7).getByRole("group", { name: /^Mood / }).getByRole("button", { name: "3 of 3 points" }).click();
+  await expect(entry(7).getByText("Voted", { exact: true })).toBeVisible();
+  await expect(entry(8).getByRole("heading", { name: "Entry 8" })).toBeInViewport();
+  await expect(page.getByTestId("ballot-progress")).toContainText("1 of 3 entries voted");
+  await expect(page.getByTestId("ballot-progress")).toBeInViewport();
+  await expect(step).toContainText("1 of 3 entries voted.");
+  await expect(step.getByRole("link", { name: "Continue voting" })).toBeAttached();
+  await expect(entry(8).getByText("Not voted yet", { exact: true })).toBeVisible();
+});
+
 test("admins discard private review data after membership is revoked", async ({ page }) => {
   const competitionId = "66666666-6666-4666-8666-666666666666";
   let accessible = true;
@@ -2790,6 +2857,8 @@ test(`${votingRole} voting cards load a private ballot and save score revisions 
   await expect(page.getByRole("group", { name: "Presentation 3 of 3 points" })
     .getByRole("button", { name: "3 of 3 points" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Voted", { exact: true })).toBeVisible();
+  await expect(page.getByTestId("ballot-progress")).toContainText("1 of 1 entries voted");
+  await expect(page.getByTestId("next-step")).toHaveText("You have voted on every entry. You can change scores until voting closes.");
   await expectPhoneLayout(page);
   await taste.getByRole("button", { name: "4 of 5 points" }).click();
   await expect(page.getByRole("status")).toContainText("Vote recorded · Entry 7");
@@ -2838,16 +2907,14 @@ test(`adaptive vote points support a maximum of ${max} and autosave @mobile`, as
   });
   await page.goto(`/competition/${competitionId}`);
   await expect(page.getByText(categoryName, { exact: true })).toBeVisible();
-  await expect(page.getByText(finnish
-    ? "Ei tallennettu. Äänestä valitsemalla pistemäärä jokaiseen kategoriaan."
-    : "Not recorded. Select a score for every category to vote.")).toBeVisible();
+  await expect(page.getByText(finnish ? "Ei vielä äänestetty" : "Not voted yet", { exact: true })).toBeVisible();
   await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 1000));
   expect(saved).toHaveLength(0);
   await expectPhoneLayout(page);
 
   if (max <= 10) {
-    const group = page.getByRole("group");
+    const group = page.locator("#ballot").getByRole("group");
     await expect(group.getByRole("button")).toHaveCount(max);
     await expect(group.getByRole("button", { pressed: true })).toHaveCount(0);
     await expect(group).toContainText(finnish ? "Ei arvioitu" : "Not scored");
@@ -2882,7 +2949,7 @@ test(`adaptive vote points support a maximum of ${max} and autosave @mobile`, as
     expect(saved).toHaveLength(0);
     await page.keyboard.press("End");
   }
-  await expect(page.getByText(finnish ? "Muutoksia ei ole vielä tallennettu." : "Changes not saved yet.")).toBeVisible();
+  await expect(page.getByText(finnish ? "Ei vielä tallennettu" : "Not saved yet", { exact: true })).toBeVisible();
   await page.clock.fastForward(400);
   if (max === 11) {
     await expect(page.getByRole("status")).toContainText("Select a score to try again.");

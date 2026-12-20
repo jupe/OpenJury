@@ -488,6 +488,54 @@ html[data-theme="dark"] .category-winner {
   font-weight: 700;
 }
 
+/* A card that heads its page carries the page's only h1. */
+.app-card h1.card-title {
+  font-size: 1.6rem;
+  line-height: 1.2;
+}
+
+/* The member's one next step on a competition, under its title. */
+.next-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-radius: 0.875rem;
+  background: var(--color-indigo-50);
+  padding: 0.75rem 1rem;
+  color: var(--color-slate-900);
+  font-weight: 600;
+}
+
+html[data-theme="dark"] .next-step {
+  background: #1e2652;
+  color: #e3e8ff;
+}
+
+/* Voting progress stays in view below the sticky site header. */
+.ballot-progress {
+  position: sticky;
+  /* The site header is 57 px tall on phones and 81 px from 640 px up. */
+  top: 3.5625rem;
+  z-index: 10;
+  margin-inline: -0.5rem;
+  border-radius: 0.75rem;
+  background: rgb(255 255 255 / 94%);
+  padding: 0.5rem;
+  backdrop-filter: blur(12px);
+}
+
+@media (min-width: 640px) {
+  .ballot-progress {
+    top: 5.0625rem;
+  }
+}
+
+html[data-theme="dark"] .ballot-progress {
+  background: rgb(26 30 52 / 94%);
+}
+
 main h1 {
   font-weight: 800;
   letter-spacing: -0.02em;
