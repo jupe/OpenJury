@@ -165,7 +165,7 @@ function CompetitionSummary({ competition, progress, now }: { competition: CardC
   } else if (progress && competition.status === "results_published") {
     stats = (
       <span className="tabular-nums">
-        {entries(progress.submitted_count)} · {t("{count} voted", { count: progress.complete_ballot_count })}
+        {entries(progress.submitted_count)} · {t(progress.complete_ballot_count === 1 ? "1 voted" : "{count} voted", { count: progress.complete_ballot_count })}
       </span>
     );
   }

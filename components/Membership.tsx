@@ -545,7 +545,7 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
                 {link.expires_at && <p className="text-xs text-slate-500">{t("Works until {date}.", { date: formatDateTime(link.expires_at) })}</p>}
                 {(link.use_count !== undefined || link.requires_approval) && <p className="text-xs text-slate-500">
                   {link.max_uses ? t("{used} of {max} used", { used: link.use_count ?? 0, max: link.max_uses })
-                    : t("Used {count} times", { count: link.use_count ?? 0 })}
+                    : t(link.use_count === 1 ? "Used 1 time" : "Used {count} times", { count: link.use_count ?? 0 })}
                   {link.requires_approval && ` · ${t("Admin approval required")}`}
                 </p>}
                 <details>
@@ -632,7 +632,7 @@ export function PlatformGroups() {
               <tr key={group.id} className="border-b border-slate-100 last:border-0">
                 <td className="break-words py-1 pr-2">
                   <p className="font-semibold text-slate-900">{group.name}</p>
-                  <p className="text-sm">{t("{count} members", { count: group.member_count })} · {t("{count} admins", { count: group.admin_count })}{group.my_role === "admin" ? ` · ${t("You are an admin")}` : group.my_role ? ` · ${t("You are a member")}` : ""}</p>
+                  <p className="text-sm">{t(group.member_count === 1 ? "{count} member" : "{count} members", { count: group.member_count })} · {t(group.admin_count === 1 ? "{count} admin" : "{count} admins", { count: group.admin_count })}{group.my_role === "admin" ? ` · ${t("You are an admin")}` : group.my_role ? ` · ${t("You are a member")}` : ""}</p>
                   {group.created_at && (
                     <dl className="mt-2 space-y-1 text-sm">
                       {(group.creator_name || group.creator_email) && (
@@ -652,7 +652,7 @@ export function PlatformGroups() {
                   )}
                   {group.competition_count !== undefined && (
                     <div className="mt-2 text-sm">
-                      <p>{t("{count} competitions", { count: group.competition_count })}</p>
+                      <p>{t(group.competition_count === 1 ? "{count} competition" : "{count} competitions", { count: group.competition_count })}</p>
                       <ul aria-label={t("Competition states")} className="mt-1 flex flex-wrap gap-1">
                         {competitionStates.filter((state) => (group.competition_status_counts?.[state] ?? 0) > 0).map((state) => (
                           <li key={state} className="rounded bg-slate-100 px-2 py-1 text-xs">

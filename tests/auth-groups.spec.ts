@@ -787,19 +787,19 @@ test("phone image upload, uncropped preview and removal work @mobile", async ({ 
   const cameraInput = page.locator('input[type="file"][capture="environment"]');
   await expect(cameraInput).toHaveAttribute("accept", "image/jpeg,image/png,image/webp,image/heic,image/heif");
   await cameraInput.setInputFiles({ name: "phone.png", mimeType: "image/png", buffer: png });
-  await expect(page.getByText("1 new image(s) selected.")).toBeVisible();
+  await expect(page.getByText("1 new image selected.")).toBeVisible();
   const pendingPreview = page.getByRole("img", { name: "Your submission image 1", exact: true });
   await expect(pendingPreview).toBeVisible();
   await expect.poll(() => pendingPreview.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBe(1);
   await page.locator('input[type="file"][multiple]').setInputFiles({ name: "phone.heic", mimeType: "image/heic", buffer: png });
-  await expect(page.getByText("2 new image(s) selected.")).toBeVisible();
+  await expect(page.getByText("2 new images selected.")).toBeVisible();
   await expect(page.getByText("JPEG, PNG, WebP, HEIC, or HEIF · up to 2 images, 10 MB each")).toBeVisible();
   await page.locator('input[type="file"][multiple]').setInputFiles({ name: "extra.png", mimeType: "image/png", buffer: png });
   await expect(page.locator("form").filter({ has: page.getByRole("textbox", { name: "Entry title" }) })
     .getByRole("alert")).toContainText("An entry may contain up to 2 images.");
   await expect(page.getByRole("img", { name: "Your submission image 2", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Remove image 1" }).click();
-  await expect(page.getByText("1 new image(s) selected.")).toBeVisible();
+  await expect(page.getByText("1 new image selected.")).toBeVisible();
   await expect(page.getByRole("img", { name: "Your submission image 1", exact: true })).toBeVisible();
   await expectPhoneLayout(page);
   const saveSubmission = page.getByRole("button", { name: "Save submission" });
@@ -920,14 +920,14 @@ for (const failureStage of ["initial save", "upload", "final save"] as const) {
     await page.locator('input[type="file"][multiple]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
     await page.getByRole("button", { name: "Save submission" }).click();
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(`Unable to save submission: ${message}`);
-    await expect(page.getByText("1 new image(s) selected.")).toBeVisible();
+    await expect(page.getByText("1 new image selected.")).toBeVisible();
     expect(deletions).toEqual(failureStage === "final save" ? [[uploads[0]]] : []);
 
     fail = false;
     await page.getByRole("button", { name: "Save submission" }).click();
     await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
-    await expect(page.getByText("1 new image(s) selected.")).toHaveCount(0);
+    await expect(page.getByText("1 new image selected.")).toHaveCount(0);
   });
 }
 
@@ -2584,7 +2584,7 @@ test("published results lead with the winning photo and a top 3 podium that shar
       result(1, "Lemon tart", "Alex Baker", 9, false, ["entries/lemon-tart.png"]),
       result(1, "Apple pie", "Sam Lee", 9),
       result(3, "Rye bread", "Robin Park", 7.5),
-      result(4, "Scones", "Kai Moreno", 6),
+      { ...result(4, "Scones", "Kai Moreno", 6), vote_count: 1 },
       result(5, "Copied cake", "Pat Quinn", null, true),
     ],
   }));
@@ -2610,6 +2610,9 @@ test("published results lead with the winning photo and a top 3 podium that shar
   const list = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Rank 4: Scones" }) });
   await expect(list.getByRole("img", { name: /place$/ })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Rank 4: Scones" })).toBeVisible();
+  // Counts of one read in the singular.
+  await expect(list).toContainText("6 points · 1 complete ballot");
+  await expect(list).not.toContainText("1 complete ballots");
   await expectPhoneLayout(page);
 });
 
@@ -3040,12 +3043,12 @@ test(`${votingRole} voting cards load a private ballot and save score revisions 
   await expect(page.getByRole("group", { name: "Presentation 3 of 3 points" })
     .getByRole("button", { name: "3 of 3 points" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Voted", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("ballot-progress")).toContainText("1 of 1 entries voted");
+  await expect(page.getByTestId("ballot-progress")).toContainText("1 of 1 entry voted");
   await expect(page.getByTestId("next-step")).toHaveText("You have voted on every entry. You can change scores until voting closes.");
   await expectPhoneLayout(page);
   await taste.getByRole("button", { name: "4 of 5 points" }).click();
   // Revising a recorded vote keeps it counted while the change saves.
-  await expect(page.getByTestId("ballot-progress")).toContainText("1 of 1 entries voted");
+  await expect(page.getByTestId("ballot-progress")).toContainText("1 of 1 entry voted");
   await expect(page.getByTestId("next-step")).toHaveText("You have voted on every entry. You can change scores until voting closes.");
   await expect(page.getByRole("status")).toContainText("Vote recorded · Entry 7");
   expect(savedBallot).toEqual({
@@ -3356,7 +3359,7 @@ test("competition admins see all attendees, including non-submitters and former 
   const roster = page.getByRole("heading", { name: "Competition attendees" }).locator("..");
   await expect(roster.locator("dt")).toHaveText(["Joined", "Submitted", "Has voted"]);
   await expect(roster.locator("dd")).toHaveText(["2", "2", "1"]);
-  await expect(roster.getByLabel("Submission completion: 1 of 1 participants")).toBeVisible();
+  await expect(roster.getByLabel("Submission completion: 1 of 1 participant")).toBeVisible();
   await expect(roster.getByLabel("Complete ballots: 2 of 3 eligible voters")).toBeVisible();
   await expect(roster.getByRole("listitem")).toHaveCount(4);
   await expect(roster.getByRole("listitem").filter({ hasText: "Voter only" })).toContainText("Member · Audience · No submission · Has voted");
@@ -4372,7 +4375,7 @@ test("platform admins see every group in a table and can take one over @mobile",
   await expect(adminGroups.getByRole("columnheader", { name: "Group name" })).toBeVisible();
   await expect(adminGroups.getByRole("columnheader", { name: "Actions" })).toHaveCount(1);
   await expect(adminGroups.getByRole("row")).toHaveCount(4);
-  await expect(adminGroups.getByRole("row").filter({ hasText: "Baking club" })).toContainText("3 members · 1 admins · You are an admin");
+  await expect(adminGroups.getByRole("row").filter({ hasText: "Baking club" })).toContainText("3 members · 1 admin · You are an admin");
   await expect(adminGroups.getByRole("row").filter({ hasText: "Chess club" })).toContainText("5 members · 2 admins");
   await expect(adminGroups.getByRole("row").filter({ hasText: "Book club" })).toContainText("You are a member");
   await expect(adminGroups.getByRole("link", { name: "Open Baking club" })).toHaveAttribute("href", `/group/${groupId}`);

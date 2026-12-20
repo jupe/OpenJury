@@ -143,7 +143,7 @@ export function HomeOverview() {
             </ul>
             {waiting.length > WAITING_ON_HOME && (
               <Link href="/competitions" className="inline-flex min-h-11 items-center text-sm font-semibold text-indigo-700 underline">
-                {t("{count} more waiting for you", { count: waiting.length - WAITING_ON_HOME })}
+                {t(waiting.length - WAITING_ON_HOME === 1 ? "1 more waiting for you" : "{count} more waiting for you", { count: waiting.length - WAITING_ON_HOME })}
               </Link>
             )}
           </>
