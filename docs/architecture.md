@@ -10,7 +10,8 @@ Paths are relative to the repository root.
 app/
   layout.tsx                    Root document and shared layout
   globals.css                   Tailwind import and base styles
-  page.tsx                      / — landing and magic-link sign-in
+  page.tsx                      / — landing and magic-link sign-in; signed in, Home
+  competitions/page.tsx         /competitions — every competition across your groups
   dashboard/page.tsx            /dashboard — list and create groups
   group/[id]/page.tsx            /group/[id] — authorized group details
   invite/[token]/page.tsx       /invite/[token] — join a group from an invite link
@@ -18,8 +19,10 @@ app/
   competition/[id]/admin/page.tsx
                                 /competition/[id]/admin — review and publishing
 components/
-  Layout.tsx                    Shared navigation and page container
+  Layout.tsx                    Shared header and page container
   ConnectionStatus.tsx          Header connection dot and offline banner
+  MobileNavigation.tsx          Phone tab bar and desktop header section links
+  CompetitionCard.tsx           Competition card shared by Home, Competitions and groups
   Card.tsx                      Content section
   Button.tsx                    Styled native button
   AuthBoundary.tsx              Browser session gate, sign-in, and sign-out
@@ -27,6 +30,7 @@ components/
   EntryWorkspace.tsx            Member submission, blind media, admin review
   Membership.tsx                Invites, group members, platform admin, competition roles
 lib/
+  navigation.ts                 Main sections and which paths belong to each
   supabase.ts                   Lazy Supabase client
   connection.ts                 Whether the backend answers, for ConnectionStatus
 supabase/
@@ -66,6 +70,23 @@ and for a lost network it appears at once. When the server answers again, a
 short "Connected again" message is announced and pages using
 `useRealtimeUpdates` reload their data. `/api/health` is unchanged: it reports
 only that the Next.js server answers.
+
+## Navigation
+
+The app has three main sections, defined once in `lib/navigation.ts`:
+
+| Section | Path | Shows |
+| --- | --- | --- |
+| Home | `/` | Personal totals and up to three competitions waiting for you |
+| Competitions | `/competitions`, `/competition/*` | Every competition in your groups: waiting for you, open now, being prepared (group admins only), and results from the last 14 days, with older ones behind **Show history** |
+| Groups | `/dashboard`, `/group/*` | Your groups, invitations, and each group's page |
+
+Phones show the sections as a bottom tab bar, plus a fourth **Profile** tab.
+Wider screens show them as links in the header and reach Profile through the
+account menu. A page highlights the section its path belongs to, so a
+competition opened from a group page still highlights Competitions; its
+breadcrumb (Groups › group › competition) leads back to the group. New
+competitions are created from their group's page.
 
 ## Roles
 

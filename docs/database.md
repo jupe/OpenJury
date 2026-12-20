@@ -320,6 +320,13 @@ client role, which the admin projection now uses unchanged. It adds
 one row of the same five totals per competition in the group, which the group
 page's competition cards summarize for the current phase.
 
+Migration `43_my_competition_progress.sql` adds `get_my_competition_progress()`
+for the Competitions page, which lists every group at once: the same totals for
+every competition in every group the caller belongs to, plus `finished_at`, when
+published results came out (the latest `published_at`, or the publication
+schedule or last deadline if no entry was ranked), so recent results can be kept
+apart from older history.
+
 ## Implemented group access
 
 Apply `02_group_access.sql` after the initial migration, then
