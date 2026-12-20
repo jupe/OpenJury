@@ -803,7 +803,14 @@ test("phone image upload, uncropped preview and removal work @mobile", async ({ 
   await expect(pendingPreview).toBeVisible();
   await expect.poll(() => pendingPreview.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBe(1);
   // Some Android pickers hand over photos without a type: the name decides.
-  await page.locator('input[type="file"][multiple]').setInputFiles({ name: "phone.HEIC", mimeType: "", buffer: png });
+  await page.locator('input[type="file"][multiple]').evaluate((element, bytes) => {
+    const input = element as HTMLInputElement;
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(bytes)], "phone.HEIC", { type: "" }));
+    input.files = transfer.files;
+    if (input.files[0].type !== "") throw new Error("Expected an untyped photo");
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  }, Array.from(png));
   await expect(page.getByText("2 new images selected.")).toBeVisible();
   await expect(page.getByText("JPEG, PNG, WebP, HEIC, or HEIF · up to 2 images, 10 MB each")).toBeVisible();
   await page.locator('input[type="file"][multiple]').setInputFiles({ name: "extra.png", mimeType: "image/png", buffer: png });
