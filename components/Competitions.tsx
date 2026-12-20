@@ -520,12 +520,11 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
             <label className="block">{t("Competition name")}
               <input required maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
             </label>
-            <div>
-              <SetupLabel label="Topic" htmlFor="competition-topic" help="Chooses the illustration on the competition's card and page." />
-              <select id="competition-topic" value={draft.topic} onChange={(event) => setDraft({ ...draft, topic: topicOf(event.target.value) })} className="mt-1 block w-full rounded border border-slate-300 p-2">
+            <label className="block">{t("Topic")}
+              <select value={draft.topic} onChange={(event) => setDraft({ ...draft, topic: topicOf(event.target.value) })} className="mt-1 block w-full rounded border border-slate-300 p-2">
                 {topics.map((topic) => <option key={topic} value={topic}>{t(topicLabels[topic])}</option>)}
               </select>
-            </div>
+            </label>
             <div>
               <SetupLabel label="Description (optional)" htmlFor="competition-description" help="Tell members what the competition is about, such as the theme, location, or what to submit. You can update the description and rules later." />
               <textarea id="competition-description" maxLength={10000} rows={3} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />

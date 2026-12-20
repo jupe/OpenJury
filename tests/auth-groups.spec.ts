@@ -1953,6 +1953,7 @@ test("admins can create a new competition from a past template without copying c
     submission_type: "text",
     allow_participant_voting: true,
     event_type: "live",
+    topic: "crafts",
     status: "results_published",
     submission_deadline: "2025-04-01T12:00:00Z",
     voting_deadline: "2025-04-05T12:00:00Z",
@@ -2006,6 +2007,7 @@ test("admins can create a new competition from a past template without copying c
     p_results_publish_at: null,
     p_max_submission_images: 8,
     p_submission_type: "text",
+    p_topic: "crafts",
     p_categories: [
       { name: "Originality", max_score: 4 },
       { name: "Clarity", max_score: 2 },

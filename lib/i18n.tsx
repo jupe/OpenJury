@@ -603,7 +603,6 @@ const finnish: Record<string, string> = {
   "Competition name": "Kilpailun nimi",
   "Submission format": "Osallistumisen muoto",
   "Topic": "Aihe",
-  "Chooses the illustration on the competition's card and page.": "Valitsee kilpailun kortin ja sivun kuvituksen.",
   "Photography": "Valokuvaus",
   "Baking and food": "Leivonta ja ruoka",
   "Music and karaoke": "Musiikki ja karaoke",
