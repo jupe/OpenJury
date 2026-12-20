@@ -55,7 +55,10 @@ function updateLocale(locale: Locale) {
 
 const finnish: Record<string, string> = {
   "Last used": "Viimeksi käytetty",
-  "joins on next visit": "liittyy seuraavalla käynnillä",
+  "waiting for them to accept": "odottaa hyväksyntää",
+  "Joined ({count})": "Liittyneet ({count})",
+  "Wants to join ({count})": "Haluavat liittyä ({count})",
+  "Invited ({count})": "Kutsutut ({count})",
   "Join {group} on OpenJury:": "Liity ryhmään {group} OpenJuryssa:",
   "Search groups": "Hae ryhmiä",
   "No groups match your search.": "Haullasi ei löytynyt ryhmiä.",
