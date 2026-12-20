@@ -365,6 +365,12 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
   }
 
   const adminCount = members.filter((member) => member.role === "admin").length;
+  // Joined members, join requests, and invitations each get a counted heading row.
+  const sectionHeading = (label: string) => (
+    <tr className="border-b border-slate-200">
+      <th scope="rowgroup" colSpan={3} className="pt-3 pb-1 text-sm font-semibold text-slate-700">{label}</th>
+    </tr>
+  );
   const inviteUrl = (token: string) => `${window.location.origin}/invite/${token}`;
 
   const feedback = <>
@@ -386,6 +392,7 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
           </tr>
         </thead>
         <tbody>
+          {sectionHeading(t("Joined ({count})", { count: members.length }))}
           {members.map((member) => {
             const self = member.user_id === session.user.id;
             const lastAdmin = member.role === "admin" && adminCount === 1;
@@ -428,48 +435,58 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
               </tr>
             );
           })}
-          {emailInvites.map((pending) => (
-            <tr key={pending.email} className="border-b border-slate-100 last:border-0">
-              <td className="py-1">
-                <span role="img" aria-label={t("Invited")} title={t("Invited")} className="inline-flex size-9 items-center justify-center rounded-full bg-amber-100 text-amber-700">
-                  <Icon name="pending" />
-                </span>
-              </td>
-              <td className="break-all py-1 pr-2 text-slate-500">{pending.email} · {t(pending.registered ? "joins on next visit" : "waiting to sign in")}</td>
-              <td className="py-1">
-                <div className="flex justify-end">
-                  {!session.access_token.startsWith("demo-") && <IconButton icon="retry" disabled={!!working} aria-label={t("Resend invite to {email}", { email: pending.email })} onClick={() => void sendAndReportInvitation(pending.email, pending.email)} />}
-                  <IconButton icon="cancel" tone="danger" disabled={!!working} aria-label={t("Cancel invite for {email}", { email: pending.email })} onClick={() => void act(pending.email, "cancel invite", () =>
-                    client.rpc("revoke_group_email_invite", { p_group_id: groupId, p_email: pending.email }))} />
-                </div>
-              </td>
-            </tr>
-          ))}
+        </tbody>
+        {requests.length > 0 && (
+          <tbody>
+            {sectionHeading(t("Wants to join ({count})", { count: requests.length }))}
           {requests.map((request) => {
-            const name = request.display_name?.trim() || accountLabel(request.email);
-            return (
-              <tr key={`request-${request.user_id}`} className="border-b border-slate-100 last:border-0">
+              const name = request.display_name?.trim() || accountLabel(request.email);
+              return (
+                <tr key={`request-${request.user_id}`} className="border-b border-slate-100 last:border-0">
+                  <td className="py-1">
+                    <span role="img" aria-label={t("Wants to join")} title={t("Wants to join")} className="inline-flex size-9 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                      <Icon name="pending" />
+                    </span>
+                  </td>
+                  <td className="break-words py-1 pr-2 text-slate-900">
+                    {name}
+                    <span className="block text-sm text-slate-500">{t("Wants to join")}{request.invite_created_at ? ` · ${t("via a link created {date}", { date: formatDateTime(request.invite_created_at) })}` : ""}</span>
+                  </td>
+                  <td className="py-1">
+                    <div className="flex justify-end">
+                      <IconButton icon="save" disabled={!!working} aria-label={t("Approve {name}", { name })} onClick={() => void act(`request-${request.user_id}`, "approve request", () =>
+                        client.rpc("approve_group_join_request", { p_group_id: groupId, p_user_id: request.user_id }))} />
+                      <IconButton icon="cancel" tone="danger" disabled={!!working} aria-label={t("Decline {name}", { name })} onClick={() => void act(`request-${request.user_id}`, "decline request", () =>
+                        client.rpc("decline_group_join_request", { p_group_id: groupId, p_user_id: request.user_id }))} />
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        )}
+        {emailInvites.length > 0 && (
+          <tbody>
+            {sectionHeading(t("Invited ({count})", { count: emailInvites.length }))}
+          {emailInvites.map((pending) => (
+              <tr key={pending.email} className="border-b border-slate-100 last:border-0">
                 <td className="py-1">
-                  <span role="img" aria-label={t("Wants to join")} title={t("Wants to join")} className="inline-flex size-9 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                  <span role="img" aria-label={t("Invited")} title={t("Invited")} className="inline-flex size-9 items-center justify-center rounded-full bg-amber-100 text-amber-700">
                     <Icon name="pending" />
                   </span>
                 </td>
-                <td className="break-words py-1 pr-2 text-slate-900">
-                  {name}
-                  <span className="block text-sm text-slate-500">{t("Wants to join")}{request.invite_created_at ? ` · ${t("via a link created {date}", { date: formatDateTime(request.invite_created_at) })}` : ""}</span>
-                </td>
+                <td className="break-all py-1 pr-2 text-slate-500">{pending.email} · {t(pending.registered ? "waiting for them to accept" : "waiting to sign in")}</td>
                 <td className="py-1">
                   <div className="flex justify-end">
-                    <IconButton icon="save" disabled={!!working} aria-label={t("Approve {name}", { name })} onClick={() => void act(`request-${request.user_id}`, "approve request", () =>
-                      client.rpc("approve_group_join_request", { p_group_id: groupId, p_user_id: request.user_id }))} />
-                    <IconButton icon="cancel" tone="danger" disabled={!!working} aria-label={t("Decline {name}", { name })} onClick={() => void act(`request-${request.user_id}`, "decline request", () =>
-                      client.rpc("decline_group_join_request", { p_group_id: groupId, p_user_id: request.user_id }))} />
+                    {!session.access_token.startsWith("demo-") && <IconButton icon="retry" disabled={!!working} aria-label={t("Resend invite to {email}", { email: pending.email })} onClick={() => void sendAndReportInvitation(pending.email, pending.email)} />}
+                    <IconButton icon="cancel" tone="danger" disabled={!!working} aria-label={t("Cancel invite for {email}", { email: pending.email })} onClick={() => void act(pending.email, "cancel invite", () =>
+                      client.rpc("revoke_group_email_invite", { p_group_id: groupId, p_email: pending.email }))} />
                   </div>
                 </td>
               </tr>
-            );
-          })}
-        </tbody>
+            ))}
+          </tbody>
+        )}
       </table>
 
       {platformAdmin && <AddExistingMember groupId={groupId} onAdded={refresh} />}
