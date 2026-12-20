@@ -2597,6 +2597,7 @@ test("the competition page leads with the member's next step, and voting moves t
   await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
     json: [{
       id: competitionId, group_id: groupId, name: "Harbour lights", status, rules: "One photo each.",
+      description: "Photograph the harbour after dark.\n".repeat(30),
       submission_deadline: null, voting_deadline: null,
       competition_participants: role ? [{ role }] : [],
     }],
@@ -2617,6 +2618,10 @@ test("the competition page leads with the member's next step, and voting moves t
   const step = page.getByTestId("next-step");
   await expect(step).toContainText("Your entry is still missing.");
   await expect(step.getByRole("link", { name: "Submit your entry" })).toHaveAttribute("href", "#your-entry");
+  // The task comes before a long description, right under the title.
+  const description = page.getByText("Photograph the harbour after dark.").first();
+  expect((await step.boundingBox())!.y).toBeLessThan((await description.boundingBox())!.y);
+  await expect(step).toBeInViewport();
   // A chosen role is one row in the competition's card, not a card of its own.
   await expect(page.getByRole("heading", { name: "How you take part" })).toHaveCount(1);
   await expect(page.locator("#take-part")).toHaveCount(0);
@@ -2647,8 +2652,16 @@ test("the competition page leads with the member's next step, and voting moves t
   await entry(7).getByRole("group", { name: /^Mood / }).getByRole("button", { name: "3 of 3 points" }).click();
   await expect(entry(7).getByText("Voted", { exact: true })).toBeVisible();
   await expect(entry(8).getByRole("heading", { name: "Entry 8" })).toBeInViewport();
+  // Focus moves with the view, so keyboard users continue in entry 8.
+  await expect(entry(8).getByRole("heading", { name: "Entry 8" })).toBeFocused();
   await expect(page.getByTestId("ballot-progress")).toContainText("1 of 3 entries voted");
   await expect(page.getByTestId("ballot-progress")).toBeInViewport();
+  // The progress bar sticks just below the site header, whatever its height.
+  const [headerBottom, progressTop] = await page.evaluate(() => [
+    document.querySelector(".site-header")!.getBoundingClientRect().bottom,
+    document.querySelector("[data-testid=ballot-progress]")!.getBoundingClientRect().top,
+  ]);
+  expect(progressTop).toBeGreaterThanOrEqual(headerBottom - 1);
   await expect(step).toContainText("1 of 3 entries voted.");
   await expect(step.getByRole("link", { name: "Continue voting" })).toBeAttached();
   await expect(entry(8).getByText("Not voted yet", { exact: true })).toBeVisible();
@@ -2861,6 +2874,9 @@ test(`${votingRole} voting cards load a private ballot and save score revisions 
   await expect(page.getByTestId("next-step")).toHaveText("You have voted on every entry. You can change scores until voting closes.");
   await expectPhoneLayout(page);
   await taste.getByRole("button", { name: "4 of 5 points" }).click();
+  // Revising a recorded vote keeps it counted while the change saves.
+  await expect(page.getByTestId("ballot-progress")).toContainText("1 of 1 entries voted");
+  await expect(page.getByTestId("next-step")).toHaveText("You have voted on every entry. You can change scores until voting closes.");
   await expect(page.getByRole("status")).toContainText("Vote recorded · Entry 7");
   expect(savedBallot).toEqual({
     p_competition_id: competitionId,

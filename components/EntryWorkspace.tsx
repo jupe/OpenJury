@@ -465,6 +465,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const dismissToast = useCallback(() => setToast(null), []);
   // Slider moves are saved after a short pause; saves for one entry run in order.
   const pendingBallots = useRef(new Map<number, { timer: number; save: () => void }>());
+  // The pending move to the next unscored entry, and the scores it rechecks.
+  const advanceTimer = useRef<number | undefined>(undefined);
+  const latestScores = useRef<Record<number, Record<string, string>>>({});
   const ballotQueue = useRef(new Map<number, Promise<void>>());
   const [publishedResults, setPublishedResults] = useState<PublishedResult[]>([]);
   const [publishedCategoryResults, setPublishedCategoryResults] = useState<PublishedCategoryResult[]>([]);
@@ -784,6 +787,24 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     else setError("");
   }
 
+  useEffect(() => { latestScores.current = ballotScores; }, [ballotScores]);
+
+  // The sticky voting progress sits just below the site header, whose height
+  // changes with the screen width and while the connection banner shows.
+  const ballotShown = competition?.status === "voting" && votingOpen && !!canVote;
+  useEffect(() => {
+    const header = document.querySelector<HTMLElement>(".site-header");
+    if (!ballotShown || !header) return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => root.style.setProperty("--site-header-height", `${header.getBoundingClientRect().height}px`));
+    observer.observe(header);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--site-header-height");
+    };
+  }, [ballotShown]);
+  useEffect(() => () => window.clearTimeout(advanceTimer.current), []);
+
   // Leaving the page saves any score change still waiting for its pause.
   useEffect(() => {
     const pending = pendingBallots.current;
@@ -840,16 +861,23 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     const wasIncomplete = categories.some((category) => ballotScore(entryNumber, category) === "0");
     setBallotScores((current) => ({ ...current, [entryNumber]: scores }));
     // Scoring the last category of an entry moves on to the next unscored one.
+    // Any later edit cancels the move; when it runs, both entries are checked again.
+    window.clearTimeout(advanceTimer.current);
     if (wasIncomplete && !Object.values(scores).some((score) => Number(score) < 1)) {
-      const next = blindEntries.find((entry) => entry.entry_number !== entryNumber
-        && blindEntries.indexOf(entry) > blindEntries.findIndex((item) => item.entry_number === entryNumber)
-        && categories.some((category) => ballotScore(entry.entry_number, category) === "0"));
-      if (next) {
-        window.setTimeout(() => document.getElementById(`entry-${next.entry_number}`)?.scrollIntoView({
+      const unscored = (entry: number) => categories.some((category) => (latestScores.current[entry]?.[category.id] || "0") === "0");
+      const from = blindEntries.findIndex((item) => item.entry_number === entryNumber);
+      advanceTimer.current = window.setTimeout(() => {
+        if (unscored(entryNumber)) return;
+        const next = blindEntries.slice(from + 1).find((entry) => unscored(entry.entry_number));
+        const heading = next && document.getElementById(`entry-${next.entry_number}-heading`);
+        if (!heading) return;
+        // Focus follows the view, so keyboard users continue in the entry now shown.
+        heading.focus({ preventScroll: true });
+        heading.closest("li")?.scrollIntoView({
           behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
           block: "start",
-        }), 450);
-      }
+        });
+      }, 450);
     }
     const pending = pendingBallots.current;
     window.clearTimeout(pending.get(entryNumber)?.timer);
@@ -875,7 +903,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   if (!competition) return <>{pageHeading}<p role="alert"><ErrorText error={error || { message: "Competition is unavailable." }} /></p></>;
 
   // Entries this member can vote on, and how many already hold a recorded vote.
-  const votedCount = blindEntries.filter((entry) => isRecorded(entry.entry_number)).length;
+  // A vote counts once a complete ballot is saved, even while it is being revised.
+  const votedCount = blindEntries.filter((entry) => {
+    const saved = savedBallots[entry.entry_number];
+    return !!saved && categories.every((category) => Number(saved[category.id] ?? 0) >= 1);
+  }).length;
   const step = memberNextStep({
     status: competition.status,
     role,
@@ -902,22 +934,21 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           </div>
         }
       >
-        {(competition.submission_deadline || competition.voting_deadline || competition.description || competition.rules || categories.length > 0) && (
-          <>
-            {(competition.submission_deadline || competition.voting_deadline) && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                {competition.submission_deadline && <p>{t("Submissions close {date}", { date: formatDateTime(competition.submission_deadline) })}</p>}
-                {competition.voting_deadline && <p>{t("Voting closes {date}", { date: formatDateTime(competition.voting_deadline) })}</p>}
-              </div>
-            )}
-            <CompetitionDetails competition={competition} categories={categories} folded={!["draft", "submission"].includes(competition.status)} />
-          </>
+        {(competition.submission_deadline || competition.voting_deadline) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            {competition.submission_deadline && <p>{t("Submissions close {date}", { date: formatDateTime(competition.submission_deadline) })}</p>}
+            {competition.voting_deadline && <p>{t("Voting closes {date}", { date: formatDateTime(competition.voting_deadline) })}</p>}
+          </div>
         )}
+        {/* The task comes before the description and rules, however long they are. */}
         {step && (
           <div className="next-step" data-testid="next-step">
             <p>{t(step.message, step.values)}</p>
             {step.href && step.action && <ButtonLink href={step.href} className="min-h-11 py-2">{t(step.action)}</ButtonLink>}
           </div>
+        )}
+        {(competition.description || competition.rules || categories.length > 0) && (
+          <CompetitionDetails competition={competition} categories={categories} folded={!["draft", "submission"].includes(competition.status)} />
         )}
         {role && ["draft", "submission", "voting"].includes(competition.status) && (
           <CompetitionRole
@@ -1083,7 +1114,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                 return (
                   <li key={entry.entry_number} id={`entry-${entry.entry_number}`} className="scroll-mt-32 space-y-3 sm:scroll-mt-40">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-semibold">{t("Entry {number}", { number: entry.entry_number })}</h2>
+                      <h2 id={`entry-${entry.entry_number}-heading`} tabIndex={-1} className="font-semibold">{t("Entry {number}", { number: entry.entry_number })}</h2>
                       {/* One short state per entry; the ballot's instructions are above. */}
                       <span id={helpId} className={`rounded-full px-2 py-0.5 text-xs font-semibold ${recorded
                         ? "bg-emerald-100 text-emerald-800"

@@ -516,8 +516,9 @@ html[data-theme="dark"] .next-step {
 /* Voting progress stays in view below the sticky site header. */
 .ballot-progress {
   position: sticky;
-  /* The site header is 57 px tall on phones and 81 px from 640 px up. */
-  top: 3.5625rem;
+  /* The ballot measures the site header (it grows while the connection
+     banner shows); before that, 57 px on phones and 81 px from 640 px up. */
+  top: var(--site-header-height, 3.5625rem);
   z-index: 10;
   margin-inline: -0.5rem;
   border-radius: 0.75rem;
@@ -528,7 +529,7 @@ html[data-theme="dark"] .next-step {
 
 @media (min-width: 640px) {
   .ballot-progress {
-    top: 5.0625rem;
+    top: var(--site-header-height, 5.0625rem);
   }
 }
 

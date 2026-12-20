@@ -11,7 +11,8 @@ export default async function CompetitionPage({
 
   // Signed in, the competition's own name heads the page once it has loaded.
   return (
-    <AuthBoundary signedOut={<h1 className="text-3xl font-bold"><LocalizedText message="Competition" /></h1>}>
+    // signedOutInApp: the installed app shows the heading above sign-in too.
+    <AuthBoundary signedOutInApp signedOut={<h1 className="text-3xl font-bold"><LocalizedText message="Competition" /></h1>}>
       <EntryWorkspace competitionId={id} />
     </AuthBoundary>
   );
