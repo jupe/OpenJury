@@ -1,5 +1,6 @@
 "use client";
 
+import EmptyState from "@/components/EmptyState";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
@@ -459,7 +460,9 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
               </CompetitionCard>
             ))}
           </ul>
-        ) : <p>{t("No competitions have been created for this group yet.")}</p>}
+        ) : (
+          <EmptyState icon="trophy" tint="music"><p>{t("No competitions have been created for this group yet.")}</p></EmptyState>
+        )}
         {editError && <p role="alert">{t(editError.message, { error: t(editError.error ?? "") })}</p>}
       </Card>
 

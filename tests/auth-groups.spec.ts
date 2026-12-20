@@ -2065,6 +2065,9 @@ test("group admins can remove competitions after confirmation @mobile", async ({
   await confirmation.getByRole("button", { name: "Remove competition", exact: true }).click();
   await expect(confirmation).toBeHidden();
   await expect(page.getByText("No competitions have been created for this group yet.")).toBeVisible();
+  // The empty state's drawing is decoration beside the message.
+  const empty = page.locator(".empty-state").filter({ hasText: "No competitions have been created for this group yet." });
+  await expect(empty.locator(".empty-state-art")).toHaveAttribute("aria-hidden", "true");
   expect(removals).toEqual([
     { p_competition_id: secondId },
     { p_competition_id: secondId },

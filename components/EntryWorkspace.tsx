@@ -1,5 +1,6 @@
 "use client";
 
+import EmptyState from "@/components/EmptyState";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/AuthBoundary";
@@ -1023,7 +1024,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                 );
               })}
             </ol>
-          ) : <p>{t("No entries are available for blind voting.")}</p>}
+          ) : (
+            <EmptyState icon="frame" tint="photography"><p>{t("No entries are available for blind voting.")}</p></EmptyState>
+          )}
           <Toast toast={toast} onDismiss={dismissToast} />
         </Card>
       )}
