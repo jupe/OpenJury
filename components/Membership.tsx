@@ -568,23 +568,24 @@ export function PlatformGroups() {
   const [groups, setGroups] = useState<PlatformGroup[] | null>(null);
   const [error, setError] = useState("");
   const [working, setWorking] = useState("");
+  // Verified by the provider; also false while viewing as a member.
+  const platformAdmin = usePlatformAdminStatus() === "authorized";
 
   useEffect(() => {
     let active = true;
+    if (!platformAdmin) return;
     void (async () => {
       try {
-        const { data: isPlatformAdmin } = await client.rpc("is_platform_admin");
-        if (!active || isPlatformAdmin !== true) return;
         const { data, error: listError } = await client.rpc("get_platform_groups");
         if (!active) return;
         if (listError) setError(t("Unable to load all groups: {error}", { error: t(listError.message) }));
         else setGroups((data || []) as PlatformGroup[]);
       } catch {
-        // Not a platform admin, or the check is unavailable: show nothing.
+        // The list is unavailable: show nothing.
       }
     })();
     return () => { active = false; };
-  }, [client, t]);
+  }, [client, t, platformAdmin]);
 
   async function manage(group: PlatformGroup) {
     if (working || !window.confirm(t("Become a group admin of “{group}”? Its members will see you in the member list.", { group: group.name }))) return;

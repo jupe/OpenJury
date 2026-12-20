@@ -77,6 +77,12 @@ only that the Next.js server answers.
 | Participant | A member who joined a competition as participant | Submit and edit their own entry; vote on other entries only if enabled for the competition |
 | Audience | A member who joined a competition as audience | Vote on anonymous entries; never submit |
 
+Platform admins can switch to **View as member** in the Platform
+administration menu to see the app as members do: platform and group admin
+tools disappear at once, and **Back to admin view** in the same menu restores
+them. It changes only what the interface offers; see
+[security](security.md).
+
 Members choose participant or audience on the competition page and can switch
 until voting starts, except that submitting an entry makes the choice final.
 Newcomers may still join the audience during voting. Email invitations send a

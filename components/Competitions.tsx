@@ -11,6 +11,7 @@ import Card from "@/components/Card";
 import IconButton, { IconLink } from "@/components/IconButton";
 import type { CompetitionRoleName } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
+import { useEffectiveGroupRole } from "@/components/PlatformAdmin";
 
 type CompetitionError = { message: string; error?: string };
 
@@ -265,7 +266,9 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
   const [competitions, setCompetitions] = useState<Competition[]>([]);
   const [progress, setProgress] = useState<Record<string, Progress>>({});
   const [now, setNow] = useState(() => Date.now());
-  const [isAdmin, setIsAdmin] = useState(false);
+  // The real role is kept; member view hides admin tools without reloading.
+  const [groupRole, setGroupRole] = useState<string | null>(null);
+  const isAdmin = useEffectiveGroupRole(groupRole) === "admin";
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<CompetitionError | null>(null);
   const [saveError, setSaveError] = useState<CompetitionError | null>(null);
@@ -290,7 +293,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
     setError(null);
     setCompetitions([]);
     setProgress({});
-    setIsAdmin(false);
+    setGroupRole(null);
     setAttempt((value) => value + 1);
   }, []);
 
@@ -319,7 +322,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
         if (membership.error) setError({ message: "Unable to check group access: {error}", error: membership.error.message });
         else if (result.error) setError({ message: "Unable to load competitions: {error}", error: result.error.message });
         else {
-          setIsAdmin(membership.data?.role === "admin");
+          setGroupRole(membership.data?.role ?? null);
           // Progress is a summary: without it the cards still list every competition.
           setProgress(Object.fromEntries(((progressResult.error ? [] : progressResult.data) as Progress[] | null ?? [])
             .map((row) => [row.competition_id, row])));

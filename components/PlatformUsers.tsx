@@ -7,6 +7,7 @@ import Button from "@/components/Button";
 import Card from "@/components/Card";
 import DeleteAccountDialog, { demoDeletionMessage } from "@/components/DeleteAccountDialog";
 import IconButton from "@/components/IconButton";
+import { usePlatformAdminStatus } from "@/components/PlatformAdmin";
 import SetPasswordDialog from "@/components/SetPasswordDialog";
 import { useLocale } from "@/lib/i18n";
 import { accountLabel, usernameFromEmail } from "@/lib/usernames";
@@ -27,6 +28,8 @@ export default function PlatformUsers() {
   const { client, demo, session } = useAuth();
   const { t, formatDateTime } = useLocale();
   const [authorized, setAuthorized] = useState(false);
+  // Also false while viewing as a member; each page of users still re-checks access with the server.
+  const platformAdmin = usePlatformAdminStatus() === "authorized";
   const [users, setUsers] = useState<PlatformUser[]>([]);
   const [offset, setOffset] = useState(0);
   const [attempt, setAttempt] = useState(0);
@@ -40,6 +43,7 @@ export default function PlatformUsers() {
     const controller = new AbortController();
     let active = true;
     let adminVerified = false;
+    if (!platformAdmin) return () => { active = false; controller.abort(); };
     void (async () => {
       try {
         const admin = await client.rpc("is_platform_admin").abortSignal(controller.signal);
@@ -72,7 +76,7 @@ export default function PlatformUsers() {
       }
     })();
     return () => { active = false; controller.abort(); };
-  }, [client, session.user.id, session.access_token, offset, attempt, t]);
+  }, [client, session.user.id, session.access_token, offset, attempt, t, platformAdmin]);
 
   function refresh(nextOffset = offset) {
     setLoading(true);
@@ -82,7 +86,7 @@ export default function PlatformUsers() {
     setAttempt((value) => value + 1);
   }
 
-  if (!authorized) return null;
+  if (!authorized || !platformAdmin) return null;
   return (
     <Card title={t("All users (platform admin)")}>
       {demo && <p>{t(demoDeletionMessage)}</p>}
