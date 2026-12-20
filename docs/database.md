@@ -229,6 +229,19 @@ Migration `12_roles_and_invites.sql` adds the [roles](architecture.md#roles):
   `all_membership_push_sent()`. Work that is no longer true (invitation
   answered or withdrawn, membership removed) is retired instead of delivered.
   Resending an invitation email does not notify again.
+- Newcomer pushes (migration 44): a trigger on `group_members` queues a
+  `competitions_open` push per device when someone joins a group in which a
+  competition is still joinable for them (`joinable_competitions()`: entries
+  or voting open, phase deadline not passed, not yet taking part). Every way in
+  is covered: links, approved requests, accepted or claimed invitations, and
+  invited registration; a platform admin taking a group over to manage it is
+  not invited. Delivery waits five minutes, so a person who picks a
+  role in the app right away is not pinged; the push is retired once nothing is
+  left to join or the person leaves the group. A platform admin's direct
+  addition sends only `added`, which replaces the pending push and names the
+  open competition itself. `claim_membership_push()` now also returns what is
+  still joinable at delivery time (count and the soonest competition's id,
+  name, and phase), so the text is never stale.
 - Platform admins add an existing account to any group directly, as member or
   admin, with `platform_admin_add_group_member()` (migration 36), without
   joining the group themselves. A pending email invitation for that address is

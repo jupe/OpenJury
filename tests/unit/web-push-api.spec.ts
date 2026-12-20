@@ -38,6 +38,7 @@ let dispatcherListCalls: number;
 let membershipQueued: number;
 let membershipActive: boolean;
 let membershipFinished: string[];
+let membershipRow: Record<string, unknown>;
 
 function mock() {
   previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
@@ -46,7 +47,7 @@ function mock() {
   active = true; claimed = false; complete = true; ack = true; claimError = false; deliveries = 0;
   extraClaims = 0; clockOffset = 0; originalNow = Date.now;
   scheduled = false; dispatcherListCalls = 0;
-  membershipQueued = 0; membershipActive = true; membershipFinished = [];
+  membershipQueued = 0; membershipActive = true; membershipFinished = []; membershipRow = {};
   originalSend = pushSender.sendNotification;
   pushSender.sendNotification = async (sub, body, options) => {
     deliveries++;
@@ -85,7 +86,7 @@ function mock() {
       if (membershipQueued <= 0) return Response.json([]);
       membershipQueued--;
       return Response.json([{ id, claim_token: id, kind: "invited", locale: "fi", subscription,
-        group_id: competitionId, group_name: "Baking club" }]);
+        group_id: competitionId, group_name: "Baking club", ...membershipRow }]);
     }
     if (rpc === "membership_push_claim_active") return Response.json(membershipActive);
     if (rpc === "finish_membership_push") {
@@ -379,6 +380,44 @@ test("scheduled dispatcher also delivers membership notifications and skips stal
   await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
   expect(deliveries).toBe(1);
   expect(membershipFinished).toEqual(["skipped"]);
+});
+
+test("newcomers are invited by push to the competition still open in their new group", async () => {
+  membershipQueued = 1;
+  membershipRow = { kind: "competitions_open", open_count: 1, competition_id: competitionId,
+    competition_name: "Joulukuva", competition_status: "voting" };
+  await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  expect(payload).toEqual({
+    title: "OpenJury", body: "Kilpailun “Joulukuva” äänestys on käynnissä: liity yleisöön ja äänestä.",
+    url: `/competition/${competitionId}`, tag: `openjury-membership-${id}`,
+  });
+  expect(membershipFinished).toEqual(["sent"]);
+});
+
+test("newcomer notifications name one competition, count several, and join an addition's push", () => {
+  const open = { count: 1, id: competitionId, name: "Joulukuva", status: "submission" };
+  expect(membershipNotification(id, competitionId, "competitions_open", "en", "Baking club", open)).toEqual({
+    title: "OpenJury", body: "“Joulukuva” in “Baking club” is open for entries: take part or join the audience.",
+    url: `/competition/${competitionId}`, tag: `openjury-membership-${id}`,
+  });
+  expect(membershipNotification(id, competitionId, "competitions_open", "fi", "Baking club", open).body)
+    .toBe("Kilpailu “Joulukuva” ryhmässä “Baking club” on avoinna: osallistu tai liity yleisöön.");
+  expect(membershipNotification(id, competitionId, "competitions_open", "en", "Baking club", { ...open, status: "voting" }).body)
+    .toBe("Voting is open in “Joulukuva”: join the audience to vote.");
+  expect(membershipNotification(id, competitionId, "competitions_open", "fi", "Baking club", { count: 3 })).toMatchObject({
+    body: "Ryhmässä “Baking club” on 3 avointa kilpailua: osallistu mukaan.", url: "/competitions",
+  });
+  // A platform admin's addition is one push, naming what is open.
+  expect(membershipNotification(id, competitionId, "added", "en", "Baking club", { ...open, status: "voting" })).toMatchObject({
+    body: "You were added to “Baking club”. Voting is open in “Joulukuva”: join the audience to vote.",
+    url: `/competition/${competitionId}`,
+  });
+  expect(membershipNotification(id, competitionId, "invited", "en", "Baking club", open).body)
+    .toBe("You were invited to “Baking club”. Open OpenJury to accept or decline.");
+  // Nothing to join, a bad id, or a phase that no longer admits newcomers is not a notification.
+  for (const nothing of [{ count: 0 }, { ...open, id: "not-an-id" }, { ...open, status: "review_pending" }]) {
+    expect(() => membershipNotification(id, competitionId, "competitions_open", "en", "Baking club", nothing)).toThrow();
+  }
 });
 
 test("membership notifications open the group or the dashboard in the subscriber's language", () => {

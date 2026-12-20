@@ -140,19 +140,40 @@ export function notification(competitionId: string, eventId: string, phase: stri
   };
 }
 
-export function membershipNotification(outboxId: string, groupId: string, kind: string, locale: string, groupName?: string) {
+/** What a newcomer can still join in the group, as claim_membership_push reports it. */
+export type OpenCompetitions = { count: number; id?: string | null; name?: string | null; status?: string | null };
+
+function quoted(value: string | null | undefined, fallback: string) {
+  const name = Array.from((value || "").replace(/\s+/g, " ").trim());
+  return name.length ? `“${name.length > 80 ? `${name.slice(0, 79).join("")}…` : name.join("")}”` : fallback;
+}
+
+export function membershipNotification(outboxId: string, groupId: string, kind: string, locale: string, groupName?: string,
+  open: OpenCompetitions = { count: 0 }) {
+  const language = locale === "fi" ? "fi" : "en";
   const messages: Record<string, { en: string; fi: string }> = {
     added: { en: "You were added to {group}.", fi: "Sinut lisättiin ryhmään {group}." },
     invited: { en: "You were invited to {group}. Open OpenJury to accept or decline.", fi: "Sinut kutsuttiin ryhmään {group}. Hyväksy tai hylkää kutsu OpenJuryssa." },
+    competitions_open: { en: "", fi: "" },
   };
-  if (!uuidPattern.test(outboxId) || !uuidPattern.test(groupId) || !messages[kind]) throw new Error("Invalid notification");
-  const name = Array.from((groupName || "").replace(/\s+/g, " ").trim());
-  const shortName = name.length > 80 ? `${name.slice(0, 79).join("")}…` : name.join("");
-  const fallback = locale === "fi" ? "ryhmä" : "a group";
+  const single = open.count === 1 && !!open.id && uuidPattern.test(open.id) && (open.status === "submission" || open.status === "voting");
+  const offers = kind !== "invited" && (single || open.count >= 2);
+  if (!uuidPattern.test(outboxId) || !uuidPattern.test(groupId) || !messages[kind]
+    || (kind === "competitions_open" && !offers)) throw new Error("Invalid notification");
+  const group = quoted(groupName, language === "fi" ? "ryhmä" : "a group");
+  const competition = quoted(open.name, language === "fi" ? "Kilpailu" : "A competition");
+  // What a newcomer can do now: join the one open competition, or see them all.
+  const invitation = !offers ? "" : single
+    ? (open.status === "voting"
+      ? { en: `Voting is open in ${competition}: join the audience to vote.`, fi: `Kilpailun ${competition} äänestys on käynnissä: liity yleisöön ja äänestä.` }
+      : { en: `${competition} in ${group} is open for entries: take part or join the audience.`, fi: `Kilpailu ${competition} ryhmässä ${group} on avoinna: osallistu tai liity yleisöön.` })[language]
+    : { en: `${open.count} competitions are open in ${group}: take part.`, fi: `Ryhmässä ${group} on ${open.count} avointa kilpailua: osallistu mukaan.` }[language];
+  const body = kind === "competitions_open" ? invitation
+    : [messages[kind][language].replace("{group}", group), invitation].filter(Boolean).join(" ");
   return {
     title: "OpenJury",
-    body: messages[kind][locale === "fi" ? "fi" : "en"].replace("{group}", shortName ? `“${shortName}”` : fallback),
-    url: kind === "added" ? `/group/${groupId}` : "/dashboard",
+    body,
+    url: invitation ? (single ? `/competition/${open.id}` : "/competitions") : kind === "added" ? `/group/${groupId}` : "/dashboard",
     tag: `openjury-membership-${outboxId}`,
   };
 }
@@ -170,6 +191,7 @@ export async function drainMembershipPush(
     const row = claim.data?.[0] as {
       id: string; claim_token: string; kind: string; locale: string;
       subscription: PushSubscription; group_id: string; group_name?: string;
+      open_count?: number; competition_id?: string | null; competition_name?: string | null; competition_status?: string | null;
     } | undefined;
     if (!row) break;
     if (!validSubscription(row.subscription)) {
@@ -185,7 +207,9 @@ export async function drainMembershipPush(
     if (active.data === true) {
       try {
         await pushSender.sendNotification(row.subscription,
-          JSON.stringify(membershipNotification(row.id, row.group_id, row.kind, row.locale, row.group_name)), {
+          JSON.stringify(membershipNotification(row.id, row.group_id, row.kind, row.locale, row.group_name, {
+            count: row.open_count ?? 0, id: row.competition_id, name: row.competition_name, status: row.competition_status,
+          })), {
             vapidDetails, TTL: 86_400, urgency: "normal", timeout: Math.min(5_000, budget.deadline - Date.now() - 1_000),
           });
         outcome = "sent";
