@@ -62,6 +62,7 @@ async function configure(page: Page, signedIn = false, passwordSignIn = false, p
       }],
     });
     if (path === "/rest/v1/rpc/get_my_pending_competition_start_emails") return route.fulfill({ json: false });
+    if (path === "/rest/v1/rpc/get_group_competition_progress") return route.fulfill({ json: [] });
     return route.fulfill({ status: 400, json: { message: `Unexpected endpoint: ${path}` } });
   });
   if (signedIn) {
@@ -528,20 +529,25 @@ test("small phone forms, long names and landscape stay usable @mobile", async ({
 
 test("competition card details wrap inside the card on phones (fi) @mobile", async ({ page }) => {
   await configure(page, true);
+  await page.clock.setFixedTime(new Date("2026-12-21T10:00:00Z"));
   await page.addInitScript(() => localStorage.setItem("openjury:locale", "fi"));
   await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
     json: [{
-      id: secondId, name: "DIY Fails", event_type: "remote", submission_type: "photo", status: "submission",
-      submission_deadline: null, voting_deadline: null,
+      id: secondId, name: "Joulukuvakilpailu, jossa on tavallista pidempi nimi", event_type: "remote", submission_type: "photo", status: "submission",
+      submission_deadline: "2026-12-22T09:00:00Z", voting_deadline: "2026-12-24T10:00:00Z",
       competition_participants: [{ role: "participant" }],
     }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_group_competition_progress`, (route) => route.fulfill({
+    json: [{ competition_id: secondId, joined_count: 12, participant_count: 10, submitted_count: 4, complete_ballot_count: 0, eligible_voter_count: 0 }],
   }));
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(`/group/${groupId}`);
-    const card = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: "DIY Fails" }) });
-    // The labels are separated, not run together.
-    await expect(card).toContainText("Etätapahtuma · Kuvaehdotukset");
+    const card = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: /Joulukuvakilpailu/ }) });
+    await expect(card).toContainText("12 mukana");
+    await expect(card).toContainText("4/10 jättänyt ehdotuksen");
+    await expect(card).toContainText("Osallistuminen päättyy 23 tunnin päästä");
     const overflow = await card.evaluate((item) => {
       const box = item.getBoundingClientRect();
       return Array.from(item.querySelectorAll("*")).filter((child) => {
@@ -551,6 +557,62 @@ test("competition card details wrap inside the card on phones (fi) @mobile", asy
     });
     expect(overflow).toEqual([]);
   }
+});
+
+test("competition cards summarize each phase and show deadlines only when they are near @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.clock.setFixedTime(new Date("2026-12-21T10:00:00Z"));
+  const ids = ["c1111111-1111-4111-8111-111111111111", "c2222222-2222-4222-8222-222222222222",
+    "c3333333-3333-4333-8333-333333333333", "c4444444-4444-4444-8444-444444444444", "c5555555-5555-4555-8555-555555555555"];
+  const competition = (id: string, name: string, status: string, extra: Record<string, unknown> = {}) => ({
+    id, name, status, event_type: "remote", submission_type: "photo", submission_deadline: null, voting_deadline: null, ...extra,
+  });
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [
+    competition(ids[0], "Open far", "submission", { submission_deadline: "2026-12-30T10:00:00Z" }),
+    competition(ids[1], "Voting soon", "voting", { voting_deadline: "2026-12-21T10:20:00Z" }),
+    competition(ids[2], "Overdue", "submission", { submission_deadline: "2026-12-20T10:00:00Z" }),
+    competition(ids[3], "Published", "results_published", { voting_deadline: "2026-12-01T10:00:00Z" }),
+    competition(ids[4], "Planned", "draft", { submission_deadline: "2026-12-21T12:00:00Z" }),
+  ] }));
+  const counts = (id: string, joined: number, participants: number, submitted: number, ballots: number, voters: number) => ({
+    competition_id: id, joined_count: joined, participant_count: participants, submitted_count: submitted,
+    complete_ballot_count: ballots, eligible_voter_count: voters,
+  });
+  let progressStatus = 200;
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_group_competition_progress`, (route) => route.fulfill({
+    status: progressStatus,
+    json: progressStatus === 200 ? [
+      counts(ids[0], 6, 5, 2, 0, 0), counts(ids[1], 8, 6, 1, 3, 7), counts(ids[2], 3, 3, 3, 0, 0),
+      counts(ids[3], 9, 6, 6, 8, 9), counts(ids[4], 0, 0, 0, 0, 0),
+    ] : { message: "missing" },
+  }));
+  await page.goto(`/group/${groupId}`);
+  const card = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("link", { name, exact: true }) });
+
+  await expect(card("Open far")).toContainText("6 joined");
+  await expect(card("Open far").getByRole("progressbar", { name: "2 of 5 submitted" })).toHaveAttribute("value", "2");
+  // A deadline more than two days away is left to the competition page.
+  await expect(card("Open far")).not.toContainText("close");
+  await expect(card("Voting soon")).toContainText("1 entry");
+  await expect(card("Voting soon").getByRole("progressbar", { name: "3 of 7 voted" })).toBeVisible();
+  await expect(card("Voting soon").locator("time")).toHaveText("Voting closes in 20 minutes");
+  await expect(card("Voting soon").locator("time")).toHaveAttribute("datetime", "2026-12-21T10:20:00Z");
+  await expect(card("Overdue").locator("time")).toHaveText("Submission deadline passed");
+  await expect(card("Published")).toContainText("6 entries · 8 voted");
+  await expect(card("Published").locator("time")).toHaveCount(0);
+  await expect(card("Planned")).not.toContainText("joined");
+  await expect(card("Planned").locator("time")).toHaveCount(0);
+  // Event and submission types stay on the competition page.
+  await expect(page.getByRole("list").first()).not.toContainText("Photo submissions");
+  await expectPhoneLayout(page);
+
+  // Without progress the cards still list every competition, without an error.
+  progressStatus = 404;
+  await page.reload();
+  await expect(card("Open far")).toBeVisible();
+  await expect(card("Open far")).not.toContainText("joined");
+  await expect(card("Voting soon").locator("time")).toHaveText("Voting closes in 20 minutes");
+  await expect(page.locator("#competitions").getByRole("alert")).toHaveCount(0);
 });
 
 test("group admins can rename and remove groups", async ({ page }) => {
