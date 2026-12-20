@@ -13,7 +13,10 @@ const sha = "a".repeat(40);
 const context = { repo, serverUrl: "https://github.com", runId: 123 };
 const core = { info() {}, warning() {} };
 // These tests run real workflow shell steps in bash, with docker stubbed out.
-const shell = { annotation: { type: "budget", description: "50ms: runs a workflow step in a bash child process" } };
+// They usually take 15-40 ms and warn above 50 ms, so creep stays visible. But
+// starting a process on a busy CI runner occasionally takes 10x that (361 ms
+// seen once) for reasons outside our code, so they fail only above 1 s.
+const shell = { annotation: { type: "budget", description: "50ms, fail 1000ms: runs a workflow step in a bash child process" } };
 
 for (const [cacheHit, dependencies, rebuild, pulls, builds] of [
   ["true", "true", "false", 2, 0],
