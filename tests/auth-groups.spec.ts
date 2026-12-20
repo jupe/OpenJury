@@ -233,6 +233,7 @@ async function expectPhoneLayout(page: Page) {
           x: box.x,
           visible: style.visibility !== "hidden" && box.width > 0 && box.height > 0,
           input: element.matches("input, select"),
+          textField: element.matches("input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=hidden]):not([readonly]), textarea:not([readonly])"),
           fontSize: parseFloat(style.fontSize),
         };
       }),
@@ -243,6 +244,8 @@ async function expectPhoneLayout(page: Page) {
     expect(control.x).toBeGreaterThanOrEqual(0);
     expect(control.x + control.width).toBeLessThanOrEqual(layout.width);
     if (control.input) expect(control.fontSize).toBeGreaterThanOrEqual(16);
+    // Fields people type in must stay usable: full-width phone submit buttons once squeezed one into a sliver.
+    if (control.textField) expect(control.width).toBeGreaterThanOrEqual(120);
   }
 }
 
