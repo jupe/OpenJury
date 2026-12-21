@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useSyncExternalStore } from "react";
+import LanguageSelect from "@/components/LanguageSelect";
 import { useLocale } from "@/lib/i18n";
 import { hasUnreadUpdates, updateNotes } from "@/lib/whats-new";
 
@@ -48,7 +49,7 @@ export function WhatsNewLink() {
 export default function WhatsNew() {
   const { locale, t } = useLocale();
   useEffect(() => {
-    sessionSeen = updateNotes.map((note) => note.id);
+    sessionSeen = [...new Set([...readSeen(), ...updateNotes.map((note) => note.id)])];
     try {
       localStorage.setItem(storageKey, JSON.stringify(sessionSeen));
     } catch {
@@ -60,7 +61,12 @@ export default function WhatsNew() {
 
   return (
     <section className="space-y-5">
-      <h1 className="text-3xl font-bold">{t("What's new")}</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-3xl font-bold">{t("What's new")}</h1>
+        <label className="flex items-center gap-2 text-sm font-semibold">
+          {t("Language")} <LanguageSelect />
+        </label>
+      </div>
       <p className="text-slate-600">{t("Noteworthy improvements and fixes. Not every deployment needs an announcement.")}</p>
       {updateNotes.map((note) => (
         <article key={note.id} id={note.id} className="app-card space-y-3 rounded-2xl border border-slate-200 bg-white p-4 sm:p-6">

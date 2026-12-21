@@ -20,15 +20,11 @@ change deserves a note, and whether it is important enough for a push.
 
 ## Handoff status
 
-Last checked: 2026-12-21. The implementation is **partial and uncommitted** in
-this worktree. Preserve it; do not assume the files exist on another branch or
-in a fresh checkout. Inspect `git status --short` before continuing.
-
-The previous session was denied permission to edit `AGENTS.md`, wire production
-publication in `.github/workflows/deploy.yml`, and install missing browser
-binaries. Those actions were not retried. This plan records the remaining work,
-not permission to bypass those decisions. Obtain the necessary authorization
-in the next session before attempting blocked actions.
+Last checked: 2026-12-21. The implementation and agent instructions are part of
+the current PR, but **automatic production publication is not wired**. The
+production hook and browser verification remain outstanding. A previous attempt
+to wire the hook and install browser binaries was denied; obtain authorization
+before attempting those actions.
 
 ### Implemented
 
@@ -45,6 +41,7 @@ in the next session before attempting blocked actions.
 | `lib/web-push.ts` | Shared dispatcher authentication and announcement delivery |
 | `app/api/push/dispatch/route.ts` | Announcement delivery after existing queues |
 | `public/sw.js` | Allowlisted `/whats-new` notification destination |
+| `AGENTS.md` | Editorial rules for deciding which changes deserve notes and pushes |
 | `docs/architecture.md` | Current behavior and missing production wiring |
 
 Focused tests were added in `tests/unit/whats-new.spec.ts` and
@@ -54,10 +51,9 @@ were split to preserve their duration budgets.
 
 ### Not implemented
 
-- Agent editorial instructions in `AGENTS.md`.
 - Automatic post-smoke production publication.
 - Successful browser validation or a captured screenshot.
-- Commit, pull request, production migration, or deployment.
+- Production migration or deployment.
 
 ## Manifest contract
 
@@ -92,11 +88,9 @@ activation time. Do not merge notes for capabilities not yet available.
 Every manifest entry is visible when its app image is served. Smoke-test gating
 controls push publication, not visibility of the page's bundled content.
 
-## Agent editorial policy to add
+## Agent editorial policy
 
-Add a narrowly scoped **User-facing update notes** section to `AGENTS.md` once
-authorized. Preserve all existing instructions, including the Next.js block.
-The section should require agents to:
+The **User-facing update notes** section in `AGENTS.md` directs agents to:
 
 1. Assess every change for a meaningful user-visible effect.
 2. Update `lib/whats-new.json` in the same PR for significant capabilities,
@@ -257,13 +251,13 @@ checks belong in browser specs, not unit tests.
 
 - [ ] Inspect and preserve the existing partial implementation.
 - [ ] Obtain authorization for previously denied actions.
-- [ ] Add the narrowly scoped editorial rules to `AGENTS.md`.
+- [x] Add the narrowly scoped editorial rules to `AGENTS.md`.
 - [ ] Add and test the production-only post-smoke publication hook.
 - [ ] Update architecture documentation to reflect the completed hook.
 - [ ] Run focused unit tests and static/build checks after final edits.
 - [ ] Complete browser checks, including mobile header layout and read state.
 - [ ] Run available review and secret-scanning checks; report unavailable checks.
-- [ ] If opening a PR, follow its template and include a Copilot-captured
-      screenshot according to the user's existing preference.
+- [ ] Include a Copilot-captured screenshot in the PR when browser access is
+      authorized; otherwise document why it is missing.
 - [ ] Report any remaining blockers explicitly. Do not claim automatic
-      publication or agent instructions are complete until they are implemented.
+      publication is complete until it is implemented.

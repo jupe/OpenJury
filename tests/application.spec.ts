@@ -16,6 +16,11 @@ test("What's new marks updates read on this device and preserves the public page
     body: 'window.__OPENJURY_CONFIG__ = {SUPABASE_URL: "https://foundation.supabase.co", SUPABASE_ANON_KEY: "public-test-anon"};',
   }));
   await page.route("https://foundation.supabase.co/**", (route) => route.abort());
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("openjury:whats-new-seen")) {
+      localStorage.setItem("openjury:whats-new-seen", JSON.stringify(["future-update-from-another-tab"]));
+    }
+  });
   await page.goto("/");
   const link = page.getByRole("link", { name: "What's new — unread updates", exact: true });
   await expect(link).toBeVisible();
@@ -24,9 +29,24 @@ test("What's new marks updates read on this device and preserves the public page
   await expect(page.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
   await expect(page.locator("article").first()).toBeVisible();
   await expect(page.getByRole("link", { name: "What's new", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("openjury:whats-new-seen") || "[]")))
+    .toContain("future-update-from-another-tab");
   await page.reload();
   await expect(page.getByRole("link", { name: "What's new", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test.describe("What's new for a first-time visitor", () => {
+  test.use({ savedLocale: null });
+  test("allows changing language without signing in @mobile", async ({ page }) => {
+    await page.goto("/whats-new");
+    await expect(page.getByRole("heading", { name: "Uutta", exact: true })).toBeVisible();
+    await page.getByRole("combobox", { name: "Kieli" }).selectOption("en");
+    await expect(page.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "See what's new in OpenJury" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
+  });
 });
 
 async function checkLandingNavigation(page: Page) {
