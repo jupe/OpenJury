@@ -6,6 +6,7 @@ import { ConnectionBanner, ConnectionDot } from "@/components/ConnectionStatus";
 import IconButton from "@/components/IconButton";
 import MobileNavigation, { DesktopSections } from "@/components/MobileNavigation";
 import Rosette from "@/components/Rosette";
+import { WhatsNewLink } from "@/components/WhatsNew";
 import { LocalizedText, useLocale } from "@/lib/i18n";
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -18,13 +19,14 @@ export default function Layout({ children }: { children: ReactNode }) {
         <LocalizedText message="Skip to content" />
       </a>
       <header className="site-header border-b border-slate-200">
-        <nav aria-label={t("Main navigation")} className="site-nav mx-auto flex max-w-5xl items-center justify-between gap-3">
+        <nav aria-label={t("Main navigation")} className="site-nav mx-auto flex max-w-5xl items-center justify-between gap-3 max-[479px]:gap-1">
           <Link href="/" className="flex min-h-12 items-center gap-2 text-xl font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4">
             <Rosette className="brand-mark">OJ</Rosette>
-            <span className="brand-name max-[359px]:sr-only">OpenJury</span>
+            <span className="brand-name max-[479px]:sr-only">OpenJury</span>
           </Link>
           <DesktopSections />
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-[479px]:gap-0">
+            <WhatsNewLink />
             <ConnectionDot />
             <IconButton icon="info" aria-label={t("About OpenJury")} onClick={() => aboutDialog.current?.showModal()} />
             <dialog ref={aboutDialog} aria-labelledby={aboutTitle}

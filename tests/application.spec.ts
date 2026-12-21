@@ -10,6 +10,45 @@ test("health endpoint @smoke", async ({ request }) => {
   expect(await response.json()).toEqual({ status: "ok" });
 });
 
+test("What's new marks updates read on this device and preserves the public page @mobile", async ({ page }) => {
+  await page.route("**/runtime-config.js", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: 'window.__OPENJURY_CONFIG__ = {SUPABASE_URL: "https://foundation.supabase.co", SUPABASE_ANON_KEY: "public-test-anon"};',
+  }));
+  await page.route("https://foundation.supabase.co/**", (route) => route.abort());
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("openjury:whats-new-seen")) {
+      localStorage.setItem("openjury:whats-new-seen", JSON.stringify(["future-update-from-another-tab"]));
+    }
+  });
+  await page.goto("/");
+  const link = page.getByRole("link", { name: "What's new — unread updates", exact: true });
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page).toHaveURL(/\/whats-new$/);
+  await expect(page.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
+  await expect(page.locator("article").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "What's new", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("openjury:whats-new-seen") || "[]")))
+    .toContain("future-update-from-another-tab");
+  await page.reload();
+  await expect(page.getByRole("link", { name: "What's new", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test.describe("What's new for a first-time visitor", () => {
+  test.use({ savedLocale: null });
+  test("allows changing language without signing in @mobile", async ({ page }) => {
+    await page.goto("/whats-new");
+    await expect(page.getByRole("heading", { name: "Uutta", exact: true })).toBeVisible();
+    await page.getByRole("combobox", { name: "Kieli" }).selectOption("en");
+    await expect(page.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "See what's new in OpenJury" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
+  });
+});
+
 async function checkLandingNavigation(page: Page) {
   test.setTimeout(120_000);
   const privateRequests: string[] = [];
@@ -110,6 +149,21 @@ test("About dialog is available in demo mode @mobile", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto("/");
   await expect(page.getByRole("button", { name: /^Account/ })).toBeVisible({ timeout: 60_000 });
+  const updates = page.getByRole("link", { name: "What's new — unread updates" });
+  await expect(updates).toBeVisible();
+  for (const width of [320, 360, 375, 414, 480, 640, 768, 1024]) {
+    await page.setViewportSize({ width, height: 700 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `width ${width}`).toBe(true);
+    for (const control of [updates, page.getByRole("button", { name: /^Account/ })]) {
+      const box = await control.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 700 });
   await page.getByRole("button", { name: "About OpenJury" }).click();
   await expect(page.getByRole("dialog", { name: "About OpenJury" })).toBeVisible();
   const account = await page.getByRole("button", { name: /^Account/ }).boundingBox();

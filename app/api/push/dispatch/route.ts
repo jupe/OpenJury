@@ -1,14 +1,10 @@
-import { createHash, timingSafeEqual } from "node:crypto";
-import { backendConfiguration, bearer, drainCompetitionPush, drainMembershipPush, json, pushClient, uuidPattern, vapidConfiguration } from "@/lib/web-push";
+import { backendConfiguration, dispatchAuthorized, drainAnnouncementPush, drainCompetitionPush, drainMembershipPush, json, pushClient, uuidPattern, vapidConfiguration } from "@/lib/web-push";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
-  const secret = process.env.WEB_PUSH_DISPATCH_SECRET;
-  if (!secret || secret.length < 32 || /\s/.test(secret)) return json({ error: "Dispatcher is not configured" }, 503);
-  const token = bearer(request);
-  if (!token || !timingSafeEqual(createHash("sha256").update(token).digest(),
-    createHash("sha256").update(secret).digest())) return json({ error: "Authentication required" }, 401);
+  const authorized = dispatchAuthorized(request);
+  if (authorized !== true) return authorized;
   const config = backendConfiguration(true);
   const vapidDetails = vapidConfiguration();
   if (!config?.serviceKey || !vapidDetails) return json({ error: "Web push is not configured" }, 503);
@@ -32,8 +28,9 @@ export async function POST(request: Request) {
     }
     // Membership news (added to / invited to a group) shares the same budget.
     const membershipSent = await drainMembershipPush(service, vapidDetails, budget);
+    const announcementsSent = await drainAnnouncementPush(service, vapidDetails, budget);
     const remaining = await service.rpc("all_competition_push_sent");
-    return json({ notificationsSent: complete && membershipSent && !remaining.error && remaining.data === true });
+    return json({ notificationsSent: complete && membershipSent && announcementsSent && !remaining.error && remaining.data === true });
   } catch {
     return json({ notificationsSent: false });
   }
