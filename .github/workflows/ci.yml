@@ -283,11 +283,19 @@ jobs:
       packages: write
     steps:
       - name: Restore the tested image
+        id: restore
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/image
           key: ${{ needs.image.outputs.cache-key }}
-          fail-on-cache-miss: true
+
+      # Never publish a rebuild: the preview must be the image the test jobs
+      # tested. "Re-run failed jobs" would only miss the same key again.
+      - name: Stop when the tested image is gone
+        if: steps.restore.outputs.cache-hit != 'true'
+        run: |
+          echo "::error::The tested image is no longer in the Actions cache. Use \"Re-run all jobs\" to build, test and publish a new preview image."
+          exit 1
 
       - name: Load the tested image
         env:
@@ -381,11 +389,16 @@ jobs:
           path: ${{ runner.temp }}/image
           key: ${{ needs.image.outputs.cache-key }}
 
-      # Main publishes the image these jobs tested, so it never tests a rebuild.
-      - name: Stop on a main cache miss
-        if: steps.restore.outputs.cache-hit != 'true' && github.event_name == 'push'
+      # Main publishes the image these jobs tested, and so does `preview-image`
+      # on PRs that deploy a preview, so those never test a rebuild: a passing
+      # retry would otherwise let the preview deploy an image no test passed.
+      - name: Stop on a cache miss when the run publishes the image
+        if: >-
+          steps.restore.outputs.cache-hit != 'true' && (github.event_name == 'push' ||
+          (github.event_name == 'pull_request' && vars.PREVIEW_CD_ENABLED == 'true' &&
+          github.event.pull_request.head.repo.full_name == github.repository))
         run: |
-          echo "::error::The tested image is no longer in the Actions cache. Use \"Re-run all jobs\" to build and test it again."
+          echo "::error::The tested image is no longer in the Actions cache. Use \"Re-run all jobs\" to build, test and publish it again."
           exit 1
 
       # The prebuilt images are private: unauthenticated pulls fail, and both
@@ -415,8 +428,8 @@ jobs:
           docker logout ghcr.io || true
           rm -rf "$DOCKER_CONFIG"
 
-      # Pull requests and the merge queue publish nothing, so after a cache miss
-      # this job tests a rebuild of the same commit rather than fail.
+      # Other pull requests and the merge queue publish nothing, so after a cache
+      # miss this job tests a rebuild of the same commit rather than fail.
       - name: Rebuild the production image after a cache miss
         if: steps.restore.outputs.cache-hit != 'true'
         env:

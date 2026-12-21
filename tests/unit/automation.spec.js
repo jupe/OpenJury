@@ -196,23 +196,34 @@ test("main release handoff does not depend on artifact storage or bypass checks"
     expect(workflowJob(ci, job)).toContain('[[ "$(docker image inspect openjury:ci --format \'{{.Id}}\')" == "$IMAGE_ID" ]]');
     expect(workflowJob(ci, job)).toContain("IMAGE_ID: ${{ needs.image.outputs.id }}");
   }
-  expect(workflowStep(previewImage, "Restore the tested image")).toContain("fail-on-cache-miss: true");
   expect(previewImage).not.toContain("docker build");
-  // After a cache eviction, publish fails closed rather than publish an untested rebuild.
-  expect(workflowStep(publisher, "Restore the tested image")).not.toContain("fail-on-cache-miss");
-  const gone = workflowStep(publisher, "Stop when the tested image is gone");
-  expect(gone).toContain("if: steps.restore.outputs.cache-hit != 'true'");
-  expect(gone).toContain("Re-run all jobs");
-  expect(gone).toContain("exit 1");
-  expect(publisher.indexOf("Stop when the tested image is gone")).toBeLessThan(publisher.indexOf("- name: Load the tested image"));
-  // A test job rebuilds the same commit after a miss, except on main, whose publish must use the tested image.
+  // After a cache eviction, publish and the preview image fail closed with a
+  // "Re-run all jobs" hint rather than publish an untested rebuild.
+  for (const job of [publisher, previewImage]) {
+    expect(workflowStep(job, "Restore the tested image")).not.toContain("fail-on-cache-miss");
+    expect(workflowStep(job, "Restore the tested image")).toContain("id: restore");
+    const gone = workflowStep(job, "Stop when the tested image is gone");
+    expect(gone).toContain("if: steps.restore.outputs.cache-hit != 'true'");
+    expect(gone).toContain("Re-run all jobs");
+    expect(gone).toContain("exit 1");
+    expect(job.indexOf("Stop when the tested image is gone")).toBeLessThan(job.indexOf("- name: Load the tested image"));
+  }
+  // A test job rebuilds the same commit after a miss, except when the run publishes
+  // the image: main, and PRs whose preview deploys the image `preview-image` published.
   const tester = workflowJob(ci, "test");
   expect(workflowStep(tester, "Restore the production image")).not.toContain("fail-on-cache-miss");
-  const mainMiss = workflowStep(tester, "Stop on a main cache miss");
-  expect(mainMiss).toContain("if: steps.restore.outputs.cache-hit != 'true' && github.event_name == 'push'");
-  expect(mainMiss).toContain("Re-run all jobs");
-  expect(mainMiss).toContain("exit 1");
-  expect(tester.indexOf("Stop on a main cache miss")).toBeLessThan(tester.indexOf("- name: Prepare prebuilt CI images"));
+  const publishedMiss = workflowStep(tester, "Stop on a cache miss when the run publishes the image");
+  expect(publishedMiss).toContain("steps.restore.outputs.cache-hit != 'true' && (github.event_name == 'push' ||");
+  // The same conditions as the `preview` job's, so every PR that can deploy a preview fails closed.
+  expect(publishedMiss).toContain("(github.event_name == 'pull_request' && vars.PREVIEW_CD_ENABLED == 'true' &&");
+  expect(publishedMiss).toContain("github.event.pull_request.head.repo.full_name == github.repository))");
+  expect(publishedMiss).toContain("Re-run all jobs");
+  expect(publishedMiss).toContain("exit 1");
+  const preview = workflowJob(ci, "preview");
+  expect(preview).toContain("vars.PREVIEW_CD_ENABLED == 'true' &&");
+  expect(preview).toContain("github.event.pull_request.head.repo.full_name == github.repository &&");
+  expect(tester.indexOf("Stop on a cache miss when the run publishes the image"))
+    .toBeLessThan(tester.indexOf("- name: Prepare prebuilt CI images"));
   const rebuild = workflowStep(tester, "Rebuild the production image after a cache miss");
   expect(rebuild).toContain("if: steps.restore.outputs.cache-hit != 'true'");
   expect(rebuild).toContain('--label "org.opencontainers.image.revision=${{ github.sha }}"');

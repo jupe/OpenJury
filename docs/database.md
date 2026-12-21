@@ -448,6 +448,16 @@ Migration `52_published_ballot_counts_admin_only.sql` keeps the signature of
 group's admins. Members get null: an entry's ballot count reveals how many
 members voted, which only admins may see.
 
+Migration `53_announcement_push_outbox_indexes.sql` adds two indexes to the
+announcement push outbox of migration 50, which keeps finished deliveries.
+`announcement_push_outbox_subscription_idx` on `subscription_id` serves the
+cascade when a push subscription is deleted (expired-endpoint pruning,
+`delete_my_push_subscription`), so it no longer scans the delivery history.
+`announcement_push_pending_idx` is rebuilt as `(next_attempt_at, id) where
+finished_at is null`, the sort key of `claim_announcement_push`: a broadcast
+gives every recipient the same `next_attempt_at`, and each claim now reads the
+first due row in order instead of sorting the ties. Only indexes change.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is

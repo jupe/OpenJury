@@ -117,11 +117,25 @@ The image build and the browser tests are separate jobs:
 (after seven days unused, or earlier when the repository's cache is full), so a
 "Re-run failed jobs" may find no image for the run. Pull request and merge
 queue test jobs then rebuild the image from the same commit and test that,
-with a warning; they publish nothing, so testing a rebuild is safe. On main
-pushes, the test jobs and `publish` fail closed instead, with an error telling
-you to use **Re-run all jobs**: main publishes only the exact image its tests
-ran against, and a rebuild is not byte-identical. "Re-run all jobs" builds,
-caches, tests and publishes a new image under the new attempt's key.
+with a warning; they publish nothing, so testing a rebuild is safe. A run that
+publishes the image fails closed instead, with an error telling you to use
+**Re-run all jobs**, because a rebuild is not byte-identical:
+
+- On main pushes, the test jobs and `publish` stop: main publishes only the
+  exact image its tests ran against.
+- On pull requests that can deploy a preview (same repository and
+  `PREVIEW_CD_ENABLED` is `true`, the `PR preview` job's own conditions), the
+  test jobs stop too. Otherwise a retried shard would pass on a rebuild while
+  `preview-image` had already published the original image, and the preview
+  would deploy an image that shard never tested.
+- `Publish the PR preview image` stops when its own restore misses. It never
+  rebuilds, for the same reason: no test job would have tested that image.
+  The job is not part of `checks`, so this only skips the preview.
+
+"Re-run all jobs" builds, caches, tests and publishes a new image under the new
+attempt's key; on pull requests it also republishes the preview image, so the
+preview and the tests use the same image again. Fork PRs, PRs while previews
+are disabled, and the merge queue keep the cheaper rebuild-and-retry.
 
 | Selection | Parallel browser test jobs |
 | --- | --- |
