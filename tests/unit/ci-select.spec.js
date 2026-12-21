@@ -67,8 +67,10 @@ test("test-only changes run the changed browser specs plus smoke tests, or only 
   expect(playwrightArgs(specs)).toEqual(["--project=chromium", "tests/application.spec.ts",
     "tests/auth-groups.spec.ts", "tests/account-management.spec.ts"]);
   // Shared browser-test setup can affect every spec and project.
-  expect(pr("playwright.config.ts").ui).toBe("all");
-  expect(pr("tests/helpers.ts").ui).toBe("all");
+  expect(pr("tests/helpers.ts")).toEqual({ ...none, static: true, ui: "all" });
+  // The browser configuration also runs the unit test that keeps its project list
+  // in step with browserShards(), so a new project cannot pass a PR untested.
+  expect(pr("playwright.config.ts")).toEqual({ ...none, static: true, unit: true, ui: "all" });
 });
 
 test("the broadest selection wins, and deleted specs are not run", () => {

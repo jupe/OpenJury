@@ -1,6 +1,9 @@
 name: Prepare CI images
 description: Reuse preinstalled tools and dependencies, building locally only on a cache miss.
 inputs:
+  tools:
+    description: Prepare the tooling image (browsers, ShellCheck, Ansible).
+    default: 'true'
   dependencies:
     description: Also prepare Alpine production dependencies.
     default: 'false'
@@ -12,7 +15,7 @@ inputs:
     default: 'true'
 outputs:
   tools:
-    description: Local immutable tooling image ID.
+    description: Local immutable tooling image ID, empty unless tools were prepared.
     value: ${{ steps.images.outputs.tools }}
   dependencies:
     description: Local production dependency image tag.
@@ -30,6 +33,7 @@ runs:
       id: images
       shell: bash
       env:
+        INCLUDE_TOOLS: ${{ inputs.tools }}
         INCLUDE_DEPENDENCIES: ${{ inputs.dependencies }}
         REBUILD: ${{ inputs.rebuild }}
         PREPARE_WORKSPACE: ${{ inputs.prepare-workspace }}
@@ -46,7 +50,8 @@ runs:
         key="$(printf '%s\n%s\n' "$inputs" "$manifest" | sha256sum | cut -d ' ' -f 1)"
         registry="ghcr.io/${GITHUB_REPOSITORY,,}-ci"
         for target in tools dependencies; do
-          if [[ "$target" == dependencies && "$INCLUDE_DEPENDENCIES" != true ]]; then
+          if [[ "$target" == tools && "$INCLUDE_TOOLS" != true ]] \
+            || [[ "$target" == dependencies && "$INCLUDE_DEPENDENCIES" != true ]]; then
             continue
           fi
           tag="$registry:$target-$key"

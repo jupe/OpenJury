@@ -18,13 +18,16 @@ const core = { info() {}, warning() {} };
 // seen once) for reasons outside our code, so they fail only above 1 s.
 const shell = { annotation: { type: "budget", description: "50ms, fail 1000ms: runs a workflow step in a bash child process" } };
 
-for (const [cacheHit, dependencies, rebuild, pulls, builds] of [
-  ["true", "true", "false", 2, 0],
-  ["false", "true", "false", 2, 2],
-  ["true", "false", "false", 1, 0],
-  ["true", "true", "true", 0, 2],
+for (const [cacheHit, tools, dependencies, rebuild, pulls, builds] of [
+  ["true", "true", "true", "false", 2, 0],
+  ["false", "true", "true", "false", 2, 2],
+  ["true", "true", "false", "false", 1, 0],
+  ["true", "true", "true", "true", 0, 2],
+  // The image job prepares only the dependencies it builds from.
+  ["true", "false", "true", "false", 1, 0],
+  ["false", "false", "true", "false", 1, 1],
 ]) {
-  test(`CI image preparation: hit=${cacheHit}, dependencies=${dependencies}, rebuild=${rebuild}`, shell, () => {
+  test(`CI image preparation: hit=${cacheHit}, tools=${tools}, dependencies=${dependencies}, rebuild=${rebuild}`, shell, () => {
     const directory = mkdtempSync(join(tmpdir(), "openjury-ci-images-"));
     const output = join(directory, "output");
     const log = join(directory, "docker.log");
@@ -50,6 +53,7 @@ for (const [cacheHit, dependencies, rebuild, pulls, builds] of [
           GITHUB_OUTPUT: output,
           DOCKER_LOG: log,
           CACHE_HIT: cacheHit,
+          INCLUDE_TOOLS: tools,
           INCLUDE_DEPENDENCIES: dependencies,
           REBUILD: rebuild,
           PREPARE_WORKSPACE: "false",
@@ -60,8 +64,13 @@ for (const [cacheHit, dependencies, rebuild, pulls, builds] of [
       expect(commands.match(/^build /gm) || []).toHaveLength(builds);
       expect(commands).not.toMatch(/^push /m);
       const outputs = readFileSync(output, "utf8");
-      expect(outputs).toMatch(/^tools=sha256:[a-f0-9]{64}$/m);
-      expect(outputs).toMatch(/^tools-tag=ghcr.io\/jupe\/openjury-ci:tools-[a-f0-9]{64}$/m);
+      if (tools === "true") {
+        expect(outputs).toMatch(/^tools=sha256:[a-f0-9]{64}$/m);
+        expect(outputs).toMatch(/^tools-tag=ghcr.io\/jupe\/openjury-ci:tools-[a-f0-9]{64}$/m);
+      } else {
+        expect(commands).not.toContain(":tools-");
+        expect(outputs).not.toMatch(/^tools/m);
+      }
       expect(outputs.includes("dependencies=openjury-ci-dependencies:")).toBe(dependencies === "true");
     } finally {
       rmSync(directory, { recursive: true, force: true });
@@ -124,7 +133,15 @@ test("CI and deployment smoke tests reuse tools without installing packages on c
     expect(signOut).toContain('rm -rf "$DOCKER_CONFIG"');
     // Signed out before the pull request's code is built (the deploy job builds nothing).
     expect(job.indexOf("Sign out of the image registry")).toBeLessThan(job.indexOf("Build production image") >>> 0);
+    expect(job.indexOf("Sign out of the image registry"))
+      .toBeLessThan(job.indexOf("Rebuild the production image after a cache miss") >>> 0);
   }
+  // The image job needs only the dependencies image; the test jobs need tools, and
+  // dependencies only to rebuild after a cache miss.
+  expect(workflowStep(workflowJob(ci, "image"), "Prepare prebuilt CI images")).toContain("tools: 'false'");
+  const testImages = workflowStep(workflowJob(ci, "test"), "Prepare prebuilt CI images");
+  expect(testImages).not.toContain("tools:");
+  expect(testImages).toContain("dependencies: ${{ steps.restore.outputs.cache-hit != 'true' }}");
   // Browserless jobs install the locked dependencies from the npm cache instead.
   for (const name of ["static", "unit"]) {
     const job = workflowJob(ci, name);
@@ -153,26 +170,65 @@ test("main release handoff does not depend on artifact storage or bypass checks"
   expect(ci.indexOf("- name: Test production image")).toBeLessThan(ci.indexOf("- name: Publish tested main image"));
   expect(ci).not.toContain("actions/attest");
   expect(ci).not.toContain("attestations:");
-  const upload = workflowStep(ci, "Upload tested image");
-  expect(upload).toContain("if: github.event_name == 'pull_request' && steps.preview-image.outcome != 'success'");
-  expect(upload).not.toContain("github.event_name == 'push'");
+  // Preview publication runs only for pull requests, beside the test jobs rather than before them.
+  const previewImage = workflowJob(ci, "preview-image");
+  expect(previewImage).toContain("needs: image\n");
+  expect(previewImage).toContain("if: github.event_name == 'pull_request'\n");
+  expect(workflowJob(ci, "test")).toContain("needs: [changes, image]");
+  expect(workflowJob(ci, "image")).not.toMatch(/docker push|upload-artifact|packages: write/);
+  // A failed preview push falls back to the image archive instead of failing the job.
+  expect(workflowStep(previewImage, "Publish PR image for the dev preview")).toContain("continue-on-error: true");
+  const upload = workflowStep(previewImage, "Upload tested image");
+  expect(upload).toContain("if: steps.preview-image.outcome != 'success'");
+  expect(upload).toContain("continue-on-error: true");
   // Main publishes only after every browser test job passed, from the Actions cache, never artifacts.
   const publisher = workflowJob(ci, "publish");
   expect(publisher).toContain("needs: [image, test]");
   expect(publisher).toContain("if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n");
   expect(publisher).not.toMatch(/always\(\)|failure\(\)|cancelled\(\)|continue-on-error|download-artifact|docker build/);
   expect(publisher.indexOf("- name: Restore the tested image")).toBeLessThan(publisher.indexOf("- name: Publish tested main image"));
-  // Every test job and publish load exactly the image the image job built.
-  for (const [job, step] of [["test", "Restore the production image"], ["publish", "Restore the tested image"]]) {
+  // Every consumer loads exactly the image the image job built, from the cache entry of its run attempt.
+  for (const [job, step] of [["test", "Restore the production image"], ["publish", "Restore the tested image"],
+    ["preview-image", "Restore the tested image"]]) {
     const restore = workflowStep(workflowJob(ci, job), step);
     expect(restore).toContain("uses: actions/cache/restore@");
     expect(restore).toContain("key: ${{ needs.image.outputs.cache-key }}");
-    expect(restore).toContain("fail-on-cache-miss: true");
     expect(workflowJob(ci, job)).toContain('[[ "$(docker image inspect openjury:ci --format \'{{.Id}}\')" == "$IMAGE_ID" ]]');
     expect(workflowJob(ci, job)).toContain("IMAGE_ID: ${{ needs.image.outputs.id }}");
-    expect(workflowJob(ci, job)).not.toContain("docker build");
   }
+  expect(workflowStep(previewImage, "Restore the tested image")).toContain("fail-on-cache-miss: true");
+  expect(previewImage).not.toContain("docker build");
+  // After a cache eviction, publish fails closed rather than publish an untested rebuild.
+  expect(workflowStep(publisher, "Restore the tested image")).not.toContain("fail-on-cache-miss");
+  const gone = workflowStep(publisher, "Stop when the tested image is gone");
+  expect(gone).toContain("if: steps.restore.outputs.cache-hit != 'true'");
+  expect(gone).toContain("Re-run all jobs");
+  expect(gone).toContain("exit 1");
+  expect(publisher.indexOf("Stop when the tested image is gone")).toBeLessThan(publisher.indexOf("- name: Load the tested image"));
+  // A test job rebuilds the same commit after a miss, except on main, whose publish must use the tested image.
+  const tester = workflowJob(ci, "test");
+  expect(workflowStep(tester, "Restore the production image")).not.toContain("fail-on-cache-miss");
+  const mainMiss = workflowStep(tester, "Stop on a main cache miss");
+  expect(mainMiss).toContain("if: steps.restore.outputs.cache-hit != 'true' && github.event_name == 'push'");
+  expect(mainMiss).toContain("Re-run all jobs");
+  expect(mainMiss).toContain("exit 1");
+  expect(tester.indexOf("Stop on a main cache miss")).toBeLessThan(tester.indexOf("- name: Prepare prebuilt CI images"));
+  const rebuild = workflowStep(tester, "Rebuild the production image after a cache miss");
+  expect(rebuild).toContain("if: steps.restore.outputs.cache-hit != 'true'");
+  expect(rebuild).toContain('--label "org.opencontainers.image.revision=${{ github.sha }}"');
+  expect(workflowStep(tester, "Load the production image")).toContain("if: steps.restore.outputs.cache-hit == 'true'");
   expect(workflowStep(ci, "Cache image for the test jobs")).toContain("key: ${{ steps.save.outputs.cache-key }}");
+  // cache/save only warns on failure, so the image job fails unless the exact entry exists.
+  const imageJob = workflowJob(ci, "image");
+  const lookup = workflowStep(imageJob, "Look up the cached image");
+  expect(lookup).toContain("uses: actions/cache/restore@");
+  expect(lookup).toContain("key: ${{ steps.save.outputs.cache-key }}");
+  expect(lookup).toContain("lookup-only: true");
+  expect(lookup).not.toContain("restore-keys");
+  const required = workflowStep(imageJob, "Require the cached image");
+  expect(required).toContain("if: steps.cached.outputs.cache-hit != 'true'");
+  expect(required).toContain("exit 1");
+  expect(imageJob.indexOf("- name: Cache image for the test jobs")).toBeLessThan(imageJob.indexOf("- name: Look up the cached image"));
   expect(workflowStep(ci, "Save image for the test jobs")).toContain("openjury-image-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT");
   const release = readFileSync(resolve(".github/workflows/release.yml"), "utf8");
   expect(release).not.toMatch(/download-artifact|docker (build|load)|release-image/);
@@ -334,20 +390,23 @@ test("required CI status needs every selected job to pass and every other job to
 test("PR CI includes trusted preview orchestration after checks with fork and docs skips", () => {
   const ci = readFileSync(resolve(".github/workflows/ci.yml"), "utf8");
   const preview = ci.split("\n  preview:")[1];
-  expect(preview).toContain("needs: [image, checks]");
+  expect(preview).toContain("needs: [preview-image, checks]");
+  // `checks` needs the skipped `publish`; without a status function the implicit success() would skip this.
+  expect(preview).toContain("!cancelled() &&");
+  expect(preview).toContain("needs.preview-image.result == 'success' &&");
+  expect(preview).toContain("needs.checks.result == 'success' &&");
   expect(preview).toContain("github.event_name == 'pull_request'");
   expect(preview).toContain("vars.PREVIEW_CD_ENABLED == 'true'");
   expect(preview).toContain("github.event.pull_request.head.repo.full_name == github.repository");
-  expect(preview).toContain("needs.image.outputs.preview-artifact != ''");
+  expect(preview).toContain("needs.preview-image.outputs.preview-artifact != ''");
   expect(preview).toContain("uses: jupe/OpenJury/.github/workflows/preview.yml@50d123dcc5a2600c27fa91a540be7501ed46e252");
   expect(preview).not.toMatch(/uses: (?:\.\/\.github\/workflows\/preview\.yml|jupe\/OpenJury\/\.github\/workflows\/preview\.yml@main)/);
   expect(preview).toContain("sha: ${{ github.event.pull_request.head.sha }}");
-  expect(preview).toContain("artifact: ${{ needs.image.outputs.preview-artifact }}");
+  expect(preview).toContain("artifact: ${{ needs.preview-image.outputs.preview-artifact }}");
   expect(ci).toContain("vars.PREVIEW_CD_ENABLED == 'true' && github.run_id || 'latest'");
   expect(ci).toContain("cancel-in-progress: true");
   expect(ci).toContain("steps.upload_image_ref.outcome == 'success'");
   expect(ci).toContain("steps.upload_tested_image.outcome == 'success'");
-  expect(ci).toContain("continue-on-error: ${{ github.event_name == 'pull_request' }}");
   expect(ci).toContain("continue-on-error: true");
   const workflow = readFileSync(resolve(".github/workflows/preview.yml"), "utf8");
   expect(workflow).toContain("workflow_call:");
