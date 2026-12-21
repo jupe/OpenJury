@@ -56,3 +56,17 @@ test("signed-out visitors cannot ask", async ({ db }) => {
   await db.as("", "anon");
   await expect(results(db)).rejects.toThrow();
 });
+
+test("only group admins see how many ballots each published entry got", async ({ db }) => {
+  await seed(db);
+  const counts = (db: TestDatabase) => db.query<{ title: string; vote_count: number | null }>(
+    `select title, vote_count from public.get_published_competition_results('${published}') order by rank`);
+  await db.as(ana);
+  expect((await counts(db)).rows).toEqual([
+    { title: "Cake", vote_count: null }, { title: "Tart", vote_count: null }, { title: "Pie", vote_count: null },
+  ]);
+  await db.as(lead);
+  expect((await counts(db)).rows).toEqual([
+    { title: "Cake", vote_count: 2 }, { title: "Tart", vote_count: 2 }, { title: "Pie", vote_count: 0 },
+  ]);
+});

@@ -253,7 +253,8 @@ type SavedScore = { entry_number: number; category_id: string; score: number };
 type PublishedResult = {
   rank: number;
   score: number | null;
-  vote_count: number;
+  /** Null for members: only group admins learn how many ballots an entry got. */
+  vote_count: number | null;
   title: string;
   creator_id: string;
   creator_name: string;
@@ -1615,7 +1616,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                     ? <p>{t("Disqualified")}</p>
                     : <p><span className="result-score text-slate-900">{result.score === null ? "—" : `${formatPoints(result.score, locale)} ${t(result.score === 1 ? "point" : "points")}`}</span>
                       {/* How many voted is participation, which only admins follow. */}
-                      {isAdmin && <> · {t(result.vote_count === 1 ? "1 complete ballot" : "{count} complete ballots", { count: result.vote_count })}</>}</p>}
+                      {isAdmin && result.vote_count !== null && <> · {t(result.vote_count === 1 ? "1 complete ballot" : "{count} complete ballots", { count: result.vote_count })}</>}</p>}
                 </li>
               ))}
             </ol>
