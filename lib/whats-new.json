@@ -1,0 +1,15 @@
+[
+  {
+    "id": "2026-12-20-whats-new",
+    "date": "2026-12-20",
+    "notify": false,
+    "en": {
+      "title": "See what's new in OpenJury",
+      "body": "Find noteworthy improvements and fixes in What's new. A dot in the header shows updates you haven't read on this device. Especially important updates may also arrive as push notifications if you've enabled them in Profile."
+    },
+    "fi": {
+      "title": "Katso OpenJuryn uutuudet",
+      "body": "Löydät tärkeät parannukset ja korjaukset Uutta-sivulta. Yläpalkin piste kertoo tällä laitteella lukemattomista päivityksistä. Erityisen tärkeistä päivityksistä voidaan lähettää myös push-ilmoitus, jos olet ottanut ilmoitukset käyttöön profiilissasi."
+    }
+  }
+]

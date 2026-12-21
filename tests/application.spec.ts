@@ -10,6 +10,25 @@ test("health endpoint @smoke", async ({ request }) => {
   expect(await response.json()).toEqual({ status: "ok" });
 });
 
+test("What's new marks updates read on this device and preserves the public page @mobile", async ({ page }) => {
+  await page.route("**/runtime-config.js", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: 'window.__OPENJURY_CONFIG__ = {SUPABASE_URL: "https://foundation.supabase.co", SUPABASE_ANON_KEY: "public-test-anon"};',
+  }));
+  await page.route("https://foundation.supabase.co/**", (route) => route.abort());
+  await page.goto("/");
+  const link = page.getByRole("link", { name: "What's new — unread updates", exact: true });
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page).toHaveURL(/\/whats-new$/);
+  await expect(page.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
+  await expect(page.locator("article").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "What's new", exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("link", { name: "What's new", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
 async function checkLandingNavigation(page: Page) {
   test.setTimeout(120_000);
   const privateRequests: string[] = [];

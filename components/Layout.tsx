@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { ConnectionBanner, ConnectionDot } from "@/components/ConnectionStatus";
 import MobileNavigation, { DesktopSections } from "@/components/MobileNavigation";
 import Rosette from "@/components/Rosette";
+import { WhatsNewLink } from "@/components/WhatsNew";
 import { LocalizedText, useLocale } from "@/lib/i18n";
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -22,6 +23,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           </Link>
           <DesktopSections />
           <div className="flex items-center gap-2">
+            <WhatsNewLink />
             <ConnectionDot />
             {/* Filled with the account menu by AuthBoundary once signed in. */}
             <div id="account-menu-slot" className="flex items-center" />

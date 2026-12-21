@@ -40,7 +40,7 @@ test("user interface changes run every check and all three browser projects", ()
 });
 
 test("server code and build configuration run checks, unit tests and Chromium", () => {
-  for (const file of ["lib/supabase.ts", "next.config.ts", "tsconfig.json", "Dockerfile", ".dockerignore"]) {
+  for (const file of ["lib/supabase.ts", "lib/whats-new.json", "next.config.ts", "tsconfig.json", "Dockerfile", ".dockerignore"]) {
     expect(pr(file), file).toEqual({ ...none, static: true, unit: true, ui: "chromium" });
   }
 });
