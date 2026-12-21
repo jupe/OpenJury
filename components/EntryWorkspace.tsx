@@ -754,6 +754,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   // member saves or cancels, so the old entry and the form never show together.
   // Keyed by competition, so moving to another competition starts closed.
   const [editingId, setEditingId] = useState<string | null>(null);
+  // Photos still being prepared (resized) after a pick; saving waits for them.
+  const [preparing, setPreparing] = useState(0);
+  const selection = useRef(0);
   const editing = editingId === competitionId;
   const setEditing = (open: boolean) => setEditingId(open ? competitionId : null);
   const editButton = useRef<HTMLButtonElement>(null);
@@ -788,6 +791,17 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         .maybeSingle();
       if (result.error || !result.data) {
         setGroupId(null);
+        // Deleted, or access revoked: what is on screen is no longer theirs to see.
+        // (A failed request keeps the page, with the error above it.)
+        if (!result.error) {
+          loaded.current = null;
+          setCompetition(null);
+          setSubmission(null);
+          setBlindEntries([]);
+          setPublishedResults([]);
+          setPublishedCategoryResults([]);
+          setEditingId(null);
+        }
         setError(result.error
           ? localizedFailure("Unable to load competition: {error}", result.error)
           : { message: "Competition not found or access denied." });
@@ -958,6 +972,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   }
 
   function cancelEditing() {
+    selection.current++;
     setTitle(loaded.current?.title ?? submission?.title ?? "");
     setSubmissionText(loaded.current?.text ?? submission?.submission_text ?? "");
     setNewFiles([]);
@@ -971,7 +986,19 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const maxSubmissionImages = competition?.max_submission_images ?? MAX_MEDIA_FILES;
 
   async function selectFiles(files: FileList | null, append = false) {
-    const selected = await Promise.all(Array.from(files || []).map(fitImage));
+    const picked = Array.from(files || []);
+    if (!picked.length) return;
+    // Large photos are resized first. Cancel bumps the generation, so a
+    // result that lands after it is dropped rather than refilling the draft.
+    const generation = selection.current;
+    setPreparing((count) => count + 1);
+    let selected: File[];
+    try {
+      selected = await Promise.all(picked.map(fitImage));
+    } finally {
+      setPreparing((count) => Math.max(0, count - 1));
+    }
+    if (generation !== selection.current) return;
     const existing = append ? newFiles : [];
     const available = maxSubmissionImages - activeMedia.length - existing.length;
     if (selected.length > available) {
@@ -999,7 +1026,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !competition || !editable) return;
+    if (saving || preparing || !competition || !editable) return;
     if (competition.submission_type !== "text" && activeMedia.length + newFiles.length === 0) {
       setError(t("Add at least one photo: a photo entry cannot be saved without one."));
       setSaveMessage("");
@@ -1039,15 +1066,21 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       }
 
       const initialKeys = submission?.media_keys || [];
-      const { data: initialId, error: initialError } = await client.rpc("save_submission", {
-        p_competition_id: competitionId,
-        p_entry_id: entryId,
-        p_title: title.trim(),
-        p_media_keys: initialKeys,
-      });
-      if (initialError || !initialId) throw initialError || new Error(t("Unable to save submission."));
-      const savedEntryId = initialId;
-      entryId = savedEntryId;
+      // Uploads need an entry id: a first entry is created before them. An
+      // existing entry changes only in the final save, so a failed upload
+      // leaves it exactly as it was (and Cancel's restored values true).
+      let savedEntryId = entryId;
+      if (!savedEntryId) {
+        const { data: initialId, error: initialError } = await client.rpc("save_submission", {
+          p_competition_id: competitionId,
+          p_entry_id: null,
+          p_title: title.trim(),
+          p_media_keys: initialKeys,
+        });
+        if (initialError || !initialId) throw initialError || new Error(t("Unable to save submission."));
+        savedEntryId = initialId as string;
+        entryId = savedEntryId;
+      }
 
       for (const file of newFiles) {
         const type = mediaType(file);
@@ -1311,7 +1344,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
             {editable && <p className="text-xs text-slate-500">{t("Editable until entries close.")}</p>}
           </>
         )}
-        {competition.submission_type === "text" && !editable && submission.submission_text && (
+        {competition.submission_type === "text" && submission.submission_text && (
           <details>
             <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-indigo-700 underline underline-offset-4">{t("Read your entry")}</summary>
             <SubmissionText text={submission.submission_text} />
@@ -1324,13 +1357,6 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         </Button>
       )}
     </section>
-  );
-  // A sent text entry stays readable, a tap away.
-  const ownText = ownEntry && competition.submission_type === "text" && submission?.submission_text && (
-    <details className="own-entry-text rounded-xl border border-slate-200 px-3">
-      <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-semibold text-slate-900">{t("Show your text")}</summary>
-      <p className="whitespace-pre-wrap break-words pb-3 text-sm">{submission.submission_text}</p>
-    </details>
   );
   const savedNotice = saveMessage && !showForm && (
     <p role="status" className="rounded-lg bg-emerald-50 p-3 font-medium text-emerald-800">{saveMessage}</p>
@@ -1363,7 +1389,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         <section aria-labelledby="participation-heading" className="participation space-y-3">
           <h2 id="participation-heading" className="sr-only">{t("Your participation")}</h2>
           {/* While entries are open the entry is the member's part; while voting, the ballot comes first. */}
-          {competition.status !== "voting" && <>{ownEntry}{ownText}{savedNotice}</>}
+          {competition.status !== "voting" && <>{ownEntry}{savedNotice}</>}
           {competition.status === "results_published" && myPlace && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber-50 p-3">
               <p className="my-result flex min-w-0 items-center gap-3 font-semibold text-slate-900" data-testid="my-result">
@@ -1408,7 +1434,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
               )}
             </div>
           )}
-          {competition.status === "voting" && <>{ownEntry}{ownText}</>}
+          {competition.status === "voting" && ownEntry}
           {role && ["draft", "submission", "voting"].includes(competition.status) && (
             <CompetitionRole
               inline
@@ -1550,9 +1576,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
               {submission && (
                 <Button variant="secondary" disabled={saving} onClick={cancelEditing}>{t("Cancel")}</Button>
               )}
-              <Button type="submit" disabled={saving} className="gap-2">
-                <Icon name={saving ? "pending" : "save"} className="size-5" />
-                {t(saving ? "Saving…" : submission ? "Save submission" : "Submit entry")}
+              <Button type="submit" disabled={saving || preparing > 0} className="gap-2">
+                <Icon name={saving || preparing ? "pending" : "save"} className="size-5" />
+                {t(saving ? "Saving…" : preparing ? "Preparing photo…" : submission ? "Save submission" : "Submit entry")}
               </Button>
             </div>
           </form>
