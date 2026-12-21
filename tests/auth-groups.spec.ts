@@ -486,6 +486,137 @@ test("enabling notifications answers instead of hanging when Android never repli
   await expectPhoneLayout(page);
 });
 
+type PushState = {
+  lookupDelay: number; lookupFails: boolean; subscribeDelay: number; unsubscribeDelay: number;
+  subscribed: boolean; subscribeCalls: number; unsubscribed: number;
+};
+
+/** Android push whose registration and removal take as long as the test sets. */
+async function configureSlowPush(page: Page) {
+  await configure(page, true);
+  await page.clock.install();
+  const counts = { posts: 0 };
+  await page.route("**/api/push/subscriptions", (route) => {
+    if (route.request().method() === "POST") counts.posts++;
+    return route.fulfill({ json: { publicKey: Buffer.alloc(65, 1).toString("base64url") } });
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 14; SM-S918B) Chrome/131.0 Mobile" });
+    Object.defineProperty(navigator, "platform", { value: "Linux armv8l" });
+    const state = {
+      lookupDelay: 0, lookupFails: false, subscribeDelay: 25_000, unsubscribeDelay: 0,
+      subscribed: false, subscribeCalls: 0, unsubscribed: 0,
+    };
+    // No timer for no delay, so when each step runs does not depend on the fake clock.
+    const later = async (ms: number) => { if (ms) await new Promise<void>((resolve) => setTimeout(resolve, ms)); };
+    const subscription = {
+      endpoint: "https://fcm.googleapis.com/fcm/send/slow-device",
+      toJSON() { return { endpoint: this.endpoint, keys: {} }; },
+      unsubscribe: async () => {
+        await later(state.unsubscribeDelay);
+        state.unsubscribed++;
+        state.subscribed = false;
+        return true;
+      },
+    };
+    const worker = { pushManager: {
+      getSubscription: async () => {
+        await later(state.lookupDelay);
+        if (state.lookupFails) throw new Error("Lookup failed");
+        return state.subscribed ? subscription : null;
+      },
+      subscribe: async () => {
+        state.subscribeCalls++;
+        await later(state.subscribeDelay);
+        state.subscribed = true;
+        return subscription;
+      },
+    } };
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: { register: async () => worker, ready: Promise.resolve(worker) },
+    });
+    Object.defineProperty(window, "PushManager", { value: class {} });
+    Object.defineProperty(window, "Notification", { value: { permission: "granted", requestPermission: async () => "granted" } });
+    Object.assign(window, { notificationState: state });
+  });
+  const state = () => page.evaluate(() => (window as unknown as { notificationState: PushState }).notificationState);
+  const set = (values: Partial<PushState>) => page.evaluate((values) => {
+    Object.assign((window as unknown as { notificationState: PushState }).notificationState, values);
+  }, values);
+  const alert = page.getByRole("alert").filter({ hasNotText: /^$/ }).filter({ hasText: /notification|OpenJury/i });
+  const enable = page.getByRole("button", { name: "Enable notifications", exact: true });
+  // The first attempt gives up while its registration is still on its way.
+  const giveUp = async () => {
+    await enable.click();
+    await page.clock.fastForward(20_000);
+    await expect(alert).toContainText("This device could not register for notifications.");
+    await expect(enable).toBeEnabled();
+  };
+  return { counts, state, set, alert, enable, giveUp };
+}
+
+test("a failed notification retry still removes the late registration it adopted @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await page.goto("/profile");
+  await push.set({ subscribeDelay: 60_000 });
+  await push.giveUp();
+  // The retry's own lookup would fail, and the late registration has not come yet.
+  await push.set({ lookupFails: true });
+  await push.giveUp();
+  // It arrives with no attempt left to save it, so it is removed, not left unsaved.
+  await page.clock.fastForward(60_000);
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(1);
+  expect((await push.state()).subscribed).toBe(false);
+  expect(push.counts.posts).toBe(0);
+  expect((await push.state()).subscribeCalls).toBe(1);
+});
+
+test("a notification retry waits for a late registration's removal before saving @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await page.goto("/profile");
+  await push.set({ unsubscribeDelay: 10_000 });
+  await push.giveUp();
+  // The late registration arrives and its slow removal starts.
+  await page.clock.fastForward(6_000);
+  await expect.poll(async () => (await push.state()).subscribed).toBe(true);
+  // A retry now waits for that removal, then registers again and saves that.
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await page.clock.fastForward(15_000);
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  const state = await push.state();
+  expect(state.unsubscribed).toBe(1);
+  expect(state.subscribed).toBe(true);
+  expect(state.subscribeCalls).toBe(2);
+  expect(push.counts.posts).toBe(1);
+});
+
+test("a notification retry after navigating back adopts the earlier late registration @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await page.goto("/dashboard");
+  await page.getByRole("button", { name: /^Account \(/ }).click();
+  await page.locator("#account-menu-slot").getByRole("link", { name: "Profile" }).click();
+  await push.giveUp();
+  // Leaving the page and coming back mounts the card again.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/\/profile$/);
+  await expect(push.enable).toBeEnabled();
+  // The retry adopts the registration still on its way and saves it; the
+  // earlier attempt does not remove it once it arrives.
+  await push.enable.click();
+  await page.clock.fastForward(20_000);
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  await page.clock.fastForward(60_000);
+  const state = await push.state();
+  expect(state.subscribed).toBe(true);
+  expect(state.unsubscribed).toBe(0);
+  // The retry also looked up and registered itself: the browser answers both with its one subscription.
+  expect(state.subscribeCalls).toBe(2);
+  expect(push.counts.posts).toBe(1);
+});
+
 test("Android without push APIs shows a supported-browser hint without requesting permission @mobile", async ({ page }) => {
   await configure(page, true);
   await page.addInitScript(() => {
@@ -900,6 +1031,47 @@ test.describe("without a saved language choice", () => {
     await expect(page.getByRole("button", { name: /^Account \(/ })).toBeVisible();
   });
 
+  test("signed-out visitors choose their language, and either language can be saved @mobile", async ({ page }) => {
+    await configure(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Kilpailuja jokaiselle yhteisölle");
+    // Where the account menu goes once signed in: automatic until chosen.
+    const language = page.getByRole("banner").getByRole("combobox", { name: "Kieli", exact: true });
+    await expect(language).toHaveValue("auto");
+    await expect(language.getByRole("option")).toHaveText(["Automaattinen (ryhmän kieli)", "Suomi", "English"]);
+    const box = (await language.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    await expectPhoneLayout(page);
+
+    await language.selectOption("en");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("banner").getByRole("combobox", { name: "Language", exact: true })).toHaveValue("en");
+    expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBe("en");
+    await expect(page.getByRole("button", { name: "Send sign-in link" })).toBeVisible();
+
+    // Back to automatic: the saved choice is cleared and Finnish applies again.
+    await page.getByRole("banner").getByRole("combobox", { name: "Language", exact: true }).selectOption("auto");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fi");
+    expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBeNull();
+
+    // Finnish, already shown, can still be saved explicitly.
+    await language.selectOption("fi");
+    await expect(language).toHaveValue("fi");
+    expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBe("fi");
+
+    // Signed in, the account menu shows the same saved choice.
+    await configure(page, true);
+    await page.goto("/dashboard");
+    await page.getByRole("button", { name: /^Tili \(/ }).click();
+    const menuLanguage = page.locator("#account-menu-slot").getByRole("combobox", { name: "Kieli", exact: true });
+    await expect(menuLanguage).toHaveValue("fi");
+    await menuLanguage.selectOption("auto");
+    expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBeNull();
+    await expect(menuLanguage).toHaveValue("auto");
+  });
+
   test("an English group's pages and invite links are in English @mobile", async ({ page }) => {
     const competitionId = "33333333-3333-4333-8333-333333333333";
     await configure(page, true);
@@ -924,15 +1096,85 @@ test.describe("without a saved language choice", () => {
     // The group's language is no choice of the visitor's: other pages stay Finnish.
     expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBeNull();
 
-    await configure(page, false);
-    await page.route(`${supabaseURL}/rest/v1/rpc/get_invite_preview`, (route) => route.fulfill({
+    // A fresh page, since this page's init script keeps restoring the session.
+    const signedOut = await page.context().newPage();
+    await configure(signedOut, false);
+    await signedOut.route(`${supabaseURL}/rest/v1/rpc/get_invite_preview`, (route) => route.fulfill({
       json: [{ group_name: "Baking club", expires_at: "2026-12-31T12:00:00Z", default_locale: "en" }],
     }));
-    await page.addInitScript(() => localStorage.removeItem("sb-foundation-auth-token"));
-    await page.goto(`/invite/${"e".repeat(64)}`);
-    await expect(page.getByRole("heading", { name: "Join Baking club" })).toBeVisible();
+    await signedOut.addInitScript(() => localStorage.removeItem("sb-foundation-auth-token"));
+    await signedOut.goto(`/invite/${"e".repeat(64)}`);
+    await expect(signedOut.getByRole("heading", { name: "Join Baking club" })).toBeVisible();
+    await expect(signedOut.locator("html")).toHaveAttribute("lang", "en");
+    await expectPhoneLayout(signedOut);
+  });
+
+  test("applying a group's language does not load the page again @mobile", async ({ page }) => {
+    await mockRealtime(page);
+    await configure(page, true);
+    await page.route(`${supabaseURL}/rest/v1/groups**`, (route) => route.fulfill({
+      json: { id: groupId, name: "Baking club", default_locale: "en" },
+    }));
+    await page.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => route.fulfill({
+      json: [{ group_id: groupId, group_name: "Baking club", is_member: true, default_locale: "en" }],
+    }));
+    // Each distinct request, by path and query, with how often it was sent.
+    const counts = new Map<string, number>();
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (!url.pathname.startsWith("/rest/v1/")) return;
+      const key = `${url.pathname}?${url.search}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    });
+    const sent = (path: string) => [...counts].filter(([key]) => key.startsWith(`${path}?`)).map(([, count]) => count);
+
+    // The group page loads the group, the membership, the overview and the members once.
+    await page.goto(`/group/${groupId}`);
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    await expectPhoneLayout(page);
+    await expect(page.getByRole("heading", { name: "Group settings" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(sent("/rest/v1/groups")).toEqual([1]);
+    // The group and its competitions list each check the membership once.
+    expect(sent("/rest/v1/group_members")).toEqual([2]);
+    expect(sent("/rest/v1/rpc/get_my_groups")).toEqual([1]);
+    expect(sent("/rest/v1/rpc/get_group_members")).toEqual([1]);
+    expect([...counts].filter(([key, count]) => count > 1 && !key.startsWith("/rest/v1/group_members?"))).toEqual([]);
+
+    // The invite page asks for its invite once.
+    counts.clear();
+    await page.goto(`/invite/${"f".repeat(64)}`);
+    await expect(page.getByText("You are already a member of this group.")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await page.waitForLoadState("networkidle");
+    expect(sent("/rest/v1/rpc/get_group_invite")).toEqual([1]);
+  });
+
+  test("an open invite follows the group's language for members @mobile", async ({ page }) => {
+    const realtime = await mockRealtime(page);
+    await configure(page, true);
+    let invite = { group_id: groupId, group_name: "Baking club", is_member: true, default_locale: "fi" };
+    await page.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => route.fulfill({ json: [invite] }));
+    await page.goto(`/invite/${"f".repeat(64)}`);
+    await expect(page.getByText("Olet jo tämän ryhmän jäsen.")).toBeVisible();
+    await expect.poll(() => realtime.hasChannel(`group:${groupId}`)).toBe(true);
+
+    // An admin switches the group to English: the open invite follows.
+    invite = { ...invite, default_locale: "en" };
+    realtime.broadcast(`group:${groupId}`, "data_changed");
+    await expect(page.getByText("You are already a member of this group.")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+
+    // Nonmembers cannot follow the private group topic, so they do not try.
+    const nonmember = await page.context().newPage();
+    const nonmemberRealtime = await mockRealtime(nonmember);
+    await configure(nonmember, true);
+    await nonmember.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => route.fulfill({
+      json: [{ group_id: secondId, group_name: "Music club", is_member: false, default_locale: "en" }],
+    }));
+    await nonmember.goto(`/invite/${"f".repeat(64)}`);
+    await expect(nonmember.getByRole("button", { name: "Join group" })).toBeVisible();
+    await expect.poll(() => nonmemberRealtime.hasChannel(`user:${userId}`)).toBe(true);
+    expect(nonmemberRealtime.hasChannel(`group:${secondId}`)).toBe(false);
   });
 });
 
@@ -3116,6 +3358,62 @@ test("the competition page leads with the member's next step, and voting moves t
   await expect(page.getByRole("status")).toContainText("Couldn't save your vote for Entry 8");
   await expect(entry(9).getByRole("heading", { name: "Entry 9" })).not.toBeFocused();
   await expect(entry(8).getByRole("heading", { name: "Entry 8" })).toBeInViewport();
+});
+
+test("a slow vote save does not pull a voter back after they move on @mobile", async ({ page }) => {
+  const competitionId = "33333333-3333-4333-8333-333333333333";
+  const lookId = "55555555-5555-4555-8555-555555555555";
+  const held: Array<() => void> = [];
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: competitionId, group_id: groupId, name: "Harbour lights", status: "voting",
+      submission_deadline: null, voting_deadline: null, competition_participants: [{ role: "audience" }],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/categories**`, (route) => route.fulfill({
+    json: [{ id: lookId, name: "Look", max_score: 3 }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [] }));
+  // Tall entries, so one can scroll fully out of view.
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_blind_voting_entries`, (route) => route.fulfill({
+    json: [7, 8, 9, 10].map((entry_number) => ({
+      entry_number, media_keys: [], submission_text: `Entry text ${entry_number}\n`.repeat(40),
+    })),
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_ballot`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/save_ballot`, (route) => {
+    held.push(() => void route.fulfill({ status: 204 }));
+  });
+  const entry = (number: number) => page.locator(`#entry-${number}`);
+  const release = async (number: number) => {
+    await expect.poll(() => held.length).toBe(1);
+    const saved = page.waitForResponse((response) => response.url().includes("/rpc/save_ballot"));
+    held.shift()!();
+    await saved;
+    await expect(page.getByRole("status")).toContainText(`Vote recorded · Entry ${number}`);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+
+  await page.goto(`/competition/${competitionId}`);
+  await expect(entry(7).getByRole("heading", { name: "Entry 7" })).toBeVisible();
+
+  // Finishing entry 7, then moving on to entry 9 while it saves, stays at entry 9.
+  await entry(7).getByRole("button", { name: "2 of 3 points" }).click();
+  const target = entry(9).getByRole("button", { name: "1 of 3 points" });
+  await target.focus();
+  await release(7);
+  await expect(target).toBeFocused();
+  await expect(entry(8).getByRole("heading", { name: "Entry 8" })).not.toBeFocused();
+  await expect(target).toBeInViewport();
+
+  // Scrolling away from a finished entry while it saves also keeps the view.
+  await entry(8).getByRole("button", { name: "3 of 3 points" }).click();
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await expect(entry(8)).not.toBeInViewport();
+  await release(8);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(entry(10).getByRole("heading", { name: "Entry 10" })).not.toBeFocused();
 });
 
 test("admins discard private review data after membership is revoked", async ({ page }) => {

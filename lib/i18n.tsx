@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 export type Locale = "en" | "fi";
 
@@ -45,6 +45,15 @@ function getServerLocaleSnapshot(): Locale {
   return DEFAULT_LOCALE;
 }
 
+function getChoiceSnapshot(): Locale | null {
+  if (explicitLocale === undefined) explicitLocale = readExplicitLocale();
+  return explicitLocale;
+}
+
+function getServerChoiceSnapshot(): Locale | null {
+  return null;
+}
+
 function subscribeToLocale(listener: () => void) {
   localeListeners.add(listener);
   const handleStorage = (event: StorageEvent) => {
@@ -65,11 +74,15 @@ function subscribeToLocale(listener: () => void) {
   };
 }
 
-/** Saves an explicit choice, which then wins over every default. */
-function updateLocale(locale: Locale) {
+/**
+ * Saves an explicit choice, which then wins over every default. Null clears
+ * it, so the context's language or DEFAULT_LOCALE applies again.
+ */
+function updateLocale(locale: Locale | null) {
   explicitLocale = locale;
   try {
-    window.localStorage.setItem(STORAGE_KEY, locale);
+    if (locale) window.localStorage.setItem(STORAGE_KEY, locale);
+    else window.localStorage.removeItem(STORAGE_KEY);
   } catch {
     // Language preference remains available for this session.
   }
@@ -928,12 +941,16 @@ const finnish: Record<string, string> = {
   "exclude": "sulje pois",
   "bottom": "alareunaan",
   "remove_content": "poista sisältö",
+  "Automatic (group language)": "Automaattinen (ryhmän kieli)",
 };
 
 type TranslationValues = Record<string, string | number>;
 type LocaleContextValue = {
+  /** The language shown. */
   locale: Locale;
-  setLocale: (locale: Locale) => void;
+  /** The person's saved choice, or null to follow the group or the default. */
+  choice: Locale | null;
+  setLocale: (locale: Locale | null) => void;
   t: (message: string, values?: TranslationValues) => string;
   formatDateTime: (value: string | number | Date) => string;
 };
@@ -942,6 +959,7 @@ const LocaleContext = createContext<LocaleContextValue | null>(null);
 
 export function LocaleProvider({ children }: { children: ReactNode }) {
   const locale = useSyncExternalStore(subscribeToLocale, getLocaleSnapshot, getServerLocaleSnapshot);
+  const choice = useSyncExternalStore(subscribeToLocale, getChoiceSnapshot, getServerChoiceSnapshot);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -949,6 +967,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<LocaleContextValue>(() => ({
     locale,
+    choice,
     setLocale: updateLocale,
     t: (message, values) => {
       const translated = locale === "fi" ? (finnish[message] ?? message) : message;
@@ -959,7 +978,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       dateStyle: "medium",
       timeStyle: "short",
     }).format(typeof date === "string" ? new Date(date) : date),
-  }), [locale]);
+  }), [locale, choice]);
 
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 }
@@ -968,6 +987,20 @@ export function useLocale() {
   const context = useContext(LocaleContext);
   if (!context) throw new Error("LocaleProvider is required.");
   return context;
+}
+
+/**
+ * The current translate function, read through a ref. Data-loading effects use
+ * it, so a language change, such as a group's language applying once the group
+ * loads, does not rerun them and repeat their requests.
+ */
+export function useTranslateRef() {
+  const { t } = useLocale();
+  const translate = useRef(t);
+  useEffect(() => {
+    translate.current = t;
+  }, [t]);
+  return translate;
 }
 
 export function LocalizedText({ message }: { message: string }) {

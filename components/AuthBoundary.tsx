@@ -8,6 +8,7 @@ import { getEnabledSocialProviders, getSupabase, passwordSignInEnabled, type Soc
 import Button from "@/components/Button";
 import Card from "@/components/Card";
 import AccountMenu from "@/components/AccountMenu";
+import LanguageSelect from "@/components/LanguageSelect";
 import { PlatformAdminMenu, PlatformAdminProvider } from "@/components/PlatformAdmin";
 import DemoToolbar from "@/components/DemoToolbar";
 import SocialProviderIcon from "@/components/SocialProviderIcon";
@@ -377,7 +378,7 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
   }
 
   // The account menu lives in the site header; a session only exists after hydration, so the slot is in the DOM.
-  const accountSlot = session && typeof document !== "undefined" ? document.getElementById("account-menu-slot") : null;
+  const accountSlot = (session || !loading) && typeof document !== "undefined" ? document.getElementById("account-menu-slot") : null;
   const banner = demo && <DemoToolbar userId={session?.user.id ?? null} />;
   if (loading) return <>{banner}<p role="status">{t(demo ? "Preparing the demo database…" : "Loading your session…")}</p></>;
   if (sessionError) {
@@ -417,6 +418,8 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
         </AuthContext.Provider>
       ) : (
         <>
+        {/* Signed-out visitors choose their language where the account menu would be. */}
+        {accountSlot && createPortal(<LanguageSelect compact />, accountSlot)}
         {(!appMode || signedOutInApp) && client && (typeof signedOut === "function" ? signedOut({ client, demo }) : signedOut)}
         <Card title={t("Sign in to OpenJury")}>
           {!appMode && <p>{t("Sign in with your email to view your groups. New accounts are welcome.")}</p>}
