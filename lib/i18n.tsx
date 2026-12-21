@@ -993,10 +993,9 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = locale;
   }, [locale]);
 
-  const value = useMemo<LocaleContextValue>(() => ({
-    locale,
-    choice,
-    setLocale: updateLocale,
+  // By the language shown only: saving the language already shown as an
+  // explicit choice keeps them, so effects that depend on them do not rerun.
+  const translation = useMemo<Pick<LocaleContextValue, "t" | "formatDateTime">>(() => ({
     t: (message, values) => {
       const translated = locale === "fi" ? (finnish[message] ?? message) : message;
       return translated.replace(/\{(\w+)\}/g, (placeholder, name: string) =>
@@ -1006,7 +1005,9 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       dateStyle: "medium",
       timeStyle: "short",
     }).format(typeof date === "string" ? new Date(date) : date),
-  }), [locale, choice]);
+  }), [locale]);
+  const value = useMemo<LocaleContextValue>(() => ({ locale, choice, setLocale: updateLocale, ...translation }),
+    [locale, choice, translation]);
 
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 }
