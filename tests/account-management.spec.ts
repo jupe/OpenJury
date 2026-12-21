@@ -139,14 +139,17 @@ test("platform users list is a compact table whose rows open to details, and ref
   await page.goto("/platform/users");
   const table = page.getByRole("table", { name: "All users (platform admin)" });
   // Only the essentials show: name, online, created, last sign-in.
-  await expect(table.getByRole("columnheader")).toHaveText(["Name", /Online|●/, "Created", "Last sign-in"]);
+  // Phones under 380 px (the android and iphone projects) leave Created to the details.
+  const narrow = page.viewportSize()!.width < 380;
+  await expect(table.getByRole("columnheader")).toHaveText(narrow
+    ? ["Name", /Online|●/, "Last sign-in"] : ["Name", /Online|●/, "Created", "Last sign-in"]);
   const robin = table.getByRole("row").filter({ has: page.getByRole("button", { name: "Robin Park", exact: true }) });
   await expect(robin.getByRole("cell").nth(1)).toHaveText("Online");
-  await expect(robin.getByRole("cell").nth(3)).toHaveText("2 days ago");
-  await expect(robin.getByRole("cell").nth(3).locator("time")).toHaveAttribute("datetime", "2026-10-01T12:00:00Z");
+  await expect(robin.getByRole("cell").last()).toHaveText("2 days ago");
+  await expect(robin.getByRole("cell").last().locator("time")).toHaveAttribute("datetime", "2026-10-01T12:00:00Z");
   const kai = table.getByRole("row").filter({ has: page.getByRole("button", { name: "kai@example.com", exact: true }) });
   await expect(kai.getByRole("cell").nth(1)).toHaveText("Offline");
-  await expect(kai.getByRole("cell").nth(3)).toHaveText("Never");
+  await expect(kai.getByRole("cell").last()).toHaveText("Never");
   await expect(page.getByText("Baking club · Admin")).toBeHidden();
   await expect(table.getByRole("button", { name: "Delete account for Robin Park" })).toBeHidden();
   await expectFits(page);
@@ -172,6 +175,43 @@ test("platform users list is a compact table whose rows open to details, and ref
   await page.getByRole("button", { name: "Confirm permanent deletion" }).click();
   await expect(page.getByText("No users on this page.")).toBeVisible();
   expect(listRequests).toBe(2);
+});
+
+test("platform users stay readable at 320 px and their presence refreshes while the page is open @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.clock.install({ time: new Date("2026-10-03T12:00:00Z") });
+  let seen = "2026-10-03T11:59:30Z";
+  let requests = 0;
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_platform_users`, (route) => {
+    requests++;
+    return route.fulfill({ json: [{
+      id: otherId, email: "robin@example.com", display_name: "Robin Park", created_at: createdAt,
+      last_active_at: seen, last_seen_at: seen, last_sign_in_at: "2026-10-01T12:00:00Z", groups: [],
+    }] });
+  });
+  await page.goto("/platform/users");
+  const table = page.getByRole("table", { name: "All users (platform admin)" });
+  const name = table.getByRole("button", { name: "Robin Park", exact: true });
+  // The narrowest phones drop Created from the row (it is in the details) to keep names readable.
+  await expect(table.getByRole("columnheader")).toHaveText(["Name", /Online|●/, "Last sign-in"]);
+  const box = (await name.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(100);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  await expect(name).toContainText("Robin Park");
+  expect(await name.locator("span.truncate").evaluate((label) => label.scrollWidth <= label.clientWidth)).toBe(true);
+  const status = table.getByRole("row").filter({ has: page.getByRole("button", { name: "Robin Park", exact: true }) }).getByRole("cell").nth(1);
+  await expect(status).toHaveText("Online");
+  await expectFits(page);
+  // Without activity the account goes offline; new activity brings it back, without a reload.
+  await page.clock.fastForward(4 * 60_000);
+  await expect(status).toHaveText("Offline");
+  seen = "2026-10-03T12:04:00Z";
+  await page.clock.fastForward(60_000);
+  await expect(status).toHaveText("Online");
+  expect(requests).toBeGreaterThan(1);
+  await name.click();
+  await expect(page.locator(`[id="${await name.getAttribute("aria-controls")}"]`)).toContainText("Created");
 });
 
 test("platform admins add an existing account directly to a group it is not in @mobile", async ({ page }) => {

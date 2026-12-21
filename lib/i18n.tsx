@@ -97,6 +97,7 @@ export function useContextLocale(locale: string | null | undefined) {
 }
 
 const finnish: Record<string, string> = {
+  "Name / email": "Nimi / sähköposti",
   "Name": "Nimi",
   "Online": "Paikalla",
   "Offline": "Ei paikalla",

@@ -93,6 +93,20 @@ export default function PlatformUsers() {
     return () => { active = false; controller.abort(); };
   }, [client, session.user.id, session.access_token, offset, attempt, t, platformAdmin]);
 
+  // Presence goes stale as the clock moves: re-read this page every minute
+  // while it is visible, in place, keeping open rows and scroll position.
+  useEffect(() => {
+    if (!authorized || !platformAdmin || loading || error) return;
+    let active = true;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void client.rpc("get_platform_users", { p_offset: offset }).then((result) => {
+        if (active && !result.error && Array.isArray(result.data)) setUsers(result.data as PlatformUser[]);
+      }, () => undefined);
+    }, 60_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [client, authorized, platformAdmin, loading, error, offset]);
+
   function refresh(nextOffset = offset) {
     setLoading(true);
     setError("");
@@ -116,7 +130,7 @@ export default function PlatformUsers() {
                 <span className="sr-only sm:not-sr-only">{t("Online")}</span>
                 <span aria-hidden="true" className="sm:hidden">●</span>
               </th>
-              <th scope="col" className="w-20 pb-2 font-medium sm:w-24">{t("Created")}</th>
+              <th scope="col" className="w-20 pb-2 font-medium max-[379px]:hidden sm:w-24">{t("Created")}</th>
               <th scope="col" className="w-22 pb-2 font-medium sm:w-36">{t("Last sign-in")}</th>
             </tr>
           </thead>
@@ -151,7 +165,7 @@ export default function PlatformUsers() {
                       />
                       <span className="sr-only">{t(online ? "Online" : "Offline")}</span>
                     </td>
-                    <td className="whitespace-nowrap pr-2 tabular-nums text-slate-600">
+                    <td className="whitespace-nowrap pr-2 tabular-nums text-slate-600 max-[379px]:hidden">
                       <time dateTime={user.created_at} title={formatDateTime(user.created_at)}>{shortDate(user.created_at)}</time>
                     </td>
                     <td className="truncate text-slate-600">
