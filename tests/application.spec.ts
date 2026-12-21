@@ -316,8 +316,11 @@ test("web-app manifest and icons support Home Screen installation @mobile", asyn
   const response = await request.get("/manifest.webmanifest");
   expect(response.ok()).toBe(true);
   expect(await response.json()).toMatchObject({ id: "/", display: "standalone", start_url: "/", scope: "/", lang: "fi",
-    icons: [{ src: "/icon-192", sizes: "192x192" }, { src: "/icon", sizes: "512x512" }] });
-  for (const path of ["/icon-192", "/icon", "/apple-icon"]) {
+    icons: [{ src: "/icon-192", sizes: "192x192" }, { src: "/icon", sizes: "512x512" },
+      { src: "/icon-maskable", sizes: "512x512", purpose: "maskable" }],
+    // Chrome and Samsung Internet show these in their richer install dialog.
+    screenshots: [{ src: "/screenshots/narrow.png", form_factor: "narrow" }, { src: "/screenshots/wide.png", form_factor: "wide" }] });
+  for (const path of ["/icon-192", "/icon", "/icon-maskable", "/apple-icon", "/screenshots/narrow.png", "/screenshots/wide.png"]) {
     const icon = await request.get(path);
     expect(icon.ok()).toBe(true);
     expect(icon.headers()["content-type"]).toContain("image/png");

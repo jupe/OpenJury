@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { useAuth } from "@/components/AuthBoundary";
 import Card from "@/components/Card";
+import InstallOffer from "@/components/InstallOffer";
 import { CompetitionCard, pendingAction, useNow, type CompetitionAction } from "@/components/CompetitionCard";
 import { Icon, type IconName } from "@/components/IconButton";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
@@ -108,6 +109,7 @@ export function HomeOverview() {
       <h1 className="text-3xl font-bold tracking-tight">
         {displayName ? t("Welcome back, {name}", { name: displayName }) : t("Welcome back")}
       </h1>
+      <InstallOffer />
 
       {overview && (() => {
         // Wins appear once there is a placement to show, rather than a row of zeros.

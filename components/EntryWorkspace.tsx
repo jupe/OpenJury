@@ -8,6 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
+import { noteInstallTrigger } from "@/lib/install-timing";
 import TopicBanner from "@/components/TopicBanner";
 import { useNow } from "@/components/CompetitionCard";
 import { relativeTime } from "@/lib/relativeTime";
@@ -1250,6 +1251,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         });
         if (ballotError) throw ballotError;
         setSavedBallots((current) => ({ ...current, [entryNumber]: scores }));
+        noteInstallTrigger("voted");
         if (loaded.current?.id === competitionId) {
           loaded.current = { ...loaded.current, ballots: { ...loaded.current.ballots, [entryNumber]: scores } };
         }
