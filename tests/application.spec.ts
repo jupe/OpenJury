@@ -52,6 +52,7 @@ async function checkLandingNavigation(page: Page) {
   await page.getByRole("link", { name: "Manage competition" }).click();
   await demoExpect(page).toHaveURL(/\/competition\/[^/]+\/admin$/);
   await demoExpect(page.getByRole("heading", { level: 1 })).toHaveText("Competition admin");
+  await page.getByRole("tab", { name: /^Attendees/ }).click();
   await demoExpect(page.getByRole("heading", { name: "Competition attendees" })).toBeVisible();
   demoExpect(privateRequests).toEqual([]);
 }

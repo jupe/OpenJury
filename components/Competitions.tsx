@@ -454,7 +454,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
                       <IconButton icon="edit" disabled={loadingEdit} aria-label={t(loadingEdit ? "Loading…" : "Edit draft")} onClick={() => void editCompetition(competition)} />
                     )}
                     <IconLink
-                      icon="manage"
+                      icon="gauge"
                       href={`/competition/${encodeURIComponent(competition.id)}/admin`}
                       aria-label={t("Manage {name}", { name: competition.name })}
                     />

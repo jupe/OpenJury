@@ -978,3 +978,92 @@ html[data-theme="dark"] input.vote-score-range {
   width: 2.25rem;
   height: 2.25rem;
 }
+
+/* Page sections as tabs, such as a competition's admin view. On phones the
+   tabs wrap onto another row instead of scrolling out of view, and each row
+   fills the width like a segmented control. */
+.tab-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border: 1px solid var(--color-slate-200);
+  border-radius: 1rem;
+  background: var(--color-slate-100);
+  padding: 0.25rem;
+}
+
+.tab {
+  display: inline-flex;
+  flex: 1 1 auto;
+  min-height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  border-radius: 0.75rem;
+  padding: 0.5rem 0.875rem;
+  color: var(--color-slate-600);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tab:hover {
+  background: rgb(255 255 255 / 60%);
+  color: var(--color-slate-900);
+}
+
+.tab[aria-selected="true"] {
+  background: #fff;
+  color: var(--color-indigo-700);
+  box-shadow: 0 1px 3px rgb(23 26 43 / 10%);
+}
+
+.tab:focus-visible,
+.tab-panel:focus-visible {
+  outline: 2px solid var(--color-indigo-600);
+  outline-offset: 2px;
+}
+
+.tab-count {
+  color: var(--color-slate-500);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.tab[aria-selected="true"] .tab-count {
+  color: inherit;
+}
+
+html[data-theme="dark"] .tab-list {
+  border-color: #2a3050;
+  background: #12162a;
+}
+
+html[data-theme="dark"] .tab {
+  color: #cbd5e1;
+}
+
+html[data-theme="dark"] .tab:hover {
+  background: rgb(255 255 255 / 6%);
+  color: #f1f5f9;
+}
+
+html[data-theme="dark"] .tab[aria-selected="true"] {
+  background: #2a3466;
+  color: #e3e8ff;
+  box-shadow: none;
+}
+
+html[data-theme="dark"] .tab-count {
+  color: #94a3b8;
+}
+
+html[data-theme="dark"] .tab[aria-selected="true"] .tab-count {
+  color: #c3cdfd;
+}
+
+html[data-theme="dark"] .tab:focus-visible,
+html[data-theme="dark"] .tab-panel:focus-visible {
+  outline-color: #9fb0ff;
+}
