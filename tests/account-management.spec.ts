@@ -234,6 +234,9 @@ test("platform users stay readable at 320 px and their presence refreshes while 
   await expect(status).toHaveText("Online");
   await name.click();
   await expect(page.locator(`[id="${await name.getAttribute("aria-controls")}"]`)).toContainText("Created");
+  // The open details row spans every column, yet the hidden Created column takes no width from the name.
+  expect((await name.boundingBox())!.width).toBe(box.width);
+  await expectFits(page);
 });
 
 test("platform admins add an existing account directly to a group it is not in @mobile", async ({ page }) => {

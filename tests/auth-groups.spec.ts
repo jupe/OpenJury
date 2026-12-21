@@ -5163,25 +5163,55 @@ test("platform admins see every group in a table and can take one over @mobile",
   await expect(page).toHaveURL(/\/platform\/groups$/);
   await expect(page.getByRole("heading", { name: "All groups (platform admin)" })).toBeVisible();
   const adminGroups = page.getByRole("table", { name: "All groups (platform admin)" });
-  await expect(adminGroups.getByRole("columnheader", { name: "Group name" })).toBeVisible();
-  await expect(adminGroups.getByRole("columnheader", { name: "Actions" })).toHaveCount(1);
+  // Only the essentials show: name, members, active competitions and, from 380 px, created.
+  const narrow = page.viewportSize()!.width < 380;
+  await expect(adminGroups.getByRole("columnheader")).toHaveText(narrow
+    ? ["Group name", "Members", "Active"] : ["Group name", "Members", "Active", "Created"]);
   await expect(adminGroups.getByRole("row")).toHaveCount(4);
-  await expect(adminGroups.getByRole("row").filter({ hasText: "Baking club" })).toContainText("3 members · 1 admin · You are an admin");
-  await expect(adminGroups.getByRole("row").filter({ hasText: "Chess club" })).toContainText("5 members · 2 admins");
-  await expect(adminGroups.getByRole("row").filter({ hasText: "Book club" })).toContainText("You are a member");
+  const toggle = (name: string) => adminGroups.getByRole("button", { name, exact: true });
+  const chess = adminGroups.getByRole("row").filter({ has: page.getByRole("button", { name: "Chess club", exact: true }) });
+  await expect(chess.getByRole("cell").nth(1)).toHaveText("5");
+  await expect(chess.getByRole("cell").nth(2)).toHaveText("0");
+  // Details and actions stay hidden until a row opens.
+  await expect(adminGroups.getByRole("link", { name: "Open Baking club" })).toBeHidden();
+  await expect(page.getByText("5 members · 2 admins")).toBeHidden();
+  await expect(toggle("Baking club")).toHaveAttribute("aria-expanded", "false");
+  await toggle("Baking club").click();
+  await expect(toggle("Baking club")).toHaveAttribute("aria-expanded", "true");
+  const bakingDetails = page.locator(`[id="${await toggle("Baking club").getAttribute("aria-controls")}"]`);
+  await expect(bakingDetails).toContainText("3 members · 1 admin");
+  await expect(bakingDetails).toContainText("You are an admin");
   await expect(adminGroups.getByRole("link", { name: "Open Baking club" })).toHaveAttribute("href", `/group/${groupId}`);
-  await expect(adminGroups.getByRole("button", { name: "Manage Book club as admin" })).toBeEnabled();
   const openGroup = adminGroups.getByRole("link", { name: "Open Baking club" });
+  await expect(openGroup).toBeVisible();
+  // Opening another row closes the first.
+  await toggle("Book club").click();
+  await expect(toggle("Baking club")).toHaveAttribute("aria-expanded", "false");
+  await expect(bakingDetails).toBeHidden();
+  await expect(page.getByText("You are a member")).toBeVisible();
+  await expect(adminGroups.getByRole("button", { name: "Manage Book club as admin" })).toBeEnabled();
+  await toggle("Book club").click();
+  await expect(page.getByText("You are a member")).toBeHidden();
+  await toggle("Baking club").click();
+  await toggle("Chess club").click();
+  await expect(page.getByText("5 members · 2 admins")).toBeVisible();
   const manageGroup = adminGroups.getByRole("button", { name: "Manage Chess club as admin" });
-  for (const action of [openGroup, manageGroup]) {
-    await expect(action).toHaveText("");
-    await expect(action.locator("svg")).toHaveAttribute("aria-hidden", "true");
-    await expect(action).toHaveAttribute("title", await action.getAttribute("aria-label") as string);
-    const bounds = await action.boundingBox();
-    expect(bounds?.width).toBe(48);
-    expect(bounds?.height).toBe(48);
-  }
-  const compactRow = await adminGroups.getByRole("row").filter({ hasText: "Chess club" }).boundingBox();
+  await toggle("Chess club").click();
+  await toggle("Baking club").click();
+  await expect(openGroup).toHaveText("");
+  await expect(openGroup.locator("svg")).toHaveAttribute("aria-hidden", "true");
+  await expect(openGroup).toHaveAttribute("title", await openGroup.getAttribute("aria-label") as string);
+  let bounds = await openGroup.boundingBox();
+  expect(bounds?.width).toBe(48);
+  expect(bounds?.height).toBe(48);
+  await toggle("Chess club").click();
+  await expect(manageGroup).toHaveText("");
+  await expect(manageGroup.locator("svg")).toHaveAttribute("aria-hidden", "true");
+  await expect(manageGroup).toHaveAttribute("title", await manageGroup.getAttribute("aria-label") as string);
+  bounds = await manageGroup.boundingBox();
+  expect(bounds?.width).toBe(48);
+  expect(bounds?.height).toBe(48);
+  const compactRow = await chess.boundingBox();
   expect(compactRow?.height).toBeLessThanOrEqual(60);
   page.once("dialog", (dialog) => void dialog.dismiss());
   await adminGroups.getByRole("button", { name: "Manage Chess club as admin" }).click();
@@ -5202,35 +5232,53 @@ for (const locale of ["en", "fi"] as const) {
       {
         id: groupId, name: "Summary club", member_count: 8, admin_count: 2, my_role: null,
         creator_name: "Alex Creator", creator_email: `${"creator".repeat(20)}@example.invalid`,
-        created_at: "2026-01-02T03:04:00Z", competition_count: 6,
+        created_at: "2026-01-02T03:04:00Z", competition_count: 6, default_locale: "en",
         competition_status_counts: { draft: 2, submission: 1, voting: 1, review_pending: 1, results_published: 1 },
       },
       {
         id: secondId, name: "Empty club", member_count: 0, admin_count: 0, my_role: null,
         creator_name: null, creator_email: "unnamed@example.invalid",
-        created_at: "2026-01-02T03:04:00Z", competition_count: 0, competition_status_counts: {},
+        created_at: "2026-01-02T03:04:00Z", competition_count: 0, competition_status_counts: {}, default_locale: "fi",
       },
     ] }));
     await page.goto("/platform/groups");
-    const table = page.getByRole("table", { name: locale === "fi" ? "Kaikki ryhmät (palvelun ylläpitäjä)" : "All groups (platform admin)" });
-    const summary = table.getByRole("row").filter({ hasText: "Summary club" });
-    await expect(summary).toContainText(locale === "fi" ? "Luonut: Alex Creator" : "Created by: Alex Creator");
+    const fi = locale === "fi";
+    const table = page.getByRole("table", { name: fi ? "Kaikki ryhmät (palvelun ylläpitäjä)" : "All groups (platform admin)" });
+    const toggle = (name: string) => table.getByRole("button", { name, exact: true });
+    const row = table.getByRole("row").filter({ has: page.getByRole("button", { name: "Summary club", exact: true }) });
+    // The row: member count, active competitions (open for entries or voting), and the short created date.
+    await expect(row.getByRole("cell").nth(1)).toHaveText("8");
+    await expect(row.getByRole("cell").nth(2)).toHaveText("2");
+    if (page.viewportSize()!.width >= 380) {
+      await expect(row.getByRole("cell").nth(3).locator("time")).toHaveAttribute("datetime", "2026-01-02T03:04:00Z");
+      await expect(row.getByRole("cell").nth(3)).toHaveText(fi ? "2.1.26" : "1/2/26");
+    }
+    await toggle("Summary club").click();
+    const summary = page.locator(`[id="${await toggle("Summary club").getAttribute("aria-controls")}"]`);
+    await expect(summary).toContainText(fi ? "8 jäsentä · 2 ylläpitäjää" : "8 members · 2 admins");
+    await expect(summary).toContainText(fi ? "LuonutAlex Creator" : "Created byAlex Creator");
     await expect(summary).toContainText(`${"creator".repeat(20)}@example.invalid`);
+    await expect(summary).toContainText(fi ? "Ryhmän kieliEnglish" : "Group languageEnglish");
     await expect(summary.locator("time")).toHaveAttribute("datetime", "2026-01-02T03:04:00Z");
     // Format in the page: WebKit's ICU writes "Jan 2, 2026 at 5:04 AM" where Node writes "Jan 2, 2026, 5:04 AM".
     await expect(summary.locator("time")).toHaveText(await page.evaluate((tag) => new Intl.DateTimeFormat(tag, {
       dateStyle: "medium", timeStyle: "short",
-    }).format(new Date("2026-01-02T03:04:00Z")), locale === "fi" ? "fi-FI" : "en"));
-    await expect(summary).toContainText(locale === "fi" ? "6 kilpailua" : "6 competitions");
-    const states = summary.getByRole("list", { name: locale === "fi" ? "Kilpailujen tilat" : "Competition states" });
-    await expect(states.getByRole("listitem")).toHaveText(locale === "fi"
+    }).format(new Date("2026-01-02T03:04:00Z")), fi ? "fi-FI" : "en"));
+    await expect(summary).toContainText(fi ? "6 kilpailua" : "6 competitions");
+    const states = summary.getByRole("list", { name: fi ? "Kilpailujen tilat" : "Competition states" });
+    await expect(states.getByRole("listitem")).toHaveText(fi
       ? ["Luonnos: 2", "Osallistuminen avoinna: 1", "Äänestys: 1", "Tarkistettavana: 1", "Tulokset julkaistu: 1"]
       : ["Draft: 2", "Open for entries: 1", "Voting: 1", "In review: 1", "Results published: 1"]);
-    const empty = table.getByRole("row").filter({ hasText: "Empty club" });
-    await expect(empty).toContainText(locale === "fi" ? "Luonut: unnamed@example.invalid" : "Created by: unnamed@example.invalid");
-    await expect(empty).not.toContainText(locale === "fi" ? "Nimeä ei annettu" : "Name not provided");
-    await expect(empty).toContainText(locale === "fi" ? "0 kilpailua" : "0 competitions");
+    await expect(table.getByRole("row").filter({ has: page.getByRole("button", { name: "Empty club", exact: true }) }).getByRole("cell").nth(2)).toHaveText("0");
+    await toggle("Empty club").click();
+    await expect(summary).toBeHidden();
+    const empty = page.locator(`[id="${await toggle("Empty club").getAttribute("aria-controls")}"]`);
+    await expect(empty).toContainText(fi ? "Luonutunnamed@example.invalid" : "Created byunnamed@example.invalid");
+    await expect(empty).not.toContainText(fi ? "Nimeä ei annettu" : "Name not provided");
+    await expect(empty).toContainText(fi ? "0 kilpailua" : "0 competitions");
+    await expect(empty).toContainText(fi ? "Ryhmän kieliSuomi" : "Group languageFinnish");
     await expect(empty.getByRole("listitem")).toHaveCount(0);
+    await expect(empty.getByRole("button", { name: fi ? "Hallinnoi ryhmää Empty club ylläpitäjänä" : "Manage Empty club as admin" })).toBeVisible();
     await page.setViewportSize({ width: 320, height: 568 });
     await expectPhoneLayout(page);
   });
@@ -5258,9 +5306,41 @@ test("group tables fit narrow screens with long names @mobile", async ({ page })
     await expect(page.getByRole("list", { name: "Groups", exact: true }).getByText("4 competitions", { exact: true })).toBeVisible();
     await expectPhoneLayout(page);
     await page.goto("/platform/groups");
-    await expect(page.getByRole("table", { name: "All groups (platform admin)" }).getByRole("row")).toHaveCount(3);
+    const table = page.getByRole("table", { name: "All groups (platform admin)" });
+    await expect(table.getByRole("row")).toHaveCount(3);
+    await expectPhoneLayout(page);
+    // The name still gets most of the row, and an open row's details fit too.
+    const toggle = table.getByRole("button", { name, exact: true }).first();
+    expect((await toggle.boundingBox())!.width).toBeGreaterThanOrEqual(viewport.width < 380 ? 120 : 200);
+    await toggle.click();
+    await expect(table.getByRole("link", { name: `Open ${name}` })).toBeVisible();
     await expectPhoneLayout(page);
   }
+});
+
+test("an open platform group row reads as one block in dark mode at 320 px @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.addInitScript(() => localStorage.setItem("openjury:theme", "dark"));
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.route(`${supabaseURL}/rest/v1/rpc/is_platform_admin`, (route) => route.fulfill({ json: true }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_platform_groups`, (route) => route.fulfill({ json: [
+    { id: groupId, name: "Baking club", member_count: 3, admin_count: 1, my_role: "admin", created_at: "2026-01-02T03:04:00Z",
+      competition_count: 1, competition_status_counts: { voting: 1 }, default_locale: "fi" },
+  ] }));
+  await page.goto("/platform/groups");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  const table = page.getByRole("table", { name: "All groups (platform admin)" });
+  const toggle = table.getByRole("button", { name: "Baking club", exact: true });
+  const closedWidth = (await toggle.boundingBox())!.width;
+  await toggle.click();
+  // The open details row spans every column, yet the hidden Created column gets no space from the name.
+  expect((await toggle.boundingBox())!.width).toBe(closedWidth);
+  const details = page.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
+  const colours = await details.evaluate((row) => ({ background: getComputedStyle(row).backgroundColor, text: getComputedStyle(row).color }));
+  expect(colours.background).toBe("rgb(30, 36, 64)");
+  expect(colours.text).not.toBe("rgb(15, 23, 42)");
+  await expect(table.getByRole("row").filter({ has: page.getByRole("button", { name: "Baking club", exact: true }) })).toHaveCSS("background-color", "rgb(30, 36, 64)");
+  await expectPhoneLayout(page);
 });
 
 test("platform group empty and error states do not render an empty table", async ({ page }) => {

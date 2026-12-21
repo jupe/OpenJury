@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import { useAuth } from "@/components/AuthBoundary";
@@ -13,6 +13,7 @@ import IconButton, { Icon, IconLink } from "@/components/IconButton";
 import { statusLabel } from "@/components/CompetitionStatus";
 import { accountLabel } from "@/lib/usernames";
 import { usePlatformAdminStatus } from "@/components/PlatformAdmin";
+import { DisclosureName, detailsRowClass, summaryRowClass, useShortDate } from "@/components/PlatformTable";
 
 // Sign-in links always return to /dashboard, so an invite opened while signed
 // out is remembered here and resumed from the dashboard.
@@ -583,13 +584,20 @@ type PlatformGroup = {
   id: string; name: string; member_count: number; admin_count: number; my_role: string | null;
   created_at?: string; creator_name?: string | null; creator_email?: string | null;
   competition_count?: number; competition_status_counts?: Record<string, number>;
+  /** From migration 51. */
+  default_locale?: string | null;
 };
 
 const competitionStates = ["draft", "submission", "voting", "review_pending", "results_published"];
+/** Open for entries or voting, as on the members' group list. */
+const activeCompetitions = (group: PlatformGroup) =>
+  (group.competition_status_counts?.submission ?? 0) + (group.competition_status_counts?.voting ?? 0);
 
 /** Every group, for platform admins configured by the deployment. */
 export function PlatformGroups() {
   const { t, formatDateTime } = useLocale();
+  const shortDate = useShortDate();
+  const [expanded, setExpanded] = useState<string | null>(null);
   const { client } = useAuth();
   const router = useRouter();
   const [groups, setGroups] = useState<PlatformGroup[] | null>(null);
@@ -633,58 +641,103 @@ export function PlatformGroups() {
     <Card title={t("All groups (platform admin)")}>
       {error && <p role="alert">{error}</p>}
       {groups && (groups.length ? (
-        <table aria-label={t("All groups (platform admin)")} className="w-full table-fixed text-left">
-          <thead className="text-sm text-slate-500">
+        <table aria-label={t("All groups (platform admin)")} className="platform-table w-full table-fixed text-left text-sm">
+          {/* Fixed column widths. Under 380 px Created stays in place as an invisible zero-width column, so the other cells keep their columns and an open details row (which spans all four) gives it no space. */}
+          <colgroup>
+            <col />
+            <col className="w-12 sm:w-24" />
+            <col className="w-12 sm:w-24" />
+            <col className="w-22 max-[379px]:w-0 sm:w-24" />
+          </colgroup>
+          <thead className="text-xs text-slate-500">
             <tr className="border-b border-slate-200">
               <th scope="col" className="pb-2 font-medium">{t("Group name")}</th>
-              <th scope="col" className="w-12 pb-2 text-right font-medium"><span className="sr-only">{t("Actions")}</span></th>
+              <th scope="col" title={t("Members")} className="pb-2 text-right font-medium sm:w-24">
+                <span className="sr-only sm:not-sr-only">{t("Members")}</span>
+                <span aria-hidden="true" className="inline-flex sm:hidden"><Icon name="member" className="size-4" /></span>
+              </th>
+              <th scope="col" title={t("Active competitions")} className="pb-2 text-right font-medium sm:w-24">
+                <span className="sr-only sm:not-sr-only">{t("Active")}</span>
+                <span aria-hidden="true" className="inline-flex sm:hidden"><Icon name="trophy" className="size-4" /></span>
+              </th>
+              <th scope="col" className="pb-2 pl-3 whitespace-nowrap font-medium overflow-hidden max-[379px]:invisible max-[379px]:p-0">{t("Created")}</th>
             </tr>
           </thead>
           <tbody>
-            {groups.map((group) => (
-              <tr key={group.id} className="border-b border-slate-100 last:border-0">
-                <td className="break-words py-1 pr-2">
-                  <p className="font-semibold text-slate-900">{group.name}</p>
-                  <p className="text-sm">{t(group.member_count === 1 ? "{count} member" : "{count} members", { count: group.member_count })} · {t(group.admin_count === 1 ? "{count} admin" : "{count} admins", { count: group.admin_count })}{group.my_role === "admin" ? ` · ${t("You are an admin")}` : group.my_role ? ` · ${t("You are a member")}` : ""}</p>
-                  {group.created_at && (
-                    <dl className="mt-2 space-y-1 text-sm">
-                      {(group.creator_name || group.creator_email) && (
-                        <div>
-                          <dt className="inline font-medium">{t("Created by")}: </dt>
-                          <dd className="inline">
+            {groups.map((group) => {
+              const open = expanded === group.id;
+              const detailsId = `platform-group-${group.id}`;
+              const active = activeCompetitions(group);
+              return (
+                <Fragment key={group.id}>
+                  <tr className={summaryRowClass(open)}>
+                    <td className="py-0.5 pr-2">
+                      <DisclosureName open={open} controls={detailsId} onToggle={() => setExpanded(open ? null : group.id)}>
+                        {group.name}
+                      </DisclosureName>
+                    </td>
+                    <td className="text-right tabular-nums text-slate-600">{group.member_count}</td>
+                    <td className="text-right tabular-nums">
+                      {active > 0 ? (
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
+                          <span aria-hidden="true" className="presence-online inline-block size-2 rounded-full bg-emerald-600" />
+                          {active}
+                        </span>
+                      ) : <span className="text-slate-400">0</span>}
+                    </td>
+                    <td className="whitespace-nowrap pl-3 tabular-nums text-slate-600 overflow-hidden max-[379px]:invisible max-[379px]:p-0">
+                      {group.created_at && <time dateTime={group.created_at} title={formatDateTime(group.created_at)}>{shortDate(group.created_at)}</time>}
+                    </td>
+                  </tr>
+                  <tr id={detailsId} hidden={!open} className={detailsRowClass}>
+                    <td colSpan={4} className="px-2 pb-3">
+                      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                        <dt className="font-medium">{t("Members")}</dt>
+                        <dd>
+                          {t(group.member_count === 1 ? "{count} member" : "{count} members", { count: group.member_count })} · {t(group.admin_count === 1 ? "{count} admin" : "{count} admins", { count: group.admin_count })}
+                          {group.my_role && <span className="block">{t(group.my_role === "admin" ? "You are an admin" : "You are a member")}</span>}
+                        </dd>
+                        {(group.creator_name || group.creator_email) && <>
+                          <dt className="font-medium">{t("Created by")}</dt>
+                          <dd className="break-words">
                             {group.creator_name || accountLabel(group.creator_email)}
                             {group.creator_name && group.creator_email && <span className="block">{accountLabel(group.creator_email)}</span>}
                           </dd>
-                        </div>
-                      )}
-                      <div>
-                        <dt className="inline font-medium">{t("Created")}: </dt>
-                        <dd className="inline"><time dateTime={group.created_at}>{formatDateTime(group.created_at)}</time></dd>
+                        </>}
+                        {group.created_at && <>
+                          <dt className="font-medium">{t("Created")}</dt>
+                          <dd><time dateTime={group.created_at}>{formatDateTime(group.created_at)}</time></dd>
+                        </>}
+                        {group.default_locale && <>
+                          <dt className="font-medium">{t("Group language")}</dt>
+                          <dd>{t(group.default_locale === "en" ? "English" : "Finnish")}</dd>
+                        </>}
+                        {group.competition_count !== undefined && <>
+                          <dt className="font-medium">{t("Competitions")}</dt>
+                          <dd>
+                            {t(group.competition_count === 1 ? "{count} competition" : "{count} competitions", { count: group.competition_count })}
+                            <ul aria-label={t("Competition states")} className="mt-1 flex flex-wrap gap-1">
+                              {competitionStates.filter((state) => (group.competition_status_counts?.[state] ?? 0) > 0).map((state) => (
+                                <li key={state} className="rounded bg-slate-100 px-2 py-1 text-xs">
+                                  {t(statusLabel(state))}: {group.competition_status_counts?.[state]}
+                                </li>
+                              ))}
+                            </ul>
+                          </dd>
+                        </>}
+                      </dl>
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {group.my_role === "admin" ? (
+                          <IconLink icon="chevronRight" href={`/group/${encodeURIComponent(group.id)}`} aria-label={t("Open {group}", { group: group.name })} />
+                        ) : (
+                          <IconButton icon="manage" disabled={!!working} aria-label={t("Manage {group} as admin", { group: group.name })} title={working === group.id ? t("Joining…") : undefined} onClick={() => void manage(group)} />
+                        )}
                       </div>
-                    </dl>
-                  )}
-                  {group.competition_count !== undefined && (
-                    <div className="mt-2 text-sm">
-                      <p>{t(group.competition_count === 1 ? "{count} competition" : "{count} competitions", { count: group.competition_count })}</p>
-                      <ul aria-label={t("Competition states")} className="mt-1 flex flex-wrap gap-1">
-                        {competitionStates.filter((state) => (group.competition_status_counts?.[state] ?? 0) > 0).map((state) => (
-                          <li key={state} className="rounded bg-slate-100 px-2 py-1 text-xs">
-                            {t(statusLabel(state))}: {group.competition_status_counts?.[state]}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </td>
-                <td className="py-1 text-right">
-                  {group.my_role === "admin" ? (
-                    <IconLink icon="chevronRight" href={`/group/${encodeURIComponent(group.id)}`} aria-label={t("Open {group}", { group: group.name })} />
-                  ) : (
-                    <IconButton icon="manage" disabled={!!working} aria-label={t("Manage {group} as admin", { group: group.name })} title={working === group.id ? t("Joining…") : undefined} onClick={() => void manage(group)} />
-                  )}
-                </td>
-              </tr>
-            ))}
+                    </td>
+                  </tr>
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       ) : <p>{t("No groups exist yet.")}</p>)}

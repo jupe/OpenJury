@@ -327,6 +327,7 @@ const finnish: Record<string, string> = {
   "Welcome back, {name}": "Tervetuloa takaisin, {name}",
   "Welcome back": "Tervetuloa takaisin",
   "Your activity": "Toimintasi",
+  "Active": "Käynnissä",
   "Active competitions": "Käynnissä olevat kilpailut",
   "Open for entries or voting": "Avoinna ehdotuksille tai äänestykselle",
   "Wins": "Voitot",
