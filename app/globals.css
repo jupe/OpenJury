@@ -493,6 +493,15 @@ html[data-theme="dark"] .featured-photo {
   background: #0b0d18;
 }
 
+/* Platform users: the open row and its details read as one block. */
+html[data-theme="dark"] .platform-users .platform-user-open {
+  background: #1e2440;
+}
+
+html[data-theme="dark"] .platform-users .presence-offline {
+  background: #475069;
+}
+
 /* A card that heads its page carries the page's only h1. */
 .app-card h1.card-title {
   font-size: 1.6rem;

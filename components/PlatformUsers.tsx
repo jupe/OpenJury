@@ -1,15 +1,17 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import AddToGroupDialog from "@/components/AddToGroupDialog";
 import { useAuth } from "@/components/AuthBoundary";
 import Button from "@/components/Button";
 import Card from "@/components/Card";
 import DeleteAccountDialog, { demoDeletionMessage } from "@/components/DeleteAccountDialog";
-import IconButton from "@/components/IconButton";
+import IconButton, { Icon } from "@/components/IconButton";
+import { useNow } from "@/components/CompetitionCard";
 import { usePlatformAdminStatus } from "@/components/PlatformAdmin";
 import SetPasswordDialog from "@/components/SetPasswordDialog";
 import { useLocale } from "@/lib/i18n";
+import { timeAgo } from "@/lib/relativeTime";
 import { accountLabel, usernameFromEmail } from "@/lib/usernames";
 
 type PlatformUser = {
@@ -20,13 +22,26 @@ type PlatformUser = {
   last_active_at: string | null;
   groups: { id: string; name: string; role: "admin" | "member" }[];
   username?: string | null;
+  /** From migration 50: the latest sign-in, and the latest activity ping. */
+  last_sign_in_at?: string | null;
+  last_seen_at?: string | null;
 };
 
 const pageSize = 100;
+/** Pages record activity every minute while visible, so this allows two missed pings. */
+export const ONLINE_WINDOW = 3 * 60_000;
+
+export function isOnline(user: Pick<PlatformUser, "last_seen_at">, now: number) {
+  return !!user.last_seen_at && now - Date.parse(user.last_seen_at) < ONLINE_WINDOW;
+}
 
 export default function PlatformUsers() {
   const { client, demo, session } = useAuth();
-  const { t, formatDateTime } = useLocale();
+  const { t, locale, formatDateTime } = useLocale();
+  const now = useNow();
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const shortDate = (value: string) => new Intl.DateTimeFormat(locale === "fi" ? "fi-FI" : "en", { day: "numeric", month: "numeric", year: "2-digit" }).format(new Date(value));
+  const name = (user: PlatformUser) => user.display_name || accountLabel(user.email) || t("Unnamed account");
   const [authorized, setAuthorized] = useState(false);
   // Also false while viewing as a member; each page of users still re-checks access with the server.
   const platformAdmin = usePlatformAdminStatus() === "authorized";
@@ -93,43 +108,94 @@ export default function PlatformUsers() {
       {loading ? <p role="status">{t("Loading users…")}</p> : error ? (
         <><p role="alert">{error}</p><Button onClick={() => refresh()}>{t("Retry users")}</Button></>
       ) : users.length ? (
-        <table aria-label={t("All users (platform admin)")} className="w-full table-fixed text-left">
-          <thead className="text-sm text-slate-500">
+        <table aria-label={t("All users (platform admin)")} className="platform-users w-full table-fixed text-left text-sm">
+          <thead className="text-xs text-slate-500">
             <tr className="border-b border-slate-200">
-              <th scope="col" className="pb-2 font-medium">{t("Name / email")}</th>
-              <th scope="col" className="w-36 pb-2"><span className="sr-only">{t("Actions")}</span></th>
+              <th scope="col" className="pb-2 font-medium">{t("Name")}</th>
+              <th scope="col" className="w-11 pb-2 text-center font-medium sm:w-20">
+                <span className="sr-only sm:not-sr-only">{t("Online")}</span>
+                <span aria-hidden="true" className="sm:hidden">●</span>
+              </th>
+              <th scope="col" className="w-20 pb-2 font-medium sm:w-24">{t("Created")}</th>
+              <th scope="col" className="w-22 pb-2 font-medium sm:w-36">{t("Last sign-in")}</th>
             </tr>
           </thead>
           <tbody>
-            {users.map((user) => (
-              <tr key={user.id} className="border-b border-slate-100 last:border-0">
-                <td className="break-words py-3 pr-2">
-                  {user.display_name && <p className="font-semibold text-slate-900">{user.display_name}</p>}
-                  <p>{accountLabel(user.email) || t("No email address")}</p>
-                  {user.username && !usernameFromEmail(user.email) && <p className="text-sm text-slate-500">@{user.username}</p>}
-                  <dl className="mt-2 space-y-1 text-sm">
-                    <div><dt className="inline font-medium">{t("Created")}: </dt><dd className="inline"><time dateTime={user.created_at}>{formatDateTime(user.created_at)}</time></dd></div>
-                    <div><dt className="inline font-medium">{t("Last active")}: </dt><dd className="inline">{user.last_active_at ? <time dateTime={user.last_active_at}>{formatDateTime(user.last_active_at)}</time> : t("No activity recorded")}</dd></div>
-                  </dl>
-                  {user.groups.length ? <ul aria-label={t("Group memberships")} className="mt-2 text-sm">
-                    {user.groups.map((group) => <li key={group.id}>{group.name} · {t(group.role === "admin" ? "Admin" : "Member")}</li>)}
-                  </ul> : <p className="mt-2 text-sm">{t("No group memberships")}</p>}
-                </td>
-                <td className="py-3 align-top">
-                  <div className="flex justify-end">
-                  <IconButton icon="invite"
-                    aria-label={t("Add {name} to a group", { name: user.display_name || accountLabel(user.email) || t("Unnamed account") })}
-                    onClick={() => setAdding(user)} />
-                  {(user.username || usernameFromEmail(user.email)) && !demo && <IconButton icon="key"
-                    aria-label={t("Set a new password for {name}", { name: user.display_name || accountLabel(user.email) })}
-                    onClick={() => setResetting(user)} />}
-                  {!demo && <IconButton icon="remove" tone="danger"
-                    aria-label={t("Delete account for {name}", { name: user.display_name || accountLabel(user.email) || t("Unnamed account") })}
-                    onClick={() => setSelected(user)} />}
-                  </div>
-                </td>
-              </tr>
-            ))}
+            {users.map((user) => {
+              const open = expanded === user.id;
+              const online = isOnline(user, now);
+              const detailsId = `platform-user-${user.id}`;
+              const signedIn = user.last_sign_in_at ?? null;
+              const ago = signedIn ? timeAgo(locale, now - Date.parse(signedIn)) : null;
+              return (
+                <Fragment key={user.id}>
+                  <tr className={`border-b border-slate-100 ${open ? "bg-slate-50 platform-user-open" : ""}`}>
+                    <td className="py-0.5 pr-2">
+                      <button
+                        type="button"
+                        aria-expanded={open}
+                        aria-controls={detailsId}
+                        onClick={() => setExpanded(open ? null : user.id)}
+                        className="flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-1 text-left font-semibold text-slate-900"
+                      >
+                        <span className={`shrink-0 text-slate-400 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`}>
+                          <Icon name="chevronRight" className="size-4" />
+                        </span>
+                        <span className="truncate">{name(user)}</span>
+                      </button>
+                    </td>
+                    <td className="text-center">
+                      <span
+                        title={t(online ? "Online" : "Offline")}
+                        className={`inline-block size-2.5 rounded-full ${online ? "bg-emerald-500" : "presence-offline bg-slate-300"}`}
+                      />
+                      <span className="sr-only">{t(online ? "Online" : "Offline")}</span>
+                    </td>
+                    <td className="whitespace-nowrap pr-2 tabular-nums text-slate-600">
+                      <time dateTime={user.created_at} title={formatDateTime(user.created_at)}>{shortDate(user.created_at)}</time>
+                    </td>
+                    <td className="truncate text-slate-600">
+                      {signedIn
+                        ? <time dateTime={signedIn} title={formatDateTime(signedIn)}>{ago ?? shortDate(signedIn)}</time>
+                        : <span className="text-slate-400">{t("Never")}</span>}
+                    </td>
+                  </tr>
+                  <tr id={detailsId} hidden={!open} className="border-b border-slate-200 bg-slate-50 platform-user-open">
+                    <td colSpan={4} className="px-2 pb-3">
+                      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                        <dt className="font-medium">{t("Email")}</dt>
+                        <dd className="break-words">{accountLabel(user.email) || t("No email address")}</dd>
+                        {user.username && !usernameFromEmail(user.email) && <>
+                          <dt className="font-medium">{t("Username")}</dt>
+                          <dd>@{user.username}</dd>
+                        </>}
+                        <dt className="font-medium">{t("Created")}</dt>
+                        <dd><time dateTime={user.created_at}>{formatDateTime(user.created_at)}</time></dd>
+                        <dt className="font-medium">{t("Last active")}</dt>
+                        <dd>{user.last_active_at ? <time dateTime={user.last_active_at}>{formatDateTime(user.last_active_at)}</time> : t("No activity recorded")}</dd>
+                        <dt className="font-medium">{t("Groups")}</dt>
+                        <dd>
+                          {user.groups.length ? <ul aria-label={t("Group memberships")}>
+                            {user.groups.map((group) => <li key={group.id}>{group.name} · {t(group.role === "admin" ? "Admin" : "Member")}</li>)}
+                          </ul> : t("No group memberships")}
+                        </dd>
+                      </dl>
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        <IconButton icon="invite"
+                          aria-label={t("Add {name} to a group", { name: name(user) })}
+                          onClick={() => setAdding(user)} />
+                        {(user.username || usernameFromEmail(user.email)) && !demo && <IconButton icon="key"
+                          aria-label={t("Set a new password for {name}", { name: user.display_name || accountLabel(user.email) })}
+                          onClick={() => setResetting(user)} />}
+                        {!demo && <IconButton icon="remove" tone="danger"
+                          aria-label={t("Delete account for {name}", { name: name(user) })}
+                          onClick={() => setSelected(user)} />}
+                      </div>
+                    </td>
+                  </tr>
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       ) : <p>{t("No users on this page.")}</p>}

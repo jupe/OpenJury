@@ -71,11 +71,15 @@ test("platform admins list users with their groups and last activity", async ({ 
   await db.as(member);
   await db.query("select public.record_my_activity()");
   await db.as(admin);
-  const users = (await db.query<{ id: string; groups: unknown[]; last_active_at: string | null }>("select * from public.get_platform_users()")).rows;
+  const users = (await db.query<{ id: string; groups: unknown[]; last_active_at: string | null; last_seen_at: string | null; last_sign_in_at: string | null }>("select * from public.get_platform_users()")).rows;
   expect(users).toHaveLength(3);
   expect(users.find((user) => user.id === member)?.groups).toEqual([{ id: group, name: "Shared group", role: "admin" }]);
   expect(users.find((user) => user.id === member)?.last_active_at).toBeTruthy();
   expect(users.find((user) => user.id === outsider)?.last_active_at).toBeNull();
+  // Presence comes from recorded activity only; sign-ins are reported apart.
+  expect(users.find((user) => user.id === member)?.last_seen_at).toBeTruthy();
+  expect(users.find((user) => user.id === outsider)?.last_seen_at).toBeNull();
+  expect(users.every((user) => "last_sign_in_at" in user)).toBe(true);
   expect((await db.query("select * from public.get_platform_users(100)")).rows).toEqual([]);
   await expect(db.query("select * from public.get_platform_users(-1)")).rejects.toThrow("Invalid offset");
 });
