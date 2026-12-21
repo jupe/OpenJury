@@ -2,7 +2,8 @@
 
 import EmptyState from "@/components/EmptyState";
 import Image from "next/image";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
@@ -26,6 +27,8 @@ import { accountLabel } from "@/lib/usernames";
 import { CompetitionRole, type CompetitionRoleName } from "@/components/Membership";
 import { useContextLocale, useLocale } from "@/lib/i18n";
 import { useEffectiveGroupRole, useMemberView } from "@/components/PlatformAdmin";
+import { TabList, TabPanel } from "@/components/Tabs";
+import { availableAdminTabs, resolveAdminTab, type AdminTab } from "@/lib/admin-tabs";
 
 type LocalizedError = { message: string; error?: string };
 
@@ -1043,10 +1046,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         title={competition.name}
         headingLevel={1}
         banner={<TopicBanner topic={competition.topic} />}
+        wrapAction={isAdmin}
         action={
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-2">
             <p><span className="sr-only">{t("Status:")} </span><StatusBadge status={competition.status} /></p>
-            {isAdmin && <IconLink icon="edit" href={`/competition/${encodeURIComponent(competitionId)}/admin`} aria-label={t("Manage competition")} />}
+            {isAdmin && <IconLink icon="gauge" label={t("Manage")} href={`/competition/${encodeURIComponent(competitionId)}/admin`} aria-label={t("Manage competition")} />}
           </div>
         }
       >
@@ -1434,7 +1438,8 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
 export function AdminSubmissions({ competitionId }: { competitionId: string }) {
   const { session } = useAuth();
   // Remount for each account so a switched user (e.g. a demo persona) never sees stale admin data.
-  return <AdminSubmissionsView key={session.user.id} competitionId={competitionId} />;
+  // The view reads ?tab= from the URL, which needs a Suspense boundary when prerendered.
+  return <Suspense><AdminSubmissionsView key={session.user.id} competitionId={competitionId} /></Suspense>;
 }
 
 function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
@@ -1476,6 +1481,8 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<LocalizedError | null>(null);
   const [detailsMessage, setDetailsMessage] = useState("");
+  // The open tab lives in ?tab=, so links and reloads keep it; without one the status picks it.
+  const searchParams = useSearchParams();
   const refresh = useCallback(() => {
     setLoading(true);
     setError("");
@@ -1849,79 +1856,144 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const attendeeName = (userId: string) =>
     attendees.find((attendee) => attendee.user_id === userId)?.display_name || t("Participant");
 
+  const tabs = availableAdminTabs(competitionStatus);
+  // The URL alone decides the tab, so Back/Forward, links and same-page
+  // navigation all select what they show; no ?tab= means the status default.
+  const tab = resolveAdminTab(searchParams.get("tab"), competitionStatus);
+  const tabLabels: Record<AdminTab, { label: string; count?: number }> = {
+    overview: { label: t("Overview") },
+    attendees: { label: t("Attendees"), count: attendees.length },
+    entries: { label: t("Entries"), count: entries.length },
+    results: { label: t("Results") },
+    settings: { label: t("Settings") },
+  };
+  function selectTab(next: AdminTab) {
+    // Replace rather than push: switching tabs should not fill the Back button's
+    // history. A null state lets Next.js sync useSearchParams and keep its own
+    // routing data; passing history.state on would skip that sync.
+    const params = new URLSearchParams(window.location.search);
+    params.set("tab", next);
+    window.history.replaceState(null, "", `?${params}${window.location.hash}`);
+  }
+  const panel = (id: AdminTab, children: ReactNode) => tabs.includes(id) && (
+    <TabPanel idPrefix="competition-admin" id={id} selected={tab === id}>{children}</TabPanel>
+  );
+
   return (
     <div className="space-y-6">
       {competition && (
         <Breadcrumbs items={[...competitionCrumbs(competitionId, competition, groupId, t), { label: t("Manage") }]} />
       )}
-      <div className="grid items-start gap-6 lg:grid-cols-2">
-        <Card title={competition?.name || t("Competition status")}>
-          <p className="flex flex-wrap items-center gap-2">{t("Status:")} <StatusBadge status={competitionStatus} /></p>
+      {/* Shared by every tab: which competition, its status, and the next phase change. */}
+      <Card
+        title={competition?.name || t("Competition status")}
+        wrapAction
+        action={<p><span className="sr-only">{t("Status:")} </span><StatusBadge status={competitionStatus} /></p>}
+      >
+        {/* Without anything to show, the card stays a compact title row. */}
+        {(transitionError || competitionStatus === "draft" || notificationMessage || notificationsPending || pushPending || step) && <>
+        {transitionError && <p role="alert"><ErrorText error={transitionError} /></p>}
+        {competitionStatus === "draft" && (
+          <div>
+            {!session.access_token.startsWith("demo-") && (
+              <label className="mb-3 flex min-h-11 items-center gap-3">
+                <input
+                  type="checkbox"
+                  checked={notifyMembers}
+                  disabled={transitioning}
+                  onChange={(event) => setNotifyMembers(event.target.checked)}
+                  className="h-11 w-11 shrink-0 accent-indigo-600"
+                />
+                {t("Email existing group members when submissions open")}
+              </label>
+            )}
+            <p className="text-sm text-slate-600">
+              {t(session.access_token.startsWith("demo-")
+                ? "Email notifications are unavailable in the demo."
+                : "Optional. No notification emails are sent by default.")}
+            </p>
+          </div>
+        )}
+        {notificationMessage && <p role="status">{t(notificationMessage)}</p>}
+        {notificationsPending && (
+          <IconButton icon={transitioning ? "pending" : "retry"} aria-label={t(transitioning ? "Updating…" : "Retry notifications")} disabled={transitioning} onClick={() => void retryStartNotifications()} />
+        )}
+        {pushPending && (
+          <div>
+            <p role="status">{t("Some push notifications are pending. Retry delivery.")}</p>
+            <IconButton icon={sendingPush ? "pending" : "retry"} aria-label={t("Retry push notifications")} disabled={sendingPush || transitioning || publishing} onClick={() => void sendPushNotifications()} />
+          </div>
+        )}
+        {step && (
+          <div className="next-step">
+            <p>{t(step.action)}</p>
+            <IconButton icon={transitioning ? "pending" : "advance"} tone="primary" aria-label={t(transitioning ? "Updating…" : step.action)} disabled={transitioning} onClick={() => void advance()} />
+          </div>
+        )}
+        </>}
+        <CompetitionReminders
+          competitionId={competitionId}
+          phase={competitionStatus}
+          busy={transitioning || publishing || sendingPush}
+          onPending={setPushPending}
+        />
+      </Card>
+
+      <TabList label={t("Competition admin sections")} idPrefix="competition-admin" selected={tab} onSelect={selectTab}
+        tabs={tabs.map((id) => ({ id, ...tabLabels[id] }))} />
+
+      {panel("overview", (
+        <Card title={t("Progress")}>
           {competition && <Deadlines competition={competition} />}
-          {competitionStatus === "draft" && (
-            <p>{t("Edit scoring categories, event type, and deadlines before opening submissions.")}</p>
-          )}
-          {competitionStatus === "review_pending" && (
-            <>
-              <p>{t("Review the preliminary rankings below, then publish the final results.")}</p>
-              <div className="flex items-end gap-2">
-                <label className="min-w-0 flex-1">{t("Schedule results publication")}
-                  <input
-                    type="datetime-local"
-                    value={publishAt}
-                    onChange={(event) => setPublishAt(event.target.value)}
-                    className="mt-1 block w-full rounded border border-slate-300 p-2"
-                  />
-                </label>
-                <IconButton icon="save" tone="primary" aria-label={t("Save publication schedule")} onClick={() => void saveSchedule()} />
+          <dl className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3">
+            {[
+              { label: "Joined", count: participationProgress?.joined_count ?? 0 },
+              { label: "Submitted", count: attendees.filter((attendee) => attendee.has_submission).length },
+              { label: "Has voted", count: attendees.filter((attendee) => attendee.has_voted).length },
+            ].map(({ label, count }) => (
+              <div key={label} className="min-w-0">
+                <dt className="text-xs font-medium">{t(label)}</dt>
+                <dd className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{count}</dd>
               </div>
-              <p className="text-sm text-slate-600">{t("Change the time or leave it blank to cancel the schedule. You can update it any time before publication.")}</p>
-            </>
-          )}
-          {transitionError && <p role="alert"><ErrorText error={transitionError} /></p>}
-          {competitionStatus === "draft" && (
-            <>
-              {!session.access_token.startsWith("demo-") && (
-                <label className="my-3 flex min-h-11 items-center gap-3">
-                  <input
-                    type="checkbox"
-                    checked={notifyMembers}
-                    disabled={transitioning}
-                    onChange={(event) => setNotifyMembers(event.target.checked)}
-                    className="h-11 w-11 shrink-0 accent-indigo-600"
-                  />
-                  {t("Email existing group members when submissions open")}
-                </label>
-              )}
-              <p className="mb-3 text-sm text-slate-600">
-                {t(session.access_token.startsWith("demo-")
-                  ? "Email notifications are unavailable in the demo."
-                  : "Optional. No notification emails are sent by default.")}
-              </p>
-            </>
-          )}
-          {notificationMessage && <p role="status">{t(notificationMessage)}</p>}
-          {notificationsPending && (
-            <IconButton icon={transitioning ? "pending" : "retry"} aria-label={t(transitioning ? "Updating…" : "Retry notifications")} disabled={transitioning} onClick={() => void retryStartNotifications()} />
-          )}
-          {pushPending && (
+            ))}
+          </dl>
+          <div className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
             <div>
-              <p role="status">{t("Some push notifications are pending. Retry delivery.")}</p>
-              <IconButton icon={sendingPush ? "pending" : "retry"} aria-label={t("Retry push notifications")} disabled={sendingPush || transitioning || publishing} onClick={() => void sendPushNotifications()} />
+              <p className="text-sm font-medium">
+                {t(participationProgress?.participant_count === 1 ? "Submission completion: {complete} of {expected} participant" : "Submission completion: {complete} of {expected} participants", {
+                  complete: participationProgress?.submitted_count ?? 0,
+                  expected: participationProgress?.participant_count ?? 0,
+                })}
+              </p>
+              <progress
+                aria-label={t(participationProgress?.participant_count === 1 ? "Submission completion: {complete} of {expected} participant" : "Submission completion: {complete} of {expected} participants", {
+                  complete: participationProgress?.submitted_count ?? 0,
+                  expected: participationProgress?.participant_count ?? 0,
+                })}
+                value={participationProgress?.submitted_count ?? 0}
+                max={Math.max(participationProgress?.participant_count ?? 0, 1)}
+                className="mt-1 h-2 w-full accent-indigo-600"
+              />
             </div>
-          )}
-          <CompetitionReminders
-            competitionId={competitionId}
-            phase={competitionStatus}
-            busy={transitioning || publishing || sendingPush}
-            onPending={setPushPending}
-          />
-          {step && (
-            <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
-              <p className="text-sm font-medium">{t(step.action)}</p>
-              <IconButton icon={transitioning ? "pending" : "advance"} tone="primary" aria-label={t(transitioning ? "Updating…" : step.action)} disabled={transitioning} onClick={() => void advance()} />
+            <div>
+              <p className="text-sm font-medium">
+                {t(participationProgress?.eligible_voter_count === 1 ? "Complete ballots: {complete} of {eligible} eligible voter" : "Complete ballots: {complete} of {eligible} eligible voters", {
+                  complete: participationProgress?.complete_ballot_count ?? 0,
+                  eligible: participationProgress?.eligible_voter_count ?? 0,
+                })}
+              </p>
+              <progress
+                aria-label={t(participationProgress?.eligible_voter_count === 1 ? "Complete ballots: {complete} of {eligible} eligible voter" : "Complete ballots: {complete} of {eligible} eligible voters", {
+                  complete: participationProgress?.complete_ballot_count ?? 0,
+                  eligible: participationProgress?.eligible_voter_count ?? 0,
+                })}
+                value={participationProgress?.complete_ballot_count ?? 0}
+                max={Math.max(participationProgress?.eligible_voter_count ?? 0, 1)}
+                className="mt-1 h-2 w-full accent-indigo-600"
+              />
             </div>
-          )}
+          </div>
+          {/* Stepping back is rare, so it waits here rather than beside the next step. */}
           {previousStep && (
             <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
               <p className="text-sm font-medium">{t(previousStep.action)}</p>
@@ -1929,244 +2001,238 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
             </div>
           )}
         </Card>
-        {competition && (
-          <Card
-            title={t("Competition details")}
-            action={!detailsDraft && competition.status === "draft" && groupId ? (
-              <IconLink
-                icon="edit"
-                aria-label={t("Edit draft")}
-                href={`/group/${encodeURIComponent(groupId)}?editCompetition=${encodeURIComponent(competitionId)}#competitions`}
-              />
-            ) : !detailsDraft && (
-              <IconButton icon="edit" aria-label={t("Edit competition details")} onClick={() => {
-                setDetailsDraft({ name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES, topic: topicOf(competition.topic), openedTopic: topicOf(competition.topic) });
-                setDetailsError(null);
-                setDetailsMessage("");
-              }} />
-            )}
-          >
-            {detailsDraft ? (
-              <form onSubmit={saveDetails} className="space-y-4" aria-busy={savingDetails}>
-                <fieldset disabled={savingDetails} className="space-y-4">
-                  <label className="block">{t("Competition name")}
-                    <input required maxLength={100} value={detailsDraft.name} onChange={(event) => setDetailsDraft({ ...detailsDraft, name: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
-                  </label>
-                  <ThemeSelect value={detailsDraft.topic} onChange={(topic) => setDetailsDraft({ ...detailsDraft, topic })} />
-                  <label className="block">{t("Description (optional)")}
-                    <textarea maxLength={10000} rows={3} value={detailsDraft.description} onChange={(event) => setDetailsDraft({ ...detailsDraft, description: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
-                  </label>
-                  <label className="block">{t("Rules (optional)")}
-                    <textarea maxLength={10000} rows={4} value={detailsDraft.rules} onChange={(event) => setDetailsDraft({ ...detailsDraft, rules: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
-                  </label>
-                  {competition.submission_type !== "text" && (
-                    <label className="block">{t("Maximum photos per entry")}
-                      <input type="number" inputMode="numeric" required min={1} max={20} value={detailsDraft.maxSubmissionImages} onChange={(event) => setDetailsDraft({ ...detailsDraft, maxSubmissionImages: Number(event.target.value) })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
-                    </label>
-                  )}
-                  <div className="flex justify-end gap-2">
-                    <IconButton icon="cancel" aria-label={t("Cancel edit")} onClick={() => { setDetailsDraft(null); setDetailsError(null); }} />
-                    <IconButton type="submit" icon={savingDetails ? "pending" : "save"} tone="primary" aria-label={t(savingDetails ? "Saving…" : "Save details")} />
-                  </div>
-                </fieldset>
-                {detailsError && <p role="alert"><ErrorText error={detailsError} /></p>}
-              </form>
-            ) : (
-              <>
-                <CompetitionDetails competition={competition} categories={competitionCategories} />
-                {!competition.description && !competition.rules && (
-                  <p className="text-sm">{t("Description and rules have not been added yet.")}</p>
-                )}
-              </>
-            )}
-            {detailsMessage && <p role="status">{t(detailsMessage)}</p>}
-          </Card>
-        )}
-      </div>
-      <Card title={t("Competition attendees")}>
-        <dl className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3">
-          {[
-            { label: "Joined", count: participationProgress?.joined_count ?? 0 },
-            { label: "Submitted", count: attendees.filter((attendee) => attendee.has_submission).length },
-            { label: "Has voted", count: attendees.filter((attendee) => attendee.has_voted).length },
-          ].map(({ label, count }) => (
-            <div key={label} className="min-w-0">
-              <dt className="text-xs font-medium">{t(label)}</dt>
-              <dd className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{count}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="text-sm">{t("Group members and anyone who has submitted or voted, with how each takes part in this competition.")}</p>
-        <div className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
-          <div>
-            <p className="text-sm font-medium">
-              {t(participationProgress?.participant_count === 1 ? "Submission completion: {complete} of {expected} participant" : "Submission completion: {complete} of {expected} participants", {
-                complete: participationProgress?.submitted_count ?? 0,
-                expected: participationProgress?.participant_count ?? 0,
-              })}
-            </p>
-            <progress
-              aria-label={t(participationProgress?.participant_count === 1 ? "Submission completion: {complete} of {expected} participant" : "Submission completion: {complete} of {expected} participants", {
-                complete: participationProgress?.submitted_count ?? 0,
-                expected: participationProgress?.participant_count ?? 0,
-              })}
-              value={participationProgress?.submitted_count ?? 0}
-              max={Math.max(participationProgress?.participant_count ?? 0, 1)}
-              className="mt-1 h-2 w-full accent-indigo-600"
-            />
-          </div>
-          <div>
-            <p className="text-sm font-medium">
-              {t(participationProgress?.eligible_voter_count === 1 ? "Complete ballots: {complete} of {eligible} eligible voter" : "Complete ballots: {complete} of {eligible} eligible voters", {
-                complete: participationProgress?.complete_ballot_count ?? 0,
-                eligible: participationProgress?.eligible_voter_count ?? 0,
-              })}
-            </p>
-            <progress
-              aria-label={t(participationProgress?.eligible_voter_count === 1 ? "Complete ballots: {complete} of {eligible} eligible voter" : "Complete ballots: {complete} of {eligible} eligible voters", {
-                complete: participationProgress?.complete_ballot_count ?? 0,
-                eligible: participationProgress?.eligible_voter_count ?? 0,
-              })}
-              value={participationProgress?.complete_ballot_count ?? 0}
-              max={Math.max(participationProgress?.eligible_voter_count ?? 0, 1)}
-              className="mt-1 h-2 w-full accent-indigo-600"
-            />
-          </div>
-        </div>
-        {attendees.length ? (
-          <ul className="grid gap-3 sm:grid-cols-2">
-            {attendees.map((attendee) => (
-              <li key={attendee.user_id} className="rounded border border-slate-200 p-3">
-                <p className="break-words font-semibold">{attendee.display_name || t("Participant")}</p>
-                <p className="text-sm text-slate-600">
-                  {t(attendee.role === "admin" ? "Admin" : attendee.role === "member" ? "Member" : "Former member")}
-                  {" · "}{t(competitionRoles[attendee.user_id] === "participant" ? "Participant"
-                    : competitionRoles[attendee.user_id] === "audience" ? "Audience" : "Not taking part")}
-                  {" · "}{t(attendee.has_submission ? "Submitted" : "No submission")}
-                  {" · "}{t(attendee.has_voted ? "Has voted" : "Has not voted")}
-                </p>
-              </li>
-            ))}
-          </ul>
-        ) : <p>{t("No attendees are involved yet.")}</p>}
-      </Card>
-      <Card title={t("Private submission review")}>
-        {entries.length ? (
-          <ul className="grid gap-4 md:grid-cols-2">
-            {entries.map((entry) => (
-              <li key={entry.id} className="min-w-0 space-y-3 rounded-xl border border-slate-200 p-4">
-                <h3 className="break-words font-semibold">{entry.title}</h3>
-                <p className="break-words text-sm text-slate-600">{t("Submitted by {name}", { name: attendeeName(entry.creator_id) })}</p>
-                {competition?.submission_type === "text" ? (
-                  <SubmissionText text={entry.submission_text} />
-                ) : (
-                  <MediaGallery client={client} mediaKeys={entry.media_keys} label={t("Submission image")} />
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : <p>{t("No submissions have been received.")}</p>}
-      </Card>
-      {reviewResults && (
-        <Card title={t("Preliminary rankings (admins only)")}>
-          <p>{t("Scores average absolute points across categories equally. Ties share a rank; only complete ballots count.")}</p>
-          <ul className="space-y-4">
-            {reviewResults.map((entry) => (
-              <li key={entry.entry_id} className="rounded border border-slate-200 p-4">
-                <h3 className="break-words font-semibold">
-                  {entry.rank === null ? t("Not ranked") : t("Rank {rank}", { rank: entry.rank })}: {entry.title}
-                </h3>
-                <p className="break-words text-sm text-slate-600">{t("Submitted by {name}", { name: attendeeName(entry.creator_id) })}</p>
-                {!entry.is_disqualified && (
-                  <p>{entry.score === null ? t("No complete ballots") : `${formatPoints(entry.score, locale)} ${t(entry.score === 1 ? "point" : "points")}`}
-                    {" · "}{t(entry.vote_count === 1 ? "1 complete ballot" : "{count} complete ballots", { count: entry.vote_count })}</p>
-                )}
-                {entry.is_disqualified && (
-                  <p>
-                    {entry.content_removed ? t("Content removed") : `${t("Disqualified")} (${t(entry.disqualification_display)})`}: {entry.disqualification_reason}
-                    {entry.disqualified_by && ` · ${t("Admin {name}", { name: attendeeName(entry.disqualified_by) })}`}
-                    {entry.disqualified_at && ` · ${formatDateTime(entry.disqualified_at)}`}
+      ))}
+
+      {panel("attendees", (
+        <Card title={t("Competition attendees")}>
+          <p className="text-sm">{t("Group members and anyone who has submitted or voted, with how each takes part in this competition.")}</p>
+          {attendees.length ? (
+            <ul className="grid gap-3 sm:grid-cols-2">
+              {attendees.map((attendee) => (
+                <li key={attendee.user_id} className="rounded border border-slate-200 p-3">
+                  <p className="break-words font-semibold">{attendee.display_name || t("Participant")}</p>
+                  <p className="text-sm text-slate-600">
+                    {t(attendee.role === "admin" ? "Admin" : attendee.role === "member" ? "Member" : "Former member")}
+                    {" · "}{t(competitionRoles[attendee.user_id] === "participant" ? "Participant"
+                      : competitionRoles[attendee.user_id] === "audience" ? "Audience" : "Not taking part")}
+                    {" · "}{t(attendee.has_submission ? "Submitted" : "No submission")}
+                    {" · "}{t(attendee.has_voted ? "Has voted" : "Has not voted")}
                   </p>
-                )}
-                {entry.is_disqualified && !entry.content_removed && (
-                  <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
-                    <label className="min-w-0">{t("Reason for reinstatement")}
-                      <input
-                        maxLength={488}
-                        value={reasons[entry.entry_id] || ""}
-                        onChange={(event) => setReasons((current) => ({
-                          ...current, [entry.entry_id]: event.target.value,
-                        }))}
-                        className="mt-1 block w-full rounded border border-slate-300 p-2"
-                      />
-                    </label>
-                    <IconButton
-                      icon="reinstate"
-                      aria-label={t("Reinstate entry")}
-                      disabled={!reasons[entry.entry_id]?.trim() || workingEntry !== ""}
-                      onClick={() => void reinstate(entry)}
-                    />
-                  </div>
-                )}
-                {pendingMediaCleanup[entry.entry_id]?.length > 0 && (
-                  <IconButton icon="retry" aria-label={t("Retry private image cleanup")} onClick={() => void retryMediaCleanup(entry.entry_id)} />
-                )}
-                {!entry.is_disqualified && (
-                  <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)_auto]">
-                    <label className="col-span-2 min-w-0 sm:col-span-1">{t("Disqualification reason")}
-                      <input
-                        maxLength={500}
-                        value={reasons[entry.entry_id] || ""}
-                        onChange={(event) => setReasons((current) => ({
-                          ...current, [entry.entry_id]: event.target.value,
-                        }))}
-                        className="mt-1 block w-full rounded border border-slate-300 p-2"
-                      />
-                    </label>
-                    <label className="min-w-0">{t("Result handling")}
-                      <select
-                        value={dispositions[entry.entry_id] || "exclude"}
-                        onChange={(event) => setDispositions((current) => ({
-                          ...current,
-                          [entry.entry_id]: event.target.value as "exclude" | "bottom" | "remove_content",
-                        }))}
-                        className="mt-1 block min-h-11 w-full rounded border border-slate-300 p-2"
-                      >
-                        <option value="exclude">{t("Exclude from results")}</option>
-                        <option value="bottom">{t("Show as disqualified at bottom")}</option>
-                        <option value="remove_content">{t("Remove inappropriate content")}</option>
-                      </select>
-                    </label>
-                    <IconButton
-                      icon={workingEntry === entry.entry_id ? "pending" : "disqualify"}
-                      tone="danger"
-                      aria-label={t(workingEntry === entry.entry_id ? "Disqualifying…" : "Disqualify")}
-                      disabled={!reasons[entry.entry_id]?.trim() || workingEntry !== ""}
-                      onClick={() => void disqualify(entry)}
-                    />
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-          {reviewCategories.filter((category) => category.rank === 1).length > 0 && (
-            <section className="mt-6 space-y-2">
-              <h3 className="text-lg font-semibold">{t("Preliminary category winners")}</h3>
-              {reviewCategories.filter((category) => category.rank === 1).map((winner) => (
-                <p key={`${winner.category_id}:${winner.entry_id}`}>
-                  {winner.category_name}: {winner.title} ({attendeeName(winner.creator_id)}) — {formatPoints(winner.score, locale)} {t(winner.score === 1 ? "point" : "points")}
-                </p>
+                </li>
               ))}
-            </section>
-          )}
-          {actionMessage && <p role="status">{t(actionMessage)}</p>}
-          <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
-            <p className="text-sm font-medium">{t("Publish final results")}</p>
-            <IconButton icon={publishing ? "pending" : "trophy"} tone="primary" aria-label={t(publishing ? "Publishing…" : "Publish final results")} disabled={publishing || workingEntry !== ""} onClick={() => void publishResults()} />
-          </div>
+            </ul>
+          ) : <p>{t("No attendees are involved yet.")}</p>}
         </Card>
-      )}
-      {competitionStatus === "results_published" && actionMessage && <p role="status">{t(actionMessage)}</p>}
+      ))}
+
+      {panel("entries", (
+        <Card title={t("Private submission review")}>
+          {entries.length ? (
+            <ul className="grid gap-4 md:grid-cols-2">
+              {entries.map((entry) => (
+                <li key={entry.id} className="min-w-0 space-y-3 rounded-xl border border-slate-200 p-4">
+                  <h3 className="break-words font-semibold">{entry.title}</h3>
+                  <p className="break-words text-sm text-slate-600">{t("Submitted by {name}", { name: attendeeName(entry.creator_id) })}</p>
+                  {competition?.submission_type === "text" ? (
+                    <SubmissionText text={entry.submission_text} />
+                  ) : (
+                    <MediaGallery client={client} mediaKeys={entry.media_keys} label={t("Submission image")} />
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : <p>{t("No submissions have been received.")}</p>}
+        </Card>
+      ))}
+
+      {panel("results", (
+        <>
+          {competitionStatus === "voting" && (
+            <Card title={t("Preliminary rankings (admins only)")}>
+              <p>{t("Preliminary rankings appear here once voting closes.")}</p>
+            </Card>
+          )}
+          {competitionStatus === "results_published" && (
+            <Card title={t("Results published")}>
+              {actionMessage && <p role="status">{t(actionMessage)}</p>}
+              <p>{t("Group members can see the final rankings on the competition page.")}</p>
+              <ButtonLink href={`/competition/${encodeURIComponent(competitionId)}`}>{t("View competition")}</ButtonLink>
+            </Card>
+          )}
+          {reviewResults && (
+            <Card title={t("Preliminary rankings (admins only)")}>
+              <p>{t("Review the preliminary rankings below, then publish the final results.")}</p>
+              <p>{t("Scores average absolute points across categories equally. Ties share a rank; only complete ballots count.")}</p>
+              <ul className="space-y-4">
+                {reviewResults.map((entry) => (
+                  <li key={entry.entry_id} className="rounded border border-slate-200 p-4">
+                    <h3 className="break-words font-semibold">
+                      {entry.rank === null ? t("Not ranked") : t("Rank {rank}", { rank: entry.rank })}: {entry.title}
+                    </h3>
+                    <p className="break-words text-sm text-slate-600">{t("Submitted by {name}", { name: attendeeName(entry.creator_id) })}</p>
+                    {!entry.is_disqualified && (
+                      <p>{entry.score === null ? t("No complete ballots") : `${formatPoints(entry.score, locale)} ${t(entry.score === 1 ? "point" : "points")}`}
+                        {" · "}{t(entry.vote_count === 1 ? "1 complete ballot" : "{count} complete ballots", { count: entry.vote_count })}</p>
+                    )}
+                    {entry.is_disqualified && (
+                      <p>
+                        {entry.content_removed ? t("Content removed") : `${t("Disqualified")} (${t(entry.disqualification_display)})`}: {entry.disqualification_reason}
+                        {entry.disqualified_by && ` · ${t("Admin {name}", { name: attendeeName(entry.disqualified_by) })}`}
+                        {entry.disqualified_at && ` · ${formatDateTime(entry.disqualified_at)}`}
+                      </p>
+                    )}
+                    {entry.is_disqualified && !entry.content_removed && (
+                      <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3">
+                        <label className="min-w-0">{t("Reason for reinstatement")}
+                          <input
+                            maxLength={488}
+                            value={reasons[entry.entry_id] || ""}
+                            onChange={(event) => setReasons((current) => ({
+                              ...current, [entry.entry_id]: event.target.value,
+                            }))}
+                            className="mt-1 block w-full rounded border border-slate-300 p-2"
+                          />
+                        </label>
+                        <IconButton
+                          icon="reinstate"
+                          aria-label={t("Reinstate entry")}
+                          disabled={!reasons[entry.entry_id]?.trim() || workingEntry !== ""}
+                          onClick={() => void reinstate(entry)}
+                        />
+                      </div>
+                    )}
+                    {pendingMediaCleanup[entry.entry_id]?.length > 0 && (
+                      <IconButton icon="retry" aria-label={t("Retry private image cleanup")} onClick={() => void retryMediaCleanup(entry.entry_id)} />
+                    )}
+                    {!entry.is_disqualified && (
+                      <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)_auto]">
+                        <label className="col-span-2 min-w-0 sm:col-span-1">{t("Disqualification reason")}
+                          <input
+                            maxLength={500}
+                            value={reasons[entry.entry_id] || ""}
+                            onChange={(event) => setReasons((current) => ({
+                              ...current, [entry.entry_id]: event.target.value,
+                            }))}
+                            className="mt-1 block w-full rounded border border-slate-300 p-2"
+                          />
+                        </label>
+                        <label className="min-w-0">{t("Result handling")}
+                          <select
+                            value={dispositions[entry.entry_id] || "exclude"}
+                            onChange={(event) => setDispositions((current) => ({
+                              ...current,
+                              [entry.entry_id]: event.target.value as "exclude" | "bottom" | "remove_content",
+                            }))}
+                            className="mt-1 block min-h-11 w-full rounded border border-slate-300 p-2"
+                          >
+                            <option value="exclude">{t("Exclude from results")}</option>
+                            <option value="bottom">{t("Show as disqualified at bottom")}</option>
+                            <option value="remove_content">{t("Remove inappropriate content")}</option>
+                          </select>
+                        </label>
+                        <IconButton
+                          icon={workingEntry === entry.entry_id ? "pending" : "disqualify"}
+                          tone="danger"
+                          aria-label={t(workingEntry === entry.entry_id ? "Disqualifying…" : "Disqualify")}
+                          disabled={!reasons[entry.entry_id]?.trim() || workingEntry !== ""}
+                          onClick={() => void disqualify(entry)}
+                        />
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {reviewCategories.filter((category) => category.rank === 1).length > 0 && (
+                <section className="mt-6 space-y-2">
+                  <h3 className="text-lg font-semibold">{t("Preliminary category winners")}</h3>
+                  {reviewCategories.filter((category) => category.rank === 1).map((winner) => (
+                    <p key={`${winner.category_id}:${winner.entry_id}`}>
+                      {winner.category_name}: {winner.title} ({attendeeName(winner.creator_id)}) — {formatPoints(winner.score, locale)} {t(winner.score === 1 ? "point" : "points")}
+                    </p>
+                  ))}
+                </section>
+              )}
+              {actionMessage && <p role="status">{t(actionMessage)}</p>}
+              {/* Publish now, or schedule it: both finish the review above. */}
+              <div className="space-y-2 border-t border-slate-100 pt-4">
+                <div className="flex items-end gap-2">
+                  <label className="min-w-0 flex-1">{t("Schedule results publication")}
+                    <input
+                      type="datetime-local"
+                      value={publishAt}
+                      onChange={(event) => setPublishAt(event.target.value)}
+                      className="mt-1 block w-full rounded border border-slate-300 p-2"
+                    />
+                  </label>
+                  <IconButton icon="save" tone="primary" aria-label={t("Save publication schedule")} onClick={() => void saveSchedule()} />
+                </div>
+                <p className="text-sm text-slate-600">{t("Change the time or leave it blank to cancel the schedule. You can update it any time before publication.")}</p>
+              </div>
+              <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                <p className="text-sm font-medium">{t("Publish final results")}</p>
+                <IconButton icon={publishing ? "pending" : "trophy"} tone="primary" aria-label={t(publishing ? "Publishing…" : "Publish final results")} disabled={publishing || workingEntry !== ""} onClick={() => void publishResults()} />
+              </div>
+            </Card>
+          )}
+        </>
+      ))}
+
+      {panel("settings", competition && (
+        <Card
+          title={t("Competition details")}
+          action={!detailsDraft && competition.status === "draft" && groupId ? (
+            <IconLink
+              icon="edit"
+              aria-label={t("Edit draft")}
+              href={`/group/${encodeURIComponent(groupId)}?editCompetition=${encodeURIComponent(competitionId)}#competitions`}
+            />
+          ) : !detailsDraft && (
+            <IconButton icon="edit" aria-label={t("Edit competition details")} onClick={() => {
+              setDetailsDraft({ name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES, topic: topicOf(competition.topic), openedTopic: topicOf(competition.topic) });
+              setDetailsError(null);
+              setDetailsMessage("");
+            }} />
+          )}
+        >
+          {competitionStatus === "draft" && (
+            <p>{t("Edit scoring categories, event type, and deadlines before opening submissions.")}</p>
+          )}
+          {detailsDraft ? (
+            <form onSubmit={saveDetails} className="space-y-4" aria-busy={savingDetails}>
+              <fieldset disabled={savingDetails} className="space-y-4">
+                <label className="block">{t("Competition name")}
+                  <input required maxLength={100} value={detailsDraft.name} onChange={(event) => setDetailsDraft({ ...detailsDraft, name: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
+                </label>
+                <ThemeSelect value={detailsDraft.topic} onChange={(topic) => setDetailsDraft({ ...detailsDraft, topic })} />
+                <label className="block">{t("Description (optional)")}
+                  <textarea maxLength={10000} rows={3} value={detailsDraft.description} onChange={(event) => setDetailsDraft({ ...detailsDraft, description: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
+                </label>
+                <label className="block">{t("Rules (optional)")}
+                  <textarea maxLength={10000} rows={4} value={detailsDraft.rules} onChange={(event) => setDetailsDraft({ ...detailsDraft, rules: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
+                </label>
+                {competition.submission_type !== "text" && (
+                  <label className="block">{t("Maximum photos per entry")}
+                    <input type="number" inputMode="numeric" required min={1} max={20} value={detailsDraft.maxSubmissionImages} onChange={(event) => setDetailsDraft({ ...detailsDraft, maxSubmissionImages: Number(event.target.value) })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
+                  </label>
+                )}
+                <div className="flex justify-end gap-2">
+                  <IconButton icon="cancel" aria-label={t("Cancel edit")} onClick={() => { setDetailsDraft(null); setDetailsError(null); }} />
+                  <IconButton type="submit" icon={savingDetails ? "pending" : "save"} tone="primary" aria-label={t(savingDetails ? "Saving…" : "Save details")} />
+                </div>
+              </fieldset>
+              {detailsError && <p role="alert"><ErrorText error={detailsError} /></p>}
+            </form>
+          ) : (
+            <>
+              <CompetitionDetails competition={competition} categories={competitionCategories} />
+              {!competition.description && !competition.rules && (
+                <p className="text-sm">{t("Description and rules have not been added yet.")}</p>
+              )}
+            </>
+          )}
+          {detailsMessage && <p role="status">{t(detailsMessage)}</p>}
+        </Card>
+      ))}
       {error && <p role="alert"><ErrorText error={error} /></p>}
     </div>
   );
