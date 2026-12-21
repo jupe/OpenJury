@@ -911,6 +911,38 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     return () => { mounted.current = false; };
   }, []);
 
+  // A voter who moves on while the vote saves keeps their place: focusing or
+  // pressing anything outside the entry cancels its pending move.
+  useEffect(() => {
+    if (!ballotShown) return;
+    const leave = (event: Event) => {
+      const from = advanceFrom.current;
+      if (from === null) return;
+      const source = document.getElementById(`entry-${from}`);
+      if (!source || !(event.target instanceof Node) || !source.contains(event.target)) advanceFrom.current = null;
+    };
+    document.addEventListener("focusin", leave);
+    document.addEventListener("pointerdown", leave);
+    return () => {
+      document.removeEventListener("focusin", leave);
+      document.removeEventListener("pointerdown", leave);
+    };
+  }, [ballotShown]);
+
+  /** Heights of the sticky header and progress bar, plus a small gap. */
+  function coveredHeight() {
+    return (document.querySelector(".site-header")?.getBoundingClientRect().height ?? 0)
+      + (document.querySelector("[data-testid=ballot-progress]")?.getBoundingClientRect().height ?? 0) + 16;
+  }
+
+  /** The entry is still part of what the voter sees, below the sticky bars. */
+  function entryInView(entryNumber: number) {
+    const source = document.getElementById(`entry-${entryNumber}`);
+    if (!source) return false;
+    const rect = source.getBoundingClientRect();
+    return rect.bottom > coveredHeight() && rect.top < window.innerHeight;
+  }
+
   /** Moves view and keyboard focus to the first unscored entry after this one. */
   function advanceAfter(entryNumber: number) {
     const unscored = (entry: number) => categories.some((category) => (latestScores.current[entry]?.[category.id] || "0") === "0");
@@ -919,8 +951,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     const heading = next && document.getElementById(`entry-${next.entry_number}-heading`);
     if (!heading) return;
     // Clear of the sticky header and progress bar at their current heights.
-    const covered = (document.querySelector(".site-header")?.getBoundingClientRect().height ?? 0)
-      + (document.querySelector("[data-testid=ballot-progress]")?.getBoundingClientRect().height ?? 0) + 16;
+    const covered = coveredHeight();
     heading.focus({ preventScroll: true });
     window.scrollTo({
       top: (heading.closest("li") ?? heading).getBoundingClientRect().top + window.scrollY - covered,
@@ -968,10 +999,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           loaded.current = { ...loaded.current, ballots: { ...loaded.current.ballots, [entryNumber]: scores } };
         }
         setToast({ id: Date.now(), text: t("Vote recorded · Entry {number}", { number: entryNumber }), tone: "success" });
-        // Only a saved vote moves on, and only while the screen still shows it.
+        // Only a saved vote moves on, only while the screen still shows it,
+        // and only while the voter is still at that entry.
         if (mounted.current && advanceFrom.current === entryNumber && sameScores(latestScores.current[entryNumber] ?? {}, scores)) {
           advanceFrom.current = null;
-          advanceAfter(entryNumber);
+          if (entryInView(entryNumber)) advanceAfter(entryNumber);
         }
       } catch {
         setToast({ id: Date.now(), text: t("Couldn't save your vote for Entry {number}. Select a score to try again.", { number: entryNumber }), tone: "error" });

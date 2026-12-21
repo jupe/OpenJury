@@ -15,7 +15,7 @@ import Card from "@/components/Card";
 import { StatusBadge } from "@/components/CompetitionStatus";
 import { useNow } from "@/components/CompetitionCard";
 import InstallTip from "@/components/InstallTip";
-import { useContextLocale, useLocale, type Locale } from "@/lib/i18n";
+import { useContextLocale, useLocale, useTranslateRef, type Locale } from "@/lib/i18n";
 import { failureMessage } from "@/lib/errors";
 import { useEffectiveGroupRole, useMemberView } from "@/components/PlatformAdmin";
 import { effectiveGroupRole } from "@/lib/view-mode";
@@ -359,6 +359,7 @@ export function GroupDetails({ id }: { id: string }) {
   const memberView = useMemberView();
   const { client, session } = useAuth();
   const { t } = useLocale();
+  const translate = useTranslateRef();
   const router = useRouter();
   const [group, setGroup] = useState<Group | null>(null);
   const [overview, setOverview] = useState<GroupOverview | null>(null);
@@ -391,6 +392,8 @@ export function GroupDetails({ id }: { id: string }) {
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
+    // Translated when the answer comes, in the language shown by then.
+    const t: typeof translate.current = (message, values) => translate.current(message, values);
     void (async () => {
       try {
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return;
@@ -416,7 +419,7 @@ export function GroupDetails({ id }: { id: string }) {
       }
     })();
     return () => { active = false; controller.abort(); };
-  }, [client, id, session.user.id, attempt, t]);
+  }, [client, id, session.user.id, attempt, translate]);
 
   async function renameGroup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

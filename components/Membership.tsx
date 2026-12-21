@@ -6,7 +6,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
-import { useContextLocale, useLocale } from "@/lib/i18n";
+import { useContextLocale, useLocale, useTranslateRef } from "@/lib/i18n";
 import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
 import IconButton, { Icon, IconLink } from "@/components/IconButton";
@@ -63,18 +63,26 @@ type InviteDetails = { group_id: string; group_name: string; is_member: boolean;
 
 export function InviteAcceptance({ token }: { token: string }) {
   const { t } = useLocale();
-  const { client } = useAuth();
+  const { client, session } = useAuth();
   const router = useRouter();
   const [invite, setInvite] = useState<InviteDetails | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const refresh = useCallback(() => setAttempt((value) => value + 1), []);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState("");
   // Visitors without their own language choice see the group's.
   useContextLocale(invite?.default_locale);
+  const translate = useTranslateRef();
+  // Members follow the group's changes, such as its language; nonmembers
+  // cannot subscribe to the private group topic.
+  useRealtimeUpdates(client, session.user.id, invite?.is_member ? invite.group_id : null, refresh);
 
   useEffect(() => {
     writePendingInvite(null);
     let active = true;
+    // Translated when the answer comes, in the language shown by then.
+    const t: typeof translate.current = (message, values) => translate.current(message, values);
     void (async () => {
       try {
         if (!INVITE_TOKEN.test(token)) return;
@@ -89,7 +97,7 @@ export function InviteAcceptance({ token }: { token: string }) {
       }
     })();
     return () => { active = false; };
-  }, [client, token, t]);
+  }, [client, token, attempt, translate]);
 
   async function join() {
     if (joining) return;
@@ -237,9 +245,12 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
   const refresh = useCallback(() => setAttempt((value) => value + 1), []);
 
   useRealtimeUpdates(client, session.user.id, groupId, refresh);
+  const translate = useTranslateRef();
 
   useEffect(() => {
     let active = true;
+    // Translated when the answer comes, in the language shown by then.
+    const t: typeof translate.current = (message, values) => translate.current(message, values);
     void (async () => {
       try {
         const [memberResult, emailResult, linkResult, requestResult] = await Promise.all([
@@ -267,7 +278,7 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
       }
     })();
     return () => { active = false; };
-  }, [client, groupId, attempt, t, session.user.user_metadata.display_name]);
+  }, [client, groupId, attempt, translate, session.user.user_metadata.display_name]);
 
   async function act(key: string, label: string, run: () => PromiseLike<{ error: unknown }>) {
     if (working) return;

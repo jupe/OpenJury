@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import IconButton, { Icon } from "@/components/IconButton";
-import { useLocale, type Locale } from "@/lib/i18n";
+import LanguageSelect from "@/components/LanguageSelect";
+import { useLocale } from "@/lib/i18n";
 import { useTheme, type Theme } from "@/lib/theme";
 
 /** Header account control: who is signed in, a link to their profile, language, and sign-out. */
@@ -13,7 +14,7 @@ export default function AccountMenu({ displayName, email, signingOut, onSignOut 
   signingOut: boolean;
   onSignOut: () => void;
 }) {
-  const { locale, setLocale, t } = useLocale();
+  const { t } = useLocale();
   const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -84,15 +85,7 @@ export default function AccountMenu({ displayName, email, signingOut, onSignOut 
             <label className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold text-slate-800">
               <Icon name="globe" className="size-5 text-slate-500" />
               <span className="flex-1">{t("Language")}</span>
-              <select
-                aria-label={t("Language")}
-                value={locale}
-                onChange={(event) => setLocale(event.target.value as Locale)}
-                className="min-h-11 w-auto cursor-pointer rounded-lg border-slate-200 py-1 pr-7 pl-2 font-normal"
-              >
-                <option value="en">{t("English")}</option>
-                <option value="fi">{t("Finnish")}</option>
-              </select>
+              <LanguageSelect />
             </label>
             <label className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold text-slate-800">
               <span className="flex-1">{t("Theme")}</span>
