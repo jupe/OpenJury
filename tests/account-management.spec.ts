@@ -183,11 +183,15 @@ test("platform users stay readable at 320 px and their presence refreshes while 
   await page.clock.install({ time: new Date("2026-10-03T12:00:00Z") });
   let seen = "2026-10-03T11:59:30Z";
   let requests = 0;
-  await page.route(`${supabaseURL}/rest/v1/rpc/get_platform_users`, (route) => {
+  let hold: Promise<void> | null = null;
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_platform_users`, async (route) => {
     requests++;
+    // A held response answers with the data as it was when it was asked.
+    const answer = seen;
+    if (hold) { const wait = hold; hold = null; await wait; }
     return route.fulfill({ json: [{
       id: otherId, email: "robin@example.com", display_name: "Robin Park", created_at: createdAt,
-      last_active_at: seen, last_seen_at: seen, last_sign_in_at: "2026-10-01T12:00:00Z", groups: [],
+      last_active_at: answer, last_seen_at: answer, last_sign_in_at: "2026-10-01T12:00:00Z", groups: [],
     }] });
   });
   await page.goto("/platform/users");
@@ -210,6 +214,21 @@ test("platform users stay readable at 320 px and their presence refreshes while 
   await page.clock.fastForward(60_000);
   await expect(status).toHaveText("Online");
   expect(requests).toBeGreaterThan(1);
+
+  // A slow poll that answers after a newer one cannot bring back older data.
+  let release!: () => void;
+  hold = new Promise((resolve) => { release = resolve; });
+  seen = "2026-10-03T11:50:00Z";
+  const before = requests;
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => requests).toBe(before + 1);
+  seen = "2026-10-03T12:06:00Z";
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => requests).toBe(before + 2);
+  await expect(status).toHaveText("Online");
+  release();
+  await page.waitForTimeout(300);
+  await expect(status).toHaveText("Online");
   await name.click();
   await expect(page.locator(`[id="${await name.getAttribute("aria-controls")}"]`)).toContainText("Created");
 });

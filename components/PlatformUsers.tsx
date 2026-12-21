@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import AddToGroupDialog from "@/components/AddToGroupDialog";
 import { useAuth } from "@/components/AuthBoundary";
 import Button from "@/components/Button";
@@ -53,6 +53,9 @@ export default function PlatformUsers() {
   const [selected, setSelected] = useState<PlatformUser | null>(null);
   const [adding, setAdding] = useState<PlatformUser | null>(null);
   const [resetting, setResetting] = useState<PlatformUser | null>(null);
+  // Every users request takes a number; only the latest one may update the
+  // list, so a slow earlier poll or load never overwrites newer data.
+  const usersRequest = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -72,8 +75,9 @@ export default function PlatformUsers() {
         }
         adminVerified = true;
         setAuthorized(true);
+        const request = ++usersRequest.current;
         const result = await client.rpc("get_platform_users", { p_offset: offset }).abortSignal(controller.signal);
-        if (!active) return;
+        if (!active || request !== usersRequest.current) return;
         if (result.error || !Array.isArray(result.data)) throw new Error("Users unavailable");
         setUsers(result.data as PlatformUser[]);
       } catch {
@@ -100,8 +104,11 @@ export default function PlatformUsers() {
     let active = true;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
+      const request = ++usersRequest.current;
       void client.rpc("get_platform_users", { p_offset: offset }).then((result) => {
-        if (active && !result.error && Array.isArray(result.data)) setUsers(result.data as PlatformUser[]);
+        if (active && request === usersRequest.current && !result.error && Array.isArray(result.data)) {
+          setUsers(result.data as PlatformUser[]);
+        }
       }, () => undefined);
     }, 60_000);
     return () => { active = false; window.clearInterval(timer); };
@@ -161,7 +168,8 @@ export default function PlatformUsers() {
                     <td className="text-center">
                       <span
                         title={t(online ? "Online" : "Offline")}
-                        className={`inline-block size-2.5 rounded-full ${online ? "bg-emerald-500" : "presence-offline bg-slate-300"}`}
+                        // Filled when online, hollow when not: the shape tells them apart, not only colour.
+                        className={`presence inline-block size-3 rounded-full border-2 ${online ? "presence-online border-emerald-600 bg-emerald-600" : "presence-offline border-slate-500 bg-transparent"}`}
                       />
                       <span className="sr-only">{t(online ? "Online" : "Offline")}</span>
                     </td>
