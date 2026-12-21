@@ -493,18 +493,18 @@ html[data-theme="dark"] .featured-photo {
   background: #0b0d18;
 }
 
-/* Platform users: the open row and its details read as one block. */
-html[data-theme="dark"] .platform-users .platform-user-open {
+/* Platform admin tables (users, groups): the open row and its details read as one block. */
+html[data-theme="dark"] .platform-table .platform-row-open {
   background: #1e2440;
 }
 
-/* Presence dots keep at least 3:1 against the card and the open row in both themes. */
-html[data-theme="dark"] .platform-users .presence-online {
+/* Presence and activity dots keep at least 3:1 against the card and the open row in both themes. */
+html[data-theme="dark"] .platform-table .presence-online {
   border-color: #34d399;
   background: #34d399;
 }
 
-html[data-theme="dark"] .platform-users .presence-offline {
+html[data-theme="dark"] .platform-table .presence-offline {
   border-color: #9aa3bd;
 }
 

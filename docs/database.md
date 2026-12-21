@@ -438,6 +438,11 @@ Migration `50_platform_users_presence.sql` adds two trailing columns to
 is visible). `last_active_at` stays the later of the two. The platform users
 list shows an account as online when `last_seen_at` is under three minutes old.
 
+Migration `51_platform_groups_locale.sql` adds a trailing `default_locale`
+column to `get_platform_groups()`, so the platform groups list can show each
+group's language in its details. The other columns, the platform admin check
+and the grants are unchanged.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is
