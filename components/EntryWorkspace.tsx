@@ -18,7 +18,7 @@ import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
 import Podium, { PlaceRosette, type PodiumPlace } from "@/components/Podium";
 import Rosette from "@/components/Rosette";
-import IconButton, { Icon, IconLink } from "@/components/IconButton";
+import IconButton, { Icon, IconLink, type IconName } from "@/components/IconButton";
 import ImageLightbox from "@/components/ImageLightbox";
 import Toast, { type ToastMessage } from "@/components/Toast";
 import { StatusBadge, nextTransition, previousTransition } from "@/components/CompetitionStatus";
@@ -1891,12 +1891,12 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   // The URL alone decides the tab, so Back/Forward, links and same-page
   // navigation all select what they show; no ?tab= means the status default.
   const tab = resolveAdminTab(searchParams.get("tab"), competitionStatus);
-  const tabLabels: Record<AdminTab, { label: string; count?: number }> = {
-    overview: { label: t("Overview") },
-    attendees: { label: t("Attendees"), count: attendees.length },
-    entries: { label: t("Entries"), count: entries.length },
-    results: { label: t("Results") },
-    settings: { label: t("Settings") },
+  const tabLabels: Record<AdminTab, { label: string; count?: number; icon: IconName }> = {
+    overview: { label: t("Overview"), icon: "gauge" },
+    attendees: { label: t("Attendees"), count: attendees.length, icon: "people" },
+    entries: { label: t("Entries"), count: entries.length, icon: "images" },
+    results: { label: t("Results"), icon: "trophy" },
+    settings: { label: t("Settings"), icon: "settings" },
   };
   function selectTab(next: AdminTab) {
     // Replace rather than push: switching tabs should not fill the Back button's
@@ -1945,20 +1945,37 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
             </p>
           </div>
         )}
-        {notificationMessage && <p role="status">{t(notificationMessage)}</p>}
-        {notificationsPending && (
-          <IconButton icon={transitioning ? "pending" : "retry"} aria-label={t(transitioning ? "Updating…" : "Retry notifications")} disabled={transitioning} onClick={() => void retryStartNotifications()} />
+        {/* A failed delivery is a message with its retry button beside it. */}
+        {(notificationMessage || notificationsPending) && (
+          <div className="flex items-center justify-between gap-3">
+            {notificationMessage && <p role="status" className="text-sm">{t(notificationMessage)}</p>}
+            {notificationsPending && (
+              <IconButton icon={transitioning ? "pending" : "retry"} aria-label={t(transitioning ? "Updating…" : "Retry notifications")} disabled={transitioning} onClick={() => void retryStartNotifications()} />
+            )}
+          </div>
         )}
         {pushPending && (
-          <div>
-            <p role="status">{t("Some push notifications are pending. Retry delivery.")}</p>
+          <div className="flex items-center justify-between gap-3">
+            <p role="status" className="text-sm">{t("Some push notifications are pending. Retry delivery.")}</p>
             <IconButton icon={sendingPush ? "pending" : "retry"} aria-label={t("Retry push notifications")} disabled={sendingPush || transitioning || publishing} onClick={() => void sendPushNotifications()} />
           </div>
         )}
+        {/* The next phase is one short button; its name is the whole action (which
+            contains the visible label), and what changes is its description. */}
         {step && (
-          <div className="next-step">
-            <p>{t(step.action)}</p>
-            <IconButton icon={transitioning ? "pending" : "advance"} tone="primary" aria-label={t(transitioning ? "Updating…" : step.action)} disabled={transitioning} onClick={() => void advance()} />
+          <div>
+            <Button
+              aria-label={t(transitioning ? "Updating…" : step.action)}
+              aria-describedby="competition-next-step-hint"
+              title={`${t(step.action)}. ${t(step.hint)}`}
+              disabled={transitioning}
+              onClick={() => void advance()}
+              className="gap-2 whitespace-nowrap"
+            >
+              <Icon name={transitioning ? "pending" : step.icon} className="size-5 shrink-0" />
+              <span>{t(transitioning ? "Updating…" : step.label)}</span>
+            </Button>
+            <p id="competition-next-step-hint" className="sr-only">{t(step.hint)}</p>
           </div>
         )}
         </>}
@@ -2020,9 +2037,11 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
           </div>
           {/* Stepping back is rare, so it waits here rather than beside the next step. */}
           {previousStep && (
-            <div className="flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
-              <p className="text-sm font-medium">{t(previousStep.action)}</p>
-              <IconButton icon={transitioning ? "pending" : "undo"} aria-label={t(transitioning ? "Updating…" : previousStep.action)} disabled={transitioning} onClick={() => void revert()} />
+            <div className="flex justify-end border-t border-slate-100 pt-4">
+              <Button variant="secondary" title={t(previousStep.action)} disabled={transitioning} onClick={() => void revert()} className="gap-2">
+                <Icon name={transitioning ? "pending" : "undo"} className="size-5 shrink-0" />
+                <span>{t(transitioning ? "Updating…" : previousStep.action)}</span>
+              </Button>
             </div>
           )}
         </Card>

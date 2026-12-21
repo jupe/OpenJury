@@ -1,13 +1,16 @@
 "use client";
 
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { Icon, type IconName } from "@/components/IconButton";
 
-export type TabItem<T extends string> = { id: T; label: string; count?: number };
+export type TabItem<T extends string> = { id: T; label: string; count?: number; icon?: IconName };
 
 /**
  * WAI-ARIA tabs with automatic activation: arrow keys, Home and End move the
- * selection, and only the selected tab is in the Tab order. On narrow screens
- * the tabs wrap onto another row rather than scroll out of view.
+ * selection, and only the selected tab is in the Tab order. Tabs with an icon
+ * show only the icon on phones, so they fit on one row; the label and count
+ * stay in the accessible name and tooltip, and show beside the icon from md (768 px) up.
+ * A count shows as a badge on the icon.
  */
 export function TabList<T extends string>({ label, idPrefix, tabs, selected, onSelect }: {
   label: string;
@@ -48,13 +51,22 @@ export function TabList<T extends string>({ label, idPrefix, tabs, selected, onS
             aria-selected={active}
             aria-controls={`${idPrefix}-panel-${tab.id}`}
             tabIndex={active ? 0 : -1}
-            className="tab"
+            title={tab.count === undefined ? tab.label : `${tab.label} (${tab.count})`}
+            className={tab.icon ? "tab tab-with-icon" : "tab"}
             onClick={() => onSelect(tab.id)}
             onKeyDown={(event) => onKeyDown(event, index)}
           >
-            {tab.label}
-            {/* The space keeps the accessible name readable: "Entries (5)". */}
-            {tab.count !== undefined && <span className="tab-count">{` (${tab.count})`}</span>}
+            {/* The badge is drawn from data-count, so it stays out of the name and text. */}
+            {tab.icon && (
+              <span aria-hidden className="tab-icon" data-count={tab.count}>
+                <Icon name={tab.icon} />
+              </span>
+            )}
+            <span className="tab-label">
+              {tab.label}
+              {/* The space keeps the accessible name readable: "Entries (5)". */}
+              {tab.count !== undefined && <span className="tab-count">{` (${tab.count})`}</span>}
+            </span>
           </button>
         );
       })}
