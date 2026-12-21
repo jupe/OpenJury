@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { ButtonHTMLAttributes, ComponentProps } from "react";
+import type { ButtonHTMLAttributes, ComponentProps, ReactNode } from "react";
 
 const shield = "M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3Z";
 const person = "M10 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0";
@@ -36,6 +36,8 @@ const paths = {
   share: "M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7",
   key: "M15 9a4 4 0 1 0-3.9 4.9L9 16H7v2H5v2H3v-3l6.1-6.1A4 4 0 0 0 15 9Zm1-1h.01",
   view: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+  // A dashboard gauge: managing a competition mostly means following its progress.
+  gauge: "M5.6 18.4a9 9 0 1 1 12.8 0M12 12l3.5-3.5M12 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z",
 };
 
 export type IconName = keyof typeof paths;
@@ -50,6 +52,9 @@ export function Icon({ name, className = "size-5" }: { name: IconName; className
 }
 
 const baseClass = "icon-button inline-flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-50";
+
+// With a visible label: the same 48px height, sized to its text, outlined so it reads as a button.
+const labelledClass = "icon-button inline-flex h-12 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-600";
 
 const tones = {
   neutral: "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
@@ -78,13 +83,25 @@ export default function IconButton({
   );
 }
 
-/** A navigation link that looks like an IconButton. Requires an aria-label, also shown as a tooltip. */
+/**
+ * A navigation link that looks like an IconButton. Requires an aria-label, also shown as a tooltip.
+ * With a label, the text shows beside the icon; the aria-label should then start with that text.
+ */
 export function IconLink({
   icon,
   tone = "neutral",
+  label,
   className = "",
   ...props
-}: ComponentProps<typeof Link> & { "aria-label": string; icon: IconName; tone?: keyof typeof tones }) {
+}: ComponentProps<typeof Link> & { "aria-label": string; icon: IconName; tone?: keyof typeof tones; label?: ReactNode }) {
+  if (label) {
+    return (
+      <Link className={`${labelledClass} ${tones[tone]} ${className}`} {...props}>
+        <Icon name={icon} />
+        <span>{label}</span>
+      </Link>
+    );
+  }
   return (
     <Link title={props["aria-label"]} className={`${baseClass} ${tones[tone]} ${className}`} {...props}>
       <Icon name={icon} />

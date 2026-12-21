@@ -221,6 +221,14 @@ test("social login and linking labels are translated into Finnish @mobile", asyn
   await expectPhoneLayout(page);
 });
 
+/** Opens a section of a competition's admin page, e.g. "Results"; counts in tab names are ignored. */
+async function openAdminTab(page: Page, name: string) {
+  const tab = page.getByRole("tablist", { name: /^(Competition admin sections|Kilpailun hallinnan osiot)$/ })
+    .getByRole("tab", { name: new RegExp(`^${name}( \\(\\d+\\))?$`) });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
 async function expectPhoneLayout(page: Page) {
   const layout = await page.evaluate(() => ({
     fits: document.documentElement.scrollWidth <= window.innerWidth,
@@ -2460,6 +2468,7 @@ test("admins edit competition details after opening; members read plain text det
     return route.fulfill({ json: null });
   });
   await page.goto(`/competition/${competitionId}/admin`);
+  await openAdminTab(page, "Settings");
   const editDetails = page.getByRole("button", { name: "Edit competition details" });
   await expect(editDetails).toHaveAttribute("title", "Edit competition details");
   await expect(editDetails).toHaveText("");
@@ -2521,7 +2530,7 @@ test("admins edit competition details after opening; members read plain text det
   await expect(page.getByRole("link", { name: "Manage competition" })).toHaveCount(0);
 
   await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: "admin" }] }));
-  await page.goto(`/competition/${competitionId}/admin`);
+  await page.goto(`/competition/${competitionId}/admin?tab=settings`);
   await page.getByRole("button", { name: "Edit competition details" }).click();
   await page.getByLabel("Description (optional)").fill("  ");
   await page.getByLabel("Rules (optional)").fill("");
@@ -2592,6 +2601,7 @@ test("competition details follow the selected language without translating user 
     return route.fulfill({ json: competitionId });
   });
   await page.goto(`/competition/${competitionId}/admin`);
+  await openAdminTab(page, "Settings");
   await page.getByRole("button", { name: "Edit competition details" }).click();
   await page.getByLabel("Competition name").fill("Winter bake-off");
   await page.getByRole("button", { name: /^Account \(/ }).click();
@@ -3138,7 +3148,9 @@ test("admins discard private review data after membership is revoked", async ({ 
 
   await page.goto(`/competition/${competitionId}/admin`);
   await expect.poll(() => realtime.hasChannel(`user:${userId}`)).toBe(true);
+  await openAdminTab(page, "Entries");
   await expect(page.getByText("Private admin entry")).toBeVisible();
+  await openAdminTab(page, "Attendees");
   await expect(page.getByText("Alex Baker", { exact: true })).toBeVisible();
   accessible = false;
   const refetch = page.waitForRequest((request) =>
@@ -3554,8 +3566,12 @@ test("admins disqualify and publish while group members see only final identitie
     route.fulfill({ json: [] }));
 
   await page.goto(`/competition/${competitionId}/admin`);
+  // Closed voting opens on the rankings; the entries themselves are one tab away.
+  await expect(page.getByRole("tab", { name: "Results", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("heading", { name: "Preliminary rankings (admins only)" })).toBeVisible();
+  await openAdminTab(page, "Entries");
   await expect(page.getByText("Submitted poem line.")).toBeVisible();
+  await openAdminTab(page, "Results");
   for (const name of ["Save publication schedule", "Disqualify", "Publish final results"]) {
     const control = page.getByRole("button", { name, exact: true });
     await expect(control).toHaveAttribute("title", name);
@@ -3624,15 +3640,21 @@ test("competition admins see all attendees, including non-submitters and former 
   }));
   await page.goto(`/competition/${secondId}/admin`);
   await expect(page.getByRole("heading", { name: "Community bake-off" })).toBeVisible();
+  // A running competition opens on its progress.
+  const progress = page.getByRole("heading", { name: "Progress", exact: true }).locator("..");
+  await expect(progress.locator("dt")).toHaveText(["Joined", "Submitted", "Has voted"]);
+  await expect(progress.locator("dd")).toHaveText(["2", "2", "1"]);
+  await expect(progress.getByLabel("Submission completion: 1 of 1 participant")).toBeVisible();
+  await expect(progress.getByLabel("Complete ballots: 2 of 3 eligible voters")).toBeVisible();
+  await expectPhoneLayout(page);
+  await openAdminTab(page, "Attendees");
+  await expect(page.getByRole("tab", { name: "Attendees (4)" })).toBeVisible();
   const roster = page.getByRole("heading", { name: "Competition attendees" }).locator("..");
-  await expect(roster.locator("dt")).toHaveText(["Joined", "Submitted", "Has voted"]);
-  await expect(roster.locator("dd")).toHaveText(["2", "2", "1"]);
-  await expect(roster.getByLabel("Submission completion: 1 of 1 participant")).toBeVisible();
-  await expect(roster.getByLabel("Complete ballots: 2 of 3 eligible voters")).toBeVisible();
   await expect(roster.getByRole("listitem")).toHaveCount(4);
   await expect(roster.getByRole("listitem").filter({ hasText: "Voter only" })).toContainText("Member · Audience · No submission · Has voted");
   await expect(roster.getByRole("listitem").filter({ hasText: "Not started" })).toContainText("Member · Not taking part · No submission · Has not voted");
   await expect(roster.getByRole("listitem").filter({ hasText: "Former entrant" })).toContainText("Former member · Not taking part · Submitted");
+  await openAdminTab(page, "Entries");
   await expect(page.getByText("Submitted by Alex Baker")).toBeVisible();
   await expect(page.locator("body")).not.toContainText(secondId);
   await expect(page.locator("body")).not.toContainText(userId);
@@ -3710,7 +3732,14 @@ test("competition pages lead back to their group and admins to management", asyn
   const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
   await expect(breadcrumb.getByRole("link", { name: "Baking club" })).toHaveAttribute("href", `/group/${groupId}`);
   await expect(breadcrumb.getByText("Autumn bake-off")).toHaveAttribute("aria-current", "page");
-  await page.getByRole("link", { name: "Manage competition" }).click();
+  // Management reads as a labelled dashboard button, not a lone pencil, and fits beside the title on a small phone.
+  const manage = page.getByRole("link", { name: "Manage competition" });
+  await expect(manage).toHaveText("Manage");
+  await expect(manage.locator("svg path")).not.toHaveAttribute("d", /^M16\.9 3\.6/);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expect(manage).toBeInViewport();
+  await expectPhoneLayout(page);
+  await manage.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Competition admin");
   await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Autumn bake-off" }))
     .toHaveAttribute("href", `/competition/${competitionId}`);
@@ -3721,6 +3750,97 @@ test("competition pages lead back to their group and admins to management", asyn
   await page.goto(`/competition/${competitionId}`);
   await expect(page.getByText("Status: Draft")).toBeVisible();
   await expect(page.getByRole("link", { name: "Manage competition" })).toHaveCount(0);
+});
+
+test("competition admin tabs follow the ARIA tabs pattern and keep the tab in the URL @mobile", async ({ page }) => {
+  const competitionId = "33333333-3333-4333-8333-333333333333";
+  let status = "submission";
+  await configure(page, true);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{ id: competitionId, group_id: groupId, name: "Autumn bake-off", status, submission_deadline: null, voting_deadline: null }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_submissions`, (route) =>
+    route.fulfill({ json: [{ id: secondId, creator_id: userId, title: "Lemon tart", media_keys: [] }] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_review_results`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_review_category_results`, (route) => route.fulfill({ json: [] }));
+
+  await page.goto(`/competition/${competitionId}/admin`);
+  const tablist = page.getByRole("tablist", { name: "Competition admin sections" });
+  const tabs = tablist.getByRole("tab");
+  // Results wait until voting starts; counts come with the lists.
+  await expect(tabs).toHaveText(["Overview", "Attendees (1)", "Entries (1)", "Settings"]);
+  const overview = tablist.getByRole("tab", { name: "Overview" });
+  const attendees = tablist.getByRole("tab", { name: "Attendees (1)" });
+  const settings = tablist.getByRole("tab", { name: "Settings" });
+  // A running competition opens on its progress, with the next phase change above the tabs.
+  await expect(overview).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Close submissions and start voting" })).toBeVisible();
+  expect(await tabs.evaluateAll((elements) => elements.map((element) => element.getAttribute("tabindex")))).toEqual(["0", "-1", "-1", "-1"]);
+  for (const tab of await tabs.all()) {
+    const panelId = await tab.getAttribute("aria-controls");
+    const panel = page.locator(`[id="${panelId}"]`);
+    await expect(panel).toHaveAttribute("role", "tabpanel");
+    await expect(panel).toHaveAttribute("aria-labelledby", (await tab.getAttribute("id"))!);
+  }
+  await expect(page.getByRole("tabpanel")).toHaveCount(1);
+  await expect(page.getByRole("tabpanel")).toContainText("Progress");
+  await expectPhoneLayout(page);
+
+  const historyLength = await page.evaluate(() => history.length);
+  await overview.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(attendees).toBeFocused();
+  await expect(attendees).toHaveAttribute("aria-selected", "true");
+  await expect(attendees).toHaveAttribute("tabindex", "0");
+  await expect(overview).toHaveAttribute("tabindex", "-1");
+  await expect(page.getByRole("tabpanel")).toContainText("Alex Baker");
+  await page.keyboard.press("End");
+  await expect(settings).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(overview).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(settings).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(overview).toBeFocused();
+  await expect(overview).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("tabpanel")).toBeFocused();
+
+  // The tab is in the URL, replacing the history entry; an unsaved edit survives a tab switch.
+  await settings.click();
+  await expect(page).toHaveURL(new RegExp(`/competition/${competitionId}/admin\\?tab=settings$`));
+  expect(await page.evaluate(() => history.length)).toBe(historyLength);
+  await page.getByRole("button", { name: "Edit competition details" }).click();
+  await page.getByLabel("Competition name").fill("Unsaved name");
+  await overview.click();
+  await expect(page.getByLabel("Competition name")).toBeHidden();
+  await settings.click();
+  await expect(page.getByLabel("Competition name")).toHaveValue("Unsaved name");
+  await expectPhoneLayout(page);
+  await page.reload();
+  await expect(tablist.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Edit competition details" })).toBeVisible();
+
+  // During voting the Results tab appears; once voting closes it is where the page opens.
+  status = "voting";
+  await page.goto(`/competition/${competitionId}/admin`);
+  await expect(tabs).toHaveText(["Overview", "Attendees (1)", "Entries (1)", "Results", "Settings"]);
+  await expect(overview).toHaveAttribute("aria-selected", "true");
+  await openAdminTab(page, "Results");
+  await expect(page.getByText("Preliminary rankings appear here once voting closes.")).toBeVisible();
+  await expectPhoneLayout(page);
+  status = "review_pending";
+  await page.goto(`/competition/${competitionId}/admin`);
+  await expect(tablist.getByRole("tab", { name: "Results" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Publish final results" })).toBeVisible();
+  // A tab that does not exist for the status falls back to the default.
+  status = "submission";
+  await page.goto(`/competition/${competitionId}/admin?tab=results`);
+  await expect(overview).toHaveAttribute("aria-selected", "true");
+  await page.goto(`/competition/${competitionId}/admin?tab=entries`);
+  await expect(tablist.getByRole("tab", { name: "Entries (1)" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText("Lemon tart")).toBeVisible();
 });
 
 test("admins move a competition through its lifecycle after confirming", async ({ page }) => {
@@ -4890,6 +5010,7 @@ test("member view shows members' access on admin pages, and the menu still switc
   await expect(page.getByRole("heading", { name: "Admin access required" })).toBeVisible();
   await switchView(page, "Member view", "Back to admin view");
   await expect(page.getByRole("heading", { name: "Admin access required" })).toHaveCount(0);
+  await openAdminTab(page, "Attendees");
   await expect(page.getByRole("heading", { name: "Competition attendees" })).toBeVisible();
 
   await page.goto("/platform/users");
