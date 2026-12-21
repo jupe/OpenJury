@@ -1369,6 +1369,69 @@ test("text competitions accept editable text submissions without uploading media
   await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
 });
 
+test("participants can read their submitted text during voting @mobile", async ({ page }) => {
+  await configure(page, true);
+  let canVote = false;
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: secondId, group_id: groupId, name: "Poetry competition", submission_type: "text",
+      status: "voting", allow_participant_voting: canVote,
+      competition_participants: [{ role: "participant" }],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({
+    json: [{ id: groupId, title: "A short poem", media_keys: [], submission_text: "First line\nSecond line" }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_blind_voting_entries`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_ballot`, (route) => route.fulfill({ json: [] }));
+
+  for (const votingAllowed of [false, true]) {
+    canVote = votingAllowed;
+    await page.goto(`/competition/${secondId}`);
+    const ownEntry = page.getByRole("region", { name: "Your entry" });
+    const text = ownEntry.getByText("First line Second line");
+    await expect(text).toBeHidden();
+    await ownEntry.getByText("Read your entry").click();
+    await expect(text).toBeVisible();
+    await expect(text).toHaveCSS("white-space", "pre-wrap");
+    await ownEntry.getByText("Read your entry").click();
+    await expect(text).toBeHidden();
+    await expectPhoneLayout(page);
+  }
+});
+
+test("decorative entry thumbnails only download the first image @mobile", async ({ page }) => {
+  await configure(page, true);
+  let status = "submission";
+  const keys = ["first.png", "second.png", "third.png"];
+  const downloads: string[] = [];
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{ id: secondId, group_id: groupId, name: "Photo competition", status, competition_participants: [{ role: "participant" }] }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({
+    json: [{ id: groupId, title: "My photos", media_keys: keys }],
+  }));
+  await page.route(`${supabaseURL}/storage/v1/object/**`, (route) => {
+    downloads.push(new URL(route.request().url()).pathname.split("/").pop()!);
+    return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
+  });
+  await page.goto(`/competition/${secondId}`);
+  await expect(page.getByRole("region", { name: "Your entry" }).locator('img[alt=""]')).toBeVisible();
+  await page.getByRole("button", { name: "Save submission" }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole("img", { name: "Your submission image 3", exact: true })).toBeVisible();
+  expect(downloads.filter((key) => key === "first.png")).toHaveLength(2);
+  expect(downloads.filter((key) => key === "second.png")).toHaveLength(1);
+  expect(downloads.filter((key) => key === "third.png")).toHaveLength(1);
+
+  status = "voting";
+  downloads.length = 0;
+  await page.goto(`/competition/${secondId}`);
+  const ownEntry = page.getByRole("region", { name: "Your entry" });
+  await expect.poll(() => downloads.length).toBe(3);
+  await ownEntry.getByRole("button", { name: "Your submission image 1" }).click();
+  await expect(page.getByRole("dialog", { name: "Your submission image gallery" })).toContainText("1 / 3");
+});
+
 for (const failureStage of ["initial save", "upload", "final save"] as const) {
   test(`photo submission shows ${failureStage} errors and can retry @mobile`, async ({ page }) => {
     await configure(page, true);
@@ -3344,7 +3407,8 @@ test("a phone's first screen shows the competition and the member's own part; de
   async function inFirstScreen(locator: ReturnType<Page["locator"]>) {
     await expect(locator).toBeVisible();
     const box = (await locator.boundingBox())!;
-    expect(box.y + box.height, `${await locator.innerText()} ends within the first screen`).toBeLessThanOrEqual(height);
+    const scrollY = await page.evaluate(() => window.scrollY);
+    expect(box.y + box.height + scrollY, `${await locator.innerText()} ends within the first screen`).toBeLessThanOrEqual(height);
   }
   const title = page.getByRole("heading", { level: 1, name: "Harbour lights after dark" });
   const info = page.getByRole("button", { name: "Instructions and details" });
@@ -3361,9 +3425,15 @@ test("a phone's first screen shows the competition and the member's own part; de
   await expect(page.getByText("One photo each.").first()).toBeHidden();
   await expect(info).toHaveAttribute("aria-expanded", "false");
   // "Read the instructions" opens them beside the action.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.getByRole("button", { name: "Read the instructions" }).click();
   await expect(info).toHaveAttribute("aria-expanded", "true");
   await expect(info).toBeFocused();
+  const [headerBottom, infoTop] = await page.evaluate(() => [
+    document.querySelector(".site-header")!.getBoundingClientRect().bottom,
+    document.querySelector(".competition-info button")!.getBoundingClientRect().top,
+  ]);
+  expect(infoTop).toBeGreaterThanOrEqual(headerBottom);
   await expect(page.getByRole("heading", { name: "Description" })).toBeVisible();
   await expect(page.getByText("One photo each.").first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();

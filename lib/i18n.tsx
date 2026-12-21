@@ -516,6 +516,7 @@ const finnish: Record<string, string> = {
   "Status:": "Tila:",
   "Anonymous entries": "Nimettömät ehdotukset",
   "Your entry": "Oma ehdotuksesi",
+  "Read your entry": "Lue ehdotuksesi",
   "You cannot vote on your own entry.": "Et voi äänestää omaa ehdotustasi.",
   "Category winners": "Kategorioiden voittajat",
   "Published results": "Julkaistut tulokset",

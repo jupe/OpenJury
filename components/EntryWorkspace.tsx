@@ -372,7 +372,7 @@ function MediaGallery({
   const [visible, setVisible] = useState(false);
   const [openAt, setOpenAt] = useState<number | null>(null);
   const gallery = useRef<HTMLDivElement>(null);
-  const keyList = mediaKeys.join("\n");
+  const keyList = (thumb === "decorative" ? mediaKeys.slice(0, 1) : mediaKeys).join("\n");
 
   useEffect(() => {
     const element = gallery.current;
@@ -1239,6 +1239,12 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
             {editable && <p className="text-xs text-slate-500">{t("Editable until entries close.")}</p>}
           </>
         )}
+        {competition.submission_type === "text" && !editable && submission.submission_text && (
+          <details>
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-indigo-700 underline underline-offset-4">{t("Read your entry")}</summary>
+            <SubmissionText text={submission.submission_text} />
+          </details>
+        )}
       </div>
       {editable && <IconLink icon="edit" href="#your-entry" aria-label={t("Edit your submission")} />}
     </section>
@@ -1301,8 +1307,14 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                     <button type="button" className="min-h-11 cursor-pointer px-1 text-sm font-semibold text-indigo-700 underline underline-offset-4" onClick={() => {
                       setInfoOpen(true);
                       requestAnimationFrame(() => {
-                        infoButton.current?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
-                        infoButton.current?.focus({ preventScroll: true });
+                        const button = infoButton.current;
+                        if (!button) return;
+                        const headerHeight = document.querySelector(".site-header")?.getBoundingClientRect().height ?? 0;
+                        window.scrollTo({
+                          top: window.scrollY + button.getBoundingClientRect().top - headerHeight - 16,
+                          behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+                        });
+                        button.focus({ preventScroll: true });
                       });
                     }}>{t("Read the instructions")}</button>
                   )}
