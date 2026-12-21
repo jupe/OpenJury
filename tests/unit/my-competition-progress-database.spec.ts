@@ -53,6 +53,17 @@ test("members get progress for every competition in all their groups, with when 
   ]);
 });
 
+test("results reminders do not change the publication time", async ({ db }) => {
+  await seed(db);
+  await db.exec(`insert into public.competition_push_events(competition_id, phase, kind, created_at)
+    values ('${scheduled}', 'results_published', 'reminder', now() + interval '1 day')`);
+  await db.as(ana);
+  const rows = (await db.query<{ finished_at: Date }>(
+    "select finished_at from public.get_my_competition_progress() where competition_id = $1", [scheduled])).rows;
+  const publishedAt = (await db.query<{ now: Date }>("select now()")).rows[0].now;
+  expect(rows).toEqual([{ finished_at: publishedAt }]);
+});
+
 test("signed-out visitors are refused, and people without groups get nothing", async ({ db }) => {
   await seed(db);
   await db.as("", "anon");
