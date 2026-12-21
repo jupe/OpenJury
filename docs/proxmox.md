@@ -115,7 +115,7 @@ change is reviewed; a PR that edits its workflows could target them.
   authenticated in Proxmox. Its server/storage must not depend on the same
   physical machine. Configure PBS retention verification, alerts, and restore
   access independently; do not put its credentials in this inventory.
-- A trusted workstation with Python 3.12+ and Ansible from
+- A trusted workstation with Python 3.13+ and Ansible from
   `deploy/proxmox/requirements.txt`, SSH keys, and verified SSH host fingerprints.
   Do not disable host-key checking. Verify new guest fingerprints via the
   Proxmox console before connecting.

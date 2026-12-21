@@ -1,16 +1,20 @@
 "use client";
 
-import Link from "next/link";
+import EmptyState from "@/components/EmptyState";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import AddButton from "@/components/AddButton";
 import Button from "@/components/Button";
-import { StatusBadge } from "@/components/CompetitionStatus";
 import Card from "@/components/Card";
 import IconButton, { IconLink } from "@/components/IconButton";
+import { CompetitionCard, type Progress } from "@/components/CompetitionCard";
+import ThemeSelect from "@/components/ThemeSelect";
+import { topicOf, type Topic } from "@/lib/topics";
+import type { MyResult } from "@/lib/placing";
 import type { CompetitionRoleName } from "@/components/Membership";
 import { useLocale } from "@/lib/i18n";
+import { useEffectiveGroupRole } from "@/components/PlatformAdmin";
 
 type CompetitionError = { message: string; error?: string };
 
@@ -24,52 +28,13 @@ type Competition = {
   allow_participant_voting: boolean;
   event_type: "live" | "remote";
   status: string;
+  topic?: string | null;
   submission_deadline: string | null;
   voting_deadline: string | null;
   results_publish_at: string | null;
   // Row-level security returns only the signed-in user's own role row.
   competition_participants?: { role: CompetitionRoleName }[] | null;
 };
-
-const roleBadges: Record<CompetitionRoleName, { tip: string; className: string; icon: string }> = {
-  participant: {
-    tip: "You are a participant: you submit an entry",
-    className: "border-indigo-200 bg-indigo-50 text-indigo-700",
-    icon: "M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16v4ZM13.5 6.5l4 4",
-  },
-  audience: {
-    tip: "You are in the audience: you score the entries",
-    className: "border-amber-200 bg-amber-50 text-amber-700",
-    icon: "m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8L12 3Z",
-  },
-};
-
-/** The signed-in user's own role in a competition, as an icon with a tooltip shown on hover, tap or focus. */
-function RoleBadge({ role }: { role: CompetitionRoleName }) {
-  const { t } = useLocale();
-  const badge = roleBadges[role];
-  return (
-    // The tooltip positions against the surrounding badge row, so it stays inside the card.
-    <span className="group inline-flex">
-      <span
-        role="img"
-        tabIndex={0}
-        aria-label={t(badge.tip)}
-        className={`flex h-7 w-7 cursor-help items-center justify-center rounded-full border focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${badge.className}`}
-      >
-        <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4">
-          <path d={badge.icon} />
-        </svg>
-      </span>
-      <span
-        aria-hidden
-        className="pointer-events-none absolute top-full right-0 z-20 mt-1.5 w-max max-w-56 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
-      >
-        {t(badge.tip)}
-      </span>
-    </span>
-  );
-}
 
 /** The competition's latest scheduled date; undated competitions sort last. */
 function latestDate(competition: Competition) {
@@ -96,6 +61,7 @@ type CompetitionDraft = {
   resultsPublishAt: string;
   maxSubmissionImages: number;
   submissionType: "photo" | "text";
+  topic: Topic;
   categories: CategoryDraft[];
 };
 
@@ -112,6 +78,7 @@ function emptyDraft(): CompetitionDraft {
     resultsPublishAt: "",
     maxSubmissionImages: 5,
     submissionType: "photo",
+    topic: "other",
     categories: [{ name: "", max_score: 5 }],
   };
 }
@@ -162,10 +129,15 @@ function SetupLabel({ label, htmlFor, help, children, action }: {
 }
 
 export function CompetitionManager({ groupId }: { groupId: string }) {
-  const { t, formatDateTime } = useLocale();
+  const { t } = useLocale();
   const { client, session } = useAuth();
   const [competitions, setCompetitions] = useState<Competition[]>([]);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const [progress, setProgress] = useState<Record<string, Progress>>({});
+  const [myResults, setMyResults] = useState<Record<string, MyResult>>({});
+  const [now, setNow] = useState(() => Date.now());
+  // The real role is kept; member view hides admin tools without reloading.
+  const [groupRole, setGroupRole] = useState<string | null>(null);
+  const isAdmin = useEffectiveGroupRole(groupRole) === "admin";
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<CompetitionError | null>(null);
   const [saveError, setSaveError] = useState<CompetitionError | null>(null);
@@ -189,7 +161,8 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
     setLoading(true);
     setError(null);
     setCompetitions([]);
-    setIsAdmin(false);
+    setProgress({});
+    setGroupRole(null);
     setAttempt((value) => value + 1);
   }, []);
 
@@ -200,7 +173,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
     let active = true;
     void (async () => {
       try {
-        const [membership, result] = await Promise.all([
+        const [membership, result, progressResult, placesResult] = await Promise.all([
           client.from("group_members")
             .select("role")
             .eq("group_id", groupId)
@@ -208,16 +181,25 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
             .abortSignal(controller.signal)
             .maybeSingle(),
           client.from("competitions")
-            .select("id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,event_type,status,submission_deadline,voting_deadline,results_publish_at,competition_participants(role)")
+            .select("id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,event_type,status,topic,submission_deadline,voting_deadline,results_publish_at,competition_participants(role)")
             .eq("group_id", groupId)
             .order("name")
             .abortSignal(controller.signal),
+          client.rpc("get_group_competition_progress", { p_group_id: groupId }).abortSignal(controller.signal),
+          // Optional, like progress: cards without it just leave out the user's place.
+          client.rpc("get_my_competition_results").abortSignal(controller.signal).then((places) => places, () => ({ data: null, error: true })),
         ]);
         if (!active) return;
         if (membership.error) setError({ message: "Unable to check group access: {error}", error: membership.error.message });
         else if (result.error) setError({ message: "Unable to load competitions: {error}", error: result.error.message });
         else {
-          setIsAdmin(membership.data?.role === "admin");
+          setGroupRole(membership.data?.role ?? null);
+          // Progress is a summary: without it the cards still list every competition.
+          setProgress(Object.fromEntries(((progressResult.error ? [] : progressResult.data) as Progress[] | null ?? [])
+            .map((row) => [row.competition_id, row])));
+          setMyResults(Object.fromEntries(((placesResult.error ? [] : placesResult.data) as MyResult[] | null ?? [])
+            .map((row) => [row.competition_id, row])));
+          setNow(Date.now());
           setCompetitions([...(result.data || [])].sort((a, b) =>
             statusOrder(a.status) - statusOrder(b.status) || latestDate(b) - latestDate(a),
           ));
@@ -230,6 +212,12 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
     })();
     return () => { active = false; controller.abort(); };
   }, [client, groupId, session.user.id, attempt]);
+
+  // Keeps "closes in 20 minutes" current while the list stays open.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   // Links such as the mobile Competitions tab land on this list once it has loaded.
   useEffect(() => {
@@ -284,6 +272,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
         eventType: template.event_type,
         maxSubmissionImages: template.max_submission_images ?? 5,
         submissionType: template.submission_type ?? "photo",
+        topic: topicOf(template.topic),
         categories: (data || []).length
           ? (data || []).map((category) => ({
               name: category.name,
@@ -337,6 +326,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
         resultsPublishAt: toLocalInput(competition.results_publish_at),
         maxSubmissionImages: competition.max_submission_images ?? 5,
         submissionType: competition.submission_type ?? "photo",
+        topic: topicOf(competition.topic),
         categories: (data || []).map((category) => ({
           name: category.name,
           max_score: category.max_score,
@@ -389,6 +379,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
         p_results_publish_at: toTimestamp(draft.resultsPublishAt),
         p_max_submission_images: draft.maxSubmissionImages,
         p_submission_type: draft.submissionType,
+        p_topic: draft.topic,
         p_categories: draft.categories.map((category) => ({
           name: category.name.trim(),
           max_score: category.max_score,
@@ -442,6 +433,9 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
     }
   }
 
+  // Members cannot read drafts; an admin viewing as a member does not see them either.
+  const listed = isAdmin ? competitions : competitions.filter((competition) => competition.status !== "draft");
+
   return (
     <>
       <Card id="competitions" title={t("Competitions")} action={isAdmin && <AddButton aria-label={t("New competition")} onClick={newCompetition} />}>
@@ -450,51 +444,35 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
             <p role="alert">{t(error.message, { error: t(error.error ?? "") })}</p>
             <Button onClick={() => { setLoading(true); setError(null); setAttempt((value) => value + 1); }}>{t("Retry competitions")}</Button>
           </>
-        ) : competitions.length ? (
+        ) : listed.length ? (
           <ul className="space-y-4">
-            {competitions.map((competition) => (
-              <li key={competition.id} className="space-y-1 rounded border border-slate-200 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-x-3">
-                  <Link className="inline-flex min-h-11 min-w-0 flex-[1_1_10rem] items-center font-semibold break-words underline" href={`/competition/${encodeURIComponent(competition.id)}`}>
-                    {competition.name}
-                  </Link>
-                  <p className="relative ml-auto flex min-h-11 shrink-0 items-center gap-2 text-sm text-slate-600">
-                    {competition.competition_participants?.[0] && <RoleBadge role={competition.competition_participants[0].role} />}
-                    <StatusBadge status={competition.status} />
-                    {t(competition.event_type === "live" ? "Live" : "Remote")}
-                    {t(competition.submission_type === "text" ? "Text submissions" : "Photo submissions")}
-                  </p>
-                </div>
-                <div className="flex items-center justify-between gap-3">
-                  <p className="min-w-0 text-sm text-slate-600">
-                    {competition.submission_deadline && t("Submissions close {date}", { date: formatDateTime(competition.submission_deadline) })}
-                    {competition.submission_deadline && competition.voting_deadline && " · "}
-                    {competition.voting_deadline && t("Voting closes {date}", { date: formatDateTime(competition.voting_deadline) })}
-                  </p>
-                  {isAdmin && (
-                    <div className="flex shrink-0">
-                      {competition.status === "draft" && (
-                        <IconButton icon="edit" disabled={loadingEdit} aria-label={t(loadingEdit ? "Loading…" : "Edit draft")} onClick={() => void editCompetition(competition)} />
-                      )}
-                      <IconLink
-                        icon="manage"
-                        href={`/competition/${encodeURIComponent(competition.id)}/admin`}
-                        aria-label={t("Manage {name}", { name: competition.name })}
-                      />
-                      <IconButton
-                        icon="remove"
-                        tone="danger"
-                        disabled={deletingId !== null || saving || loadingEdit}
-                        aria-label={t(deletingId === competition.id ? "Working…" : "Remove {name}", { name: competition.name })}
-                        onClick={() => openRemoveDialog(competition)}
-                      />
-                    </div>
-                  )}
-                </div>
-              </li>
+            {listed.map((competition) => (
+              <CompetitionCard key={competition.id} competition={competition} progress={progress[competition.id]} now={now} myResult={myResults[competition.id]}>
+                {isAdmin && (
+                  <div className="flex shrink-0">
+                    {competition.status === "draft" && (
+                      <IconButton icon="edit" disabled={loadingEdit} aria-label={t(loadingEdit ? "Loading…" : "Edit draft")} onClick={() => void editCompetition(competition)} />
+                    )}
+                    <IconLink
+                      icon="manage"
+                      href={`/competition/${encodeURIComponent(competition.id)}/admin`}
+                      aria-label={t("Manage {name}", { name: competition.name })}
+                    />
+                    <IconButton
+                      icon="remove"
+                      tone="danger"
+                      disabled={deletingId !== null || saving || loadingEdit}
+                      aria-label={t(deletingId === competition.id ? "Working…" : "Remove {name}", { name: competition.name })}
+                      onClick={() => openRemoveDialog(competition)}
+                    />
+                  </div>
+                )}
+              </CompetitionCard>
             ))}
           </ul>
-        ) : <p>{t("No competitions have been created for this group yet.")}</p>}
+        ) : (
+          <EmptyState icon="trophy" tint="music"><p>{t("No competitions have been created for this group yet.")}</p></EmptyState>
+        )}
         {editError && <p role="alert">{t(editError.message, { error: t(editError.error ?? "") })}</p>}
       </Card>
 
@@ -555,6 +533,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
             <label className="block">{t("Competition name")}
               <input required maxLength={100} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
             </label>
+            <ThemeSelect value={draft.topic} onChange={(topic) => setDraft({ ...draft, topic })} />
             <div>
               <SetupLabel label="Description (optional)" htmlFor="competition-description" help="Tell members what the competition is about, such as the theme, location, or what to submit. You can update the description and rules later." />
               <textarea id="competition-description" maxLength={10000} rows={3} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
@@ -624,10 +603,12 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
                       categories: draft.categories.map((item, itemIndex) => itemIndex === index ? { ...item, max_score: Number(event.target.value) } : item),
                     })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
                   </label>
-                  <IconButton icon="remove" tone="danger" aria-label={t("Remove category")} disabled={draft.categories.length === 1} onClick={() => setDraft({
-                    ...draft,
-                    categories: draft.categories.filter((_, itemIndex) => itemIndex !== index),
-                  })} />
+                  {draft.categories.length > 1 ? (
+                    <IconButton icon="remove" tone="danger" aria-label={t("Remove category")} onClick={() => setDraft({
+                      ...draft,
+                      categories: draft.categories.filter((_, itemIndex) => itemIndex !== index),
+                    })} />
+                  ) : <span aria-hidden className="size-12 shrink-0" />}
                 </div>
               ))}
             </fieldset>

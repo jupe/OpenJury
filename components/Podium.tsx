@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import Rosette from "@/components/Rosette";
 import { useLocale } from "@/lib/i18n";
 
 export type PodiumPlace = 1 | 2 | 3;
@@ -14,10 +15,23 @@ export type PodiumSpot = {
 };
 
 export const PODIUM_PLACES = {
-  1: { label: "1st place", medal: "bg-amber-400 text-amber-950", height: "h-28" },
-  2: { label: "2nd place", medal: "bg-slate-300 text-slate-900", height: "h-20" },
-  3: { label: "3rd place", medal: "bg-orange-400 text-orange-950", height: "h-14" },
+  1: { label: "1st place", step: "podium-step-1 h-28", petal: "var(--color-golden)", tail: "var(--color-rosette)" },
+  2: { label: "2nd place", step: "podium-step-2 h-20", petal: "#c9cfdd", tail: "var(--color-ribbon)" },
+  3: { label: "3rd place", step: "podium-step-3 h-14", petal: "#e0a072", tail: "#1e9e72" },
 } as const;
+
+/**
+ * A prize rosette for places 1–3, named by its place. The first place gets the
+ * one results reveal, which reduced-motion settings turn off.
+ */
+export function PlaceRosette({ place, className = "h-14 w-11" }: { place: PodiumPlace; className?: string }) {
+  const { t } = useLocale();
+  const style = PODIUM_PLACES[place];
+  return (
+    <Rosette petal={style.petal} tail={style.tail} label={t(style.label)}
+      className={`shrink-0 ${place === 1 ? "rosette-reveal" : ""} ${className}`}>{place}</Rosette>
+  );
+}
 
 /** Up to three spots in finishing order, shown left to right as 2nd, 1st, 3rd. */
 export default function Podium({ label, spots }: { label: string; spots: PodiumSpot[] }) {
@@ -29,10 +43,11 @@ export default function Podium({ label, spots }: { label: string; spots: PodiumS
         const place = PODIUM_PLACES[spot.place];
         return (
           <li key={spot.key} className="flex w-full max-w-36 flex-col items-center gap-1 text-center">
-            <span aria-hidden className={`inline-flex size-10 items-center justify-center rounded-full text-lg font-bold shadow ${place.medal}`}>{spot.place}</span>
+            <PlaceRosette place={spot.place} />
             <span className="w-full break-words text-sm font-semibold text-slate-900">{spot.name}</span>
             {spot.detail && <span className="w-full break-words text-xs text-slate-500">{spot.detail}</span>}
-            <div className={`flex w-full items-start justify-center rounded-t-lg pt-2 text-xs font-semibold ${place.medal} ${place.height}`}>{t(place.label)}</div>
+            {/* The rosette already names the place for screen readers. */}
+            <div aria-hidden="true" className={`flex w-full items-start justify-center rounded-t-lg pt-2 text-xs font-semibold ${place.step}`}>{t(place.label)}</div>
           </li>
         );
       })}

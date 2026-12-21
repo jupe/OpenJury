@@ -1,3 +1,6 @@
+// In-app pages a notification may open; anything else opens the home page.
+const NOTIFICATION_PATH = /^\/(?:competition\/[0-9a-f-]{36}|group\/[0-9a-f-]{36}|competitions|dashboard)$/i;
+
 self.addEventListener("push", (event) => {
   let payload = {};
   try {
@@ -5,8 +8,7 @@ self.addEventListener("push", (event) => {
   } catch {
     // Every push must display a notification, including malformed payloads.
   }
-  const path = typeof payload.url === "string"
-    && /^\/competition\/[0-9a-f-]{36}$/i.test(payload.url) ? payload.url : "/";
+  const path = typeof payload.url === "string" && NOTIFICATION_PATH.test(payload.url) ? payload.url : "/";
   event.waitUntil(self.registration.showNotification("OpenJury", {
     body: typeof payload.body === "string" ? payload.body : "Open OpenJury to see competition updates.",
     icon: "/apple-icon",
@@ -19,7 +21,7 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const path = event.notification.data?.path;
   const destination = new URL(
-    typeof path === "string" && /^\/competition\/[0-9a-f-]{36}$/i.test(path) ? path : "/",
+    typeof path === "string" && NOTIFICATION_PATH.test(path) ? path : "/",
     self.location.origin,
   ).href;
   event.waitUntil((async () => {

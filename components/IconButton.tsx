@@ -33,6 +33,9 @@ const paths = {
   disqualify: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM6 6l12 12",
   reinstate: "M9 4 4 9l5 5M4 9h10a6 6 0 0 1 0 12",
   undo: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12",
+  share: "M12 3v12M8 7l4-4 4 4M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7",
+  key: "M15 9a4 4 0 1 0-3.9 4.9L9 16H7v2H5v2H3v-3l6.1-6.1A4 4 0 0 0 15 9Zm1-1h.01",
+  view: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
 };
 
 export type IconName = keyof typeof paths;
@@ -51,7 +54,7 @@ const baseClass = "icon-button inline-flex size-12 shrink-0 cursor-pointer items
 const tones = {
   neutral: "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
   danger: "text-red-700 hover:bg-red-50",
-  primary: "bg-coral text-charcoal hover:bg-coral-hover active:bg-coral-active",
+  primary: "bg-ribbon text-white hover:bg-ribbon-hover active:bg-ribbon-active",
 };
 
 /** A compact square button showing only an icon. Requires an aria-label, also shown as a tooltip unless a title is given. */

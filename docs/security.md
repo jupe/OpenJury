@@ -32,6 +32,15 @@ fails, including direct navigation. Group administrators do not gain platform
 access. The existing platform RPCs enforce authorization in PostgreSQL; the
 browser menu and route gates do not replace those checks.
 
+**View as member** (`lib/view-mode.ts`) is a display preference for platform
+admins, chosen from the same menu and kept in `localStorage` until switched
+back. While it is on, the interface hides platform and group admin tools and
+the admin pages show what members see. It is not a security boundary: the
+account keeps every permission on the server, the setting has no effect for
+accounts that `is_platform_admin()` does not confirm, and anything done in
+member view, such as joining a competition, submitting, or voting, really
+happens under that account.
+
 Migration `03_competition_setup.sql` grants authenticated group members read
 access to their competitions and categories. Competition creation and draft
 updates are restricted to group admins through a security-definer RPC; direct
@@ -132,6 +141,14 @@ admin-authorized projection of joined/submitted and complete-ballot totals only.
 It does not return individual ballot completion, voter identities, entries, or
 scores, and counts only currently joined, eligible voters who have entries and
 categories to score.
+Migration `42_group_competition_progress.sql` shows the same five totals to every
+group member, per competition, through `get_group_competition_progress()`, which
+refuses non-members. Members could already see how many entries and voters there
+are once results are published; now they also see joined, submitted and
+complete-ballot totals while a competition runs. No identities are returned, so
+who has or has not submitted or voted stays visible to admins only.
+Migration `43_my_competition_progress.sql` returns the same totals for all of the
+caller's groups at once, and only for groups the caller belongs to.
 Migration `11_review_enhancements.sql` adds admin-only category review projections,
 disqualification dispositions, audited reinstatement, and an admin-editable
 publication schedule. Content removal clears the entry's title and media references,
@@ -153,6 +170,14 @@ a fixed version marker. Entries, votes, audit events, and result rows are not
 added to the Realtime publication. Clients refetch their existing RLS/RPC
 projections on notifications, reconnection, network recovery, tab visibility,
 and local deadlines; token refresh/sign-out remains managed by Supabase Auth.
+
+Membership pushes (migrations 40 and 44) go only to the devices of the person
+concerned. A newcomer's push names the group and at most one competition the
+newcomer can already see as a member; it never includes entries, other members,
+or progress. `joinable_competitions()` and the queueing trigger are callable by no
+client role, and the queue itself is readable only through the service-role
+claim RPC. Notification links are limited by the service worker to in-app paths
+(`/competition/<uuid>`, `/group/<uuid>`, `/competitions`, `/dashboard`).
 A trusted scheduled service must invoke
 `process_scheduled_competition_publications()` periodically using the service-role
 credential; never expose that credential to the browser.

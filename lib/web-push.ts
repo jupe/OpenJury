@@ -1,8 +1,12 @@
 import { createECDH, ECDH } from "node:crypto";
-import webPush from "web-push";
+import { generateVAPIDKeys, sendNotification } from "web-push";
 import { createClient } from "@supabase/supabase-js";
 
-export const pushSender = webPush;
+/**
+ * The web-push calls the app uses. web-push 4 is an ES module with named
+ * exports only, so this plain object is what tests replace sendNotification on.
+ */
+export const pushSender = { sendNotification, generateVAPIDKeys };
 export const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export type PushSubscription = { endpoint: string; keys: { p256dh: string; auth: string } };
 
@@ -143,6 +147,93 @@ export function notification(competitionId: string, eventId: string, phase: stri
     title: "OpenJury", body: `${shortName ? `${shortName}: ` : ""}${messages[phase][locale === "fi" ? "fi" : "en"]}`,
     url: `/competition/${competitionId}`, tag: `openjury-${competitionId}-${eventId}`,
   };
+}
+
+/** What a newcomer can still join in the group, as claim_membership_push reports it. */
+export type OpenCompetitions = { count: number; id?: string | null; name?: string | null; status?: string | null };
+
+function quoted(value: string | null | undefined, fallback: string) {
+  const name = Array.from((value || "").replace(/\s+/g, " ").trim());
+  return name.length ? `“${name.length > 80 ? `${name.slice(0, 79).join("")}…` : name.join("")}”` : fallback;
+}
+
+export function membershipNotification(outboxId: string, groupId: string, kind: string, locale: string, groupName?: string,
+  open: OpenCompetitions = { count: 0 }) {
+  const language = locale === "fi" ? "fi" : "en";
+  const messages: Record<string, { en: string; fi: string }> = {
+    added: { en: "You were added to {group}.", fi: "Sinut lisättiin ryhmään {group}." },
+    invited: { en: "You were invited to {group}. Open OpenJury to accept or decline.", fi: "Sinut kutsuttiin ryhmään {group}. Hyväksy tai hylkää kutsu OpenJuryssa." },
+    competitions_open: { en: "", fi: "" },
+  };
+  const single = open.count === 1 && !!open.id && uuidPattern.test(open.id) && (open.status === "submission" || open.status === "voting");
+  const offers = kind !== "invited" && (single || open.count >= 2);
+  if (!uuidPattern.test(outboxId) || !uuidPattern.test(groupId) || !messages[kind]
+    || (kind === "competitions_open" && !offers)) throw new Error("Invalid notification");
+  const group = quoted(groupName, language === "fi" ? "ryhmä" : "a group");
+  const competition = quoted(open.name, language === "fi" ? "Kilpailu" : "A competition");
+  // What a newcomer can do now: join the one open competition, or see them all.
+  const invitation = !offers ? "" : single
+    ? (open.status === "voting"
+      ? { en: `Voting is open in ${competition}: join the audience to vote.`, fi: `Kilpailun ${competition} äänestys on käynnissä: liity yleisöön ja äänestä.` }
+      : { en: `${competition} in ${group} is open for entries: take part or join the audience.`, fi: `Kilpailu ${competition} ryhmässä ${group} on avoinna: osallistu tai liity yleisöön.` })[language]
+    : { en: `${open.count} competitions are open in ${group}: take part.`, fi: `Ryhmässä ${group} on ${open.count} avointa kilpailua: osallistu mukaan.` }[language];
+  const body = kind === "competitions_open" ? invitation
+    : [messages[kind][language].replace("{group}", group), invitation].filter(Boolean).join(" ");
+  return {
+    title: "OpenJury",
+    body,
+    url: invitation ? (single ? `/competition/${open.id}` : "/competitions") : kind === "added" ? `/group/${groupId}` : "/dashboard",
+    tag: `openjury-membership-${outboxId}`,
+  };
+}
+
+/** Delivers queued membership notifications; same lease, revision and pruning rules as competitions. */
+export async function drainMembershipPush(
+  service: ReturnType<typeof pushClient>,
+  vapidDetails: NonNullable<ReturnType<typeof vapidConfiguration>>,
+  budget: { deadline: number; remaining: number },
+) {
+  while (budget.remaining > 0 && budget.deadline - Date.now() > 6_000) {
+    budget.remaining--;
+    const claim = await service.rpc("claim_membership_push");
+    if (claim.error) return false;
+    const row = claim.data?.[0] as {
+      id: string; claim_token: string; kind: string; locale: string;
+      subscription: PushSubscription; group_id: string; group_name?: string;
+      open_count?: number; competition_id?: string | null; competition_name?: string | null; competition_status?: string | null;
+    } | undefined;
+    if (!row) break;
+    if (!validSubscription(row.subscription)) {
+      const invalid = await service.rpc("finish_membership_push", {
+        p_id: row.id, p_claim_token: row.claim_token, p_outcome: "expired",
+      });
+      if (invalid.error || invalid.data !== true) return false;
+      continue;
+    }
+    const active = await service.rpc("membership_push_claim_active", { p_id: row.id, p_claim_token: row.claim_token });
+    if (active.error) return false;
+    let outcome = active.data === true ? "retry" : "skipped";
+    if (active.data === true) {
+      try {
+        await pushSender.sendNotification(row.subscription,
+          JSON.stringify(membershipNotification(row.id, row.group_id, row.kind, row.locale, row.group_name, {
+            count: row.open_count ?? 0, id: row.competition_id, name: row.competition_name, status: row.competition_status,
+          })), {
+            vapidDetails, TTL: 86_400, urgency: "normal", timeout: Math.min(5_000, budget.deadline - Date.now() - 1_000),
+          });
+        outcome = "sent";
+      } catch (error) {
+        const status = (error as { statusCode?: number }).statusCode;
+        if (status === 404 || status === 410) outcome = "expired";
+      }
+    }
+    const ack = await service.rpc("finish_membership_push", {
+      p_id: row.id, p_claim_token: row.claim_token, p_outcome: outcome,
+    });
+    if (ack.error || ack.data !== true || outcome === "retry") return false;
+  }
+  const complete = await service.rpc("all_membership_push_sent");
+  return !complete.error && complete.data === true;
 }
 
 export async function drainCompetitionPush(

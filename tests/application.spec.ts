@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 
 // The demo runs Postgres in the browser, which is slow in WebKit and under parallel load.
 const demoExpect = expect.configure({ timeout: 30_000 });
@@ -38,16 +38,16 @@ async function checkLandingNavigation(page: Page) {
     return;
   }
   await page.getByRole("button", { name: /^Account/ }).click({ timeout: 60_000 });
-  await page.getByRole("link", { name: "Profile" }).click();
+  await page.locator("#account-menu-slot").getByRole("link", { name: "Profile" }).click();
   await demoExpect(page).toHaveURL(/\/profile$/);
-  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Dashboard" }).click();
+  await page.getByRole("link", { name: "Groups", exact: true }).click();
   await demoExpect(page).toHaveURL(/\/dashboard$/);
   await demoExpect(page.getByRole("heading", { level: 1 })).toHaveText("Your groups");
   await page.getByRole("link", { name: "Northside Makers", exact: true }).click();
   await demoExpect(page).toHaveURL(/\/group\/[^/]+$/);
   await page.getByRole("link", { name: "Spring Bake-off", exact: true }).click();
   await demoExpect(page).toHaveURL(/\/competition\/[^/]+$/);
-  await demoExpect(page.getByRole("heading", { level: 1 })).toHaveText("Competition");
+  await demoExpect(page.getByRole("heading", { level: 1 })).toHaveText("Spring Bake-off");
   await demoExpect(page.getByRole("heading", { name: "Anonymous entries" })).toBeVisible();
   await page.getByRole("link", { name: "Manage competition" }).click();
   await demoExpect(page).toHaveURL(/\/competition\/[^/]+\/admin$/);
@@ -70,7 +70,7 @@ test("configured signed-out smoke navigation @mobile", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sign in to OpenJury" })).toBeVisible();
 });
 
-test("shared warm theme is present on public and sign-in screens @mobile", async ({ page, isMobile }) => {
+test("shared theme is present on public and sign-in screens @mobile", async ({ page, isMobile }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.route("**/runtime-config.js", (route) => route.fulfill({
     contentType: "application/javascript",
@@ -79,17 +79,17 @@ test("shared warm theme is present on public and sign-in screens @mobile", async
   await page.route("https://foundation.supabase.co/**", (route) => route.abort());
   for (const path of ["/", "/dashboard", "/competitions", "/profile"]) {
     await page.goto(path);
-    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(255, 248, 240)");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("color", "rgb(45, 49, 66)");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(244, 246, 251)");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCSS("color", "rgb(23, 26, 43)");
     await expect(page.getByRole("navigation", { name: "Main navigation" })).toHaveCSS("display", "flex");
     const primary = page.getByRole("button", { name: "Send sign-in link" });
-    await expect(primary).toHaveCSS("background-color", "rgb(255, 107, 91)");
-    await expect(primary).toHaveCSS("color", "rgb(45, 49, 66)");
+    await expect(primary).toHaveCSS("background-color", "rgb(46, 79, 224)");
+    await expect(primary).toHaveCSS("color", "rgb(255, 255, 255)");
     if (!isMobile) {
       await primary.hover();
-      await expect(primary).toHaveCSS("background-color", "rgb(255, 130, 116)");
+      await expect(primary).toHaveCSS("background-color", "rgb(68, 98, 234)");
       await page.mouse.down();
-      await expect(primary).toHaveCSS("background-color", "rgb(255, 117, 102)");
+      await expect(primary).toHaveCSS("background-color", "rgb(35, 64, 196)");
       await page.mouse.up();
     }
     await expect(page.getByRole("textbox", { name: "Email address" })).toHaveCSS("min-height", "48px");
@@ -98,7 +98,7 @@ test("shared warm theme is present on public and sign-in screens @mobile", async
   const mobileNavigation = page.getByRole("navigation", { name: "Mobile navigation" });
   if (await mobileNavigation.isVisible()) {
     await mobileNavigation.getByRole("link", { name: "Groups" }).click();
-    await expect(mobileNavigation.getByRole("link", { name: "Groups" })).toHaveCSS("background-color", "rgb(255, 226, 218)");
+    await expect(mobileNavigation.getByRole("link", { name: "Groups" })).toHaveCSS("background-color", "rgb(224, 230, 255)");
   }
 });
 
@@ -114,7 +114,7 @@ test("theme preference supports white, dark, and automatic system mode", async (
   await expect(theme.locator("option")).toHaveText(["White", "Dark", "Auto"]);
   await theme.selectOption("dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(11, 17, 32)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(15, 18, 34)");
 
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
@@ -235,4 +235,18 @@ test("runtime public configuration is uncached and injected @smoke", async ({ pa
   ]);
   await page.goto("/");
   await expect.poll(() => page.evaluate(() => window.__OPENJURY_CONFIG__)).toEqual(config);
+});
+
+test("web-app manifest and icons support Home Screen installation @mobile", async ({ request }) => {
+  const response = await request.get("/manifest.webmanifest");
+  expect(response.ok()).toBe(true);
+  expect(await response.json()).toMatchObject({ id: "/", display: "standalone", start_url: "/", scope: "/", lang: "fi",
+    icons: [{ src: "/icon-192", sizes: "192x192" }, { src: "/icon", sizes: "512x512" }] });
+  for (const path of ["/icon-192", "/icon", "/apple-icon"]) {
+    const icon = await request.get(path);
+    expect(icon.ok()).toBe(true);
+    expect(icon.headers()["content-type"]).toContain("image/png");
+  }
+  const worker = await request.get("/sw.js");
+  expect(worker.headers()["cache-control"]).toContain("no-store");
 });

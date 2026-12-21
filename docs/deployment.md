@@ -281,7 +281,9 @@ API contracts (all responses have `Cache-Control: no-store`):
 - Bodyless `POST /api/push/dispatch`, authenticated with the server-only
   `WEB_PUSH_DISPATCH_SECRET` as bearer token: runs due remote phase transitions
   and scheduled publications, then drains eligible queues across up to ten
-  competitions using a shared 50-item/25-second budget. Returns
+  competitions and the membership queue ("you were added to" / "you were
+  invited to" a group, and newcomers' "a competition is open: take part")
+  using a shared 50-item/25-second budget. Returns
   `{notificationsSent:boolean}`; invalid secrets return 401 and absent/invalid
   configuration returns 503. Never pass this secret through a browser.
 

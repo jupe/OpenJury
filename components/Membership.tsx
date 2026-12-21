@@ -1,16 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
-import { useLocale } from "@/lib/i18n";
+import { useContextLocale, useLocale } from "@/lib/i18n";
 import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
 import IconButton, { Icon, IconLink } from "@/components/IconButton";
 import { statusLabel } from "@/components/CompetitionStatus";
+import { accountLabel } from "@/lib/usernames";
+import { usePlatformAdminStatus } from "@/components/PlatformAdmin";
 
 // Sign-in links always return to /dashboard, so an invite opened while signed
 // out is remembered here and resumed from the dashboard.
@@ -34,6 +36,11 @@ function writePendingInvite(token: string | null) {
   }
 }
 
+/** Drops a remembered invite, e.g. once its group has been joined another way. */
+export function forgetPendingInvite() {
+  writePendingInvite(null);
+}
+
 export function RememberInvite({ token }: { token: string }) {
   useEffect(() => {
     if (INVITE_TOKEN.test(token)) writePendingInvite(token);
@@ -52,7 +59,7 @@ export function ResumePendingInvite() {
   return null;
 }
 
-type InviteDetails = { group_id: string; group_name: string; is_member: boolean };
+type InviteDetails = { group_id: string; group_name: string; is_member: boolean; is_pending?: boolean; requires_approval?: boolean; default_locale?: string };
 
 export function InviteAcceptance({ token }: { token: string }) {
   const { t } = useLocale();
@@ -62,6 +69,8 @@ export function InviteAcceptance({ token }: { token: string }) {
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState("");
+  // Visitors without their own language choice see the group's.
+  useContextLocale(invite?.default_locale);
 
   useEffect(() => {
     writePendingInvite(null);
@@ -87,9 +96,16 @@ export function InviteAcceptance({ token }: { token: string }) {
     setJoining(true);
     setError("");
     try {
-      const { data, error: joinError } = await client.rpc("accept_group_invite", { p_token: token });
+      const { data, error: joinError } = await client.rpc("use_group_invite", { p_token: token });
       if (joinError) throw joinError;
-      router.push(`/group/${encodeURIComponent(String(data))}`);
+      const result = ((data || []) as { group_id: string; status: string }[])[0];
+      if (!result) throw new Error("This invite link is invalid or has expired.");
+      if (result.status === "pending") {
+        setInvite({ ...invite!, is_pending: true });
+        setJoining(false);
+        return;
+      }
+      router.push(`/group/${encodeURIComponent(result.group_id)}`);
     } catch (failure) {
       setError(t("Unable to join the group: {error}", { error: t(failureMessage(failure)) }));
       setJoining(false);
@@ -100,7 +116,7 @@ export function InviteAcceptance({ token }: { token: string }) {
   if (!invite) {
     return (
       <Card title={t("Invite unavailable")}>
-        {error ? <p role="alert">{error}</p> : <p>{t("This invite link is invalid or has been revoked. Ask a group admin for a new one.")}</p>}
+        {error ? <p role="alert">{error}</p> : <p>{t("This invite link is invalid or has expired. Ask a group admin for a new one.")}</p>}
         <ButtonLink href="/dashboard">{t("Go to your groups")}</ButtonLink>
       </Card>
     );
@@ -113,25 +129,101 @@ export function InviteAcceptance({ token }: { token: string }) {
       </Card>
     );
   }
+  if (invite.is_pending) {
+    return (
+      <Card title={invite.group_name}>
+        <p role="status">{t("Your request to join is waiting for a group admin's approval. The group appears in your groups once it is approved.")}</p>
+        <ButtonLink href="/dashboard">{t("Go to your groups")}</ButtonLink>
+      </Card>
+    );
+  }
   return (
     <Card title={t("Join {group}", { group: invite.group_name })}>
       <p>{t("You have been invited to this group. After joining, you can take part in its competitions as a participant or as audience.")}</p>
+      {invite.requires_approval && <p>{t("A group admin approves new members before they join.")}</p>}
       {error && <p role="alert">{error}</p>}
-      <Button disabled={joining} onClick={() => void join()}>{t(joining ? "Joining…" : "Join group")}</Button>
+      <Button disabled={joining} onClick={() => void join()}>{t(joining ? "Joining…" : invite.requires_approval ? "Request to join" : "Join group")}</Button>
     </Card>
   );
 }
 
-type Member = { user_id: string; email: string; display_name?: string; role: "admin" | "member" };
-type EmailInvite = { email: string; created_at: string };
-type InviteLink = { id: string; token: string; created_at: string };
+/** Waiting join requests of the signed-in account, shown on the dashboard. */
+export function MyJoinRequests() {
+  const { t, formatDateTime } = useLocale();
+  const { client } = useAuth();
+  const [requests, setRequests] = useState<{ group_id: string; group_name: string; requested_at: string }[]>([]);
+  const [error, setError] = useState("");
+  const [working, setWorking] = useState("");
 
-export function GroupMembers({ groupId }: { groupId: string }) {
-  const { t } = useLocale();
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const { data, error: listError } = await client.rpc("get_my_group_join_requests");
+        if (active && !listError && Array.isArray(data)) setRequests(data);
+      } catch {
+        // Requests are informational; the dashboard works without them.
+      }
+    })();
+    return () => { active = false; };
+  }, [client]);
+
+  async function withdraw(groupId: string) {
+    if (working) return;
+    setWorking(groupId);
+    setError("");
+    try {
+      const { error: withdrawError } = await client.rpc("withdraw_group_join_request", { p_group_id: groupId });
+      if (withdrawError) throw withdrawError;
+      setRequests((current) => current.filter((request) => request.group_id !== groupId));
+    } catch (failure) {
+      setError(t("Unable to withdraw the request: {error}", { error: t(failureMessage(failure)) }));
+    } finally {
+      setWorking("");
+    }
+  }
+
+  if (!requests.length) return null;
+  return (
+    <Card title={t("Waiting for approval")}>
+      <ul className="space-y-2">
+        {requests.map((request) => (
+          <li key={request.group_id} className="flex items-center justify-between gap-2">
+            <span className="min-w-0 break-words">
+              <span className="block font-semibold text-slate-900">{request.group_name}</span>
+              <span className="block text-sm text-slate-500">{t("Requested {date}", { date: formatDateTime(request.requested_at) })}</span>
+            </span>
+            <IconButton icon="cancel" tone="danger" disabled={!!working}
+              aria-label={t("Withdraw request to join {group}", { group: request.group_name })} onClick={() => void withdraw(request.group_id)} />
+          </li>
+        ))}
+      </ul>
+      {error && <p role="alert">{error}</p>}
+    </Card>
+  );
+}
+
+type Member = {
+  user_id: string; email: string; display_name?: string; role: "admin" | "member";
+  joined_via_invite_id?: string | null; joined_via_invite_created_at?: string | null; joined_via_invite_revoked?: boolean | null;
+};
+type JoinRequest = { user_id: string; email: string; display_name?: string | null; requested_at: string; invite_created_at?: string | null };
+type EmailInvite = { email: string; created_at: string; registered?: boolean };
+type InviteLink = {
+  id: string; token: string; created_at: string; expires_at: string;
+  max_uses?: number | null; use_count?: number; requires_approval?: boolean;
+};
+
+export function GroupMembers({ groupId, groupName }: { groupId: string; groupName?: string }) {
+  const { t, formatDateTime } = useLocale();
   const { client, session } = useAuth();
+  const platformAdmin = usePlatformAdminStatus() === "authorized";
   const [members, setMembers] = useState<Member[]>([]);
   const [emailInvites, setEmailInvites] = useState<EmailInvite[]>([]);
   const [links, setLinks] = useState<InviteLink[]>([]);
+  const [requests, setRequests] = useState<JoinRequest[]>([]);
+  const [linkLimit, setLinkLimit] = useState("");
+  const [linkApproval, setLinkApproval] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -150,10 +242,12 @@ export function GroupMembers({ groupId }: { groupId: string }) {
     let active = true;
     void (async () => {
       try {
-        const [memberResult, emailResult, linkResult] = await Promise.all([
+        const [memberResult, emailResult, linkResult, requestResult] = await Promise.all([
           client.rpc("get_group_members", { p_group_id: groupId }),
           client.rpc("get_group_email_invites", { p_group_id: groupId }),
           client.rpc("get_group_invite_links", { p_group_id: groupId }),
+          // Optional: without it, the card still manages members and links.
+          Promise.resolve(client.rpc("get_group_join_requests", { p_group_id: groupId })).catch(() => ({ data: [], error: null })),
         ]);
         if (!active) return;
         const failure = memberResult.error || emailResult.error || linkResult.error;
@@ -165,6 +259,7 @@ export function GroupMembers({ groupId }: { groupId: string }) {
         setMembers((memberResult.data || []) as Member[]);
         setEmailInvites((emailResult.data || []) as EmailInvite[]);
         setLinks((linkResult.data || []) as InviteLink[]);
+        setRequests(!requestResult.error && Array.isArray(requestResult.data) ? requestResult.data as JoinRequest[] : []);
       } catch {
         if (active) setError(t("Unable to load members. Please try again."));
       } finally {
@@ -240,7 +335,44 @@ export function GroupMembers({ groupId }: { groupId: string }) {
     }
   }
 
+  const limitValue = linkLimit.trim() ? Number(linkLimit) : null;
+  const validLimit = limitValue === null || (Number.isInteger(limitValue) && limitValue >= 1 && limitValue <= 10000);
+
+  async function createLink() {
+    if (!validLimit) return;
+    // Only options that differ from the defaults are sent, so older backends keep working.
+    const options = {
+      ...(limitValue !== null ? { p_max_uses: limitValue } : {}),
+      ...(linkApproval ? { p_requires_approval: true } : {}),
+    };
+    if (await act("link", "create invite link", () => client.rpc("create_group_invite", { p_group_id: groupId, ...options }))) {
+      setLinkLimit("");
+      setLinkApproval(false);
+    }
+  }
+
+  async function share(link: InviteLink) {
+    const url = inviteUrl(link.token);
+    const text = groupName ? t("Join {group} on OpenJury:", { group: groupName }) : t("Join our group on OpenJury:");
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "OpenJury", text, url });
+        return;
+      }
+    } catch (failure) {
+      // Closing the share sheet is not an error.
+      if (failure instanceof DOMException && failure.name === "AbortError") return;
+    }
+    window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`, "_blank", "noopener,noreferrer");
+  }
+
   const adminCount = members.filter((member) => member.role === "admin").length;
+  // Joined members, join requests, and invitations each get a counted heading row.
+  const sectionHeading = (label: string) => (
+    <tr className="border-b border-slate-200">
+      <th scope="rowgroup" colSpan={3} className="pt-3 pb-1 text-sm font-semibold text-slate-700">{label}</th>
+    </tr>
+  );
   const inviteUrl = (token: string) => `${window.location.origin}/invite/${token}`;
 
   const feedback = <>
@@ -262,6 +394,7 @@ export function GroupMembers({ groupId }: { groupId: string }) {
           </tr>
         </thead>
         <tbody>
+          {sectionHeading(t("Joined ({count})", { count: members.length }))}
           {members.map((member) => {
             const self = member.user_id === session.user.id;
             const lastAdmin = member.role === "admin" && adminCount === 1;
@@ -274,23 +407,29 @@ export function GroupMembers({ groupId }: { groupId: string }) {
                   </span>
                 </td>
                 <td className="break-words py-1 pr-2 text-slate-900">
-                  {member.display_name?.trim() || member.email}{self && ` (${t("you")})`}
-                  {member.display_name?.trim() && <span className="block text-sm break-all text-slate-500">{member.email}</span>}
+                  {member.display_name?.trim() || accountLabel(member.email)}{self && ` (${t("you")})`}
+                  {member.display_name?.trim() && <span className="block text-sm break-all text-slate-500">{accountLabel(member.email)}</span>}
+                  {member.joined_via_invite_created_at && <span className="block text-xs text-slate-500">
+                    {t(member.joined_via_invite_revoked ? "Joined via a link created {date}, no longer active" : "Joined via a link created {date}", { date: formatDateTime(member.joined_via_invite_created_at) })}
+                  </span>}
                 </td>
                 <td className="py-1">
                   <div className="flex justify-end">
                     {member.role === "member" ? (
                       <IconButton icon="promote" disabled={!!working} aria-label={t("Make {email} a group admin", { email: member.email })} onClick={() => void act(member.user_id, "change role", () =>
                         client.rpc("set_group_member_role", { p_group_id: groupId, p_user_id: member.user_id, p_role: "admin" }))} />
+                    ) : lastAdmin ? (
+                      // The only admin cannot step down or be removed, so offer neither.
+                      <span className="size-12 shrink-0" />
                     ) : (
-                      <IconButton icon="demote" disabled={!!working || lastAdmin} aria-label={t("Remove group admin role from {email}", { email: member.email })} title={lastAdmin ? t("A group needs at least one admin. Make someone else an admin first.") : undefined} onClick={() => {
+                      <IconButton icon="demote" disabled={!!working} aria-label={t("Remove group admin role from {email}", { email: member.email })} onClick={() => {
                         if (self && !window.confirm(t("Stop being a group admin? You will lose access to group management."))) return;
                         void act(member.user_id, "change role", () =>
                           client.rpc("set_group_member_role", { p_group_id: groupId, p_user_id: member.user_id, p_role: "member" }));
                       }} />
                     )}
-                    {self ? <span className="size-12 shrink-0" /> : (
-                      <IconButton icon="removeMember" tone="danger" disabled={!!working || lastAdmin} aria-label={t("Remove {email} from the group", { email: member.email })} onClick={() => {
+                    {self || lastAdmin ? <span className="size-12 shrink-0" /> : (
+                      <IconButton icon="removeMember" tone="danger" disabled={!!working} aria-label={t("Remove {email} from the group", { email: member.email })} onClick={() => {
                         if (!window.confirm(t("Remove {email} from this group?", { email: member.email }))) return;
                         void act(member.user_id, "remove member", () =>
                           client.rpc("remove_group_member", { p_group_id: groupId, p_user_id: member.user_id }));
@@ -301,26 +440,61 @@ export function GroupMembers({ groupId }: { groupId: string }) {
               </tr>
             );
           })}
-          {emailInvites.map((pending) => (
-            <tr key={pending.email} className="border-b border-slate-100 last:border-0">
-              <td className="py-1">
-                <span role="img" aria-label={t("Invited")} title={t("Invited")} className="inline-flex size-9 items-center justify-center rounded-full bg-amber-100 text-amber-700">
-                  <Icon name="pending" />
-                </span>
-              </td>
-              <td className="break-all py-1 pr-2 text-slate-500">{pending.email} · {t("waiting to sign in")}</td>
-              <td className="py-1">
-                <div className="flex justify-end">
-                  {!session.access_token.startsWith("demo-") && <IconButton icon="retry" disabled={!!working} aria-label={t("Resend invite to {email}", { email: pending.email })} onClick={() => void sendAndReportInvitation(pending.email, pending.email)} />}
-                  <IconButton icon="cancel" tone="danger" disabled={!!working} aria-label={t("Cancel invite for {email}", { email: pending.email })} onClick={() => void act(pending.email, "cancel invite", () =>
-                    client.rpc("revoke_group_email_invite", { p_group_id: groupId, p_email: pending.email }))} />
-                </div>
-              </td>
-            </tr>
-          ))}
         </tbody>
+        {requests.length > 0 && (
+          <tbody>
+            {sectionHeading(t("Wants to join ({count})", { count: requests.length }))}
+          {requests.map((request) => {
+              const name = request.display_name?.trim() || accountLabel(request.email);
+              return (
+                <tr key={`request-${request.user_id}`} className="border-b border-slate-100 last:border-0">
+                  <td className="py-1">
+                    <span role="img" aria-label={t("Wants to join")} title={t("Wants to join")} className="inline-flex size-9 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                      <Icon name="pending" />
+                    </span>
+                  </td>
+                  <td className="break-words py-1 pr-2 text-slate-900">
+                    {name}
+                    <span className="block text-sm text-slate-500">{t("Wants to join")}{request.invite_created_at ? ` · ${t("via a link created {date}", { date: formatDateTime(request.invite_created_at) })}` : ""}</span>
+                  </td>
+                  <td className="py-1">
+                    <div className="flex justify-end">
+                      <IconButton icon="save" disabled={!!working} aria-label={t("Approve {name}", { name })} onClick={() => void act(`request-${request.user_id}`, "approve request", () =>
+                        client.rpc("approve_group_join_request", { p_group_id: groupId, p_user_id: request.user_id }))} />
+                      <IconButton icon="cancel" tone="danger" disabled={!!working} aria-label={t("Decline {name}", { name })} onClick={() => void act(`request-${request.user_id}`, "decline request", () =>
+                        client.rpc("decline_group_join_request", { p_group_id: groupId, p_user_id: request.user_id }))} />
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        )}
+        {emailInvites.length > 0 && (
+          <tbody>
+            {sectionHeading(t("Invited ({count})", { count: emailInvites.length }))}
+          {emailInvites.map((pending) => (
+              <tr key={pending.email} className="border-b border-slate-100 last:border-0">
+                <td className="py-1">
+                  <span role="img" aria-label={t("Invited")} title={t("Invited")} className="inline-flex size-9 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+                    <Icon name="pending" />
+                  </span>
+                </td>
+                <td className="break-all py-1 pr-2 text-slate-500">{pending.email} · {t(pending.registered ? "waiting for them to accept" : "waiting to sign in")}</td>
+                <td className="py-1">
+                  <div className="flex justify-end">
+                    {!session.access_token.startsWith("demo-") && <IconButton icon="retry" disabled={!!working} aria-label={t("Resend invite to {email}", { email: pending.email })} onClick={() => void sendAndReportInvitation(pending.email, pending.email)} />}
+                    <IconButton icon="cancel" tone="danger" disabled={!!working} aria-label={t("Cancel invite for {email}", { email: pending.email })} onClick={() => void act(pending.email, "cancel invite", () =>
+                      client.rpc("revoke_group_email_invite", { p_group_id: groupId, p_email: pending.email }))} />
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        )}
       </table>
 
+      {platformAdmin && <AddExistingMember groupId={groupId} onAdded={refresh} />}
       <details className="group border-t border-slate-200 pt-2">
         <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-2 font-semibold text-slate-900 [&::-webkit-details-marker]:hidden">
           {t("Invite people")}
@@ -343,19 +517,39 @@ export function GroupMembers({ groupId }: { groupId: string }) {
           <div className="space-y-2 border-t border-slate-100 pt-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-semibold text-slate-900">{t("Invite links")}</h3>
-              <IconButton icon="addLink" disabled={!!working} aria-label={t(working === "link" ? "Creating…" : "Create invite link")} onClick={() => void act("link", "create invite link", () =>
-                client.rpc("create_group_invite", { p_group_id: groupId }))} />
+              <IconButton icon="addLink" disabled={!!working || !validLimit} aria-label={t(working === "link" ? "Creating…" : "Create invite link")} onClick={() => void createLink()} />
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="block text-sm font-medium text-slate-700">{t("Join limit")}
+                <input type="number" inputMode="numeric" min={1} max={10000} step={1} placeholder={t("No limit")} value={linkLimit}
+                  onChange={(event) => setLinkLimit(event.target.value)} aria-invalid={!validLimit}
+                  className="mt-1 block h-12 w-full rounded border border-slate-300 p-2 text-base" />
+              </label>
+              <label className="block text-sm font-medium text-slate-700">{t("Who joins")}
+                <select value={linkApproval ? "approval" : "anyone"} onChange={(event) => setLinkApproval(event.target.value === "approval")}
+                  className="mt-1 block h-12 w-full rounded border border-slate-300 bg-white p-2 text-base">
+                  <option value="anyone">{t("Anyone with the link")}</option>
+                  <option value="approval">{t("After admin approval")}</option>
+                </select>
+              </label>
             </div>
             {links.map((link) => (
               <div key={link.id} className="space-y-2">
                 <div className="flex items-center gap-1">
                   <input readOnly aria-label={t("Invite link")} value={inviteUrl(link.token)} onFocus={(event) => event.target.select()} className="block min-h-12 min-w-0 flex-1 rounded border border-slate-300 p-2 font-mono" />
                   <IconButton icon={copied === link.id ? "save" : "copy"} aria-label={t(copied === link.id ? "Copied" : "Copy link")} onClick={() => void copy(link)} />
+                  <IconButton icon="share" aria-label={t("Share link")} onClick={() => void share(link)} />
                   <IconButton icon="remove" tone="danger" disabled={!!working} aria-label={t("Revoke link")} onClick={() => {
                     if (!window.confirm(t("Revoke this invite link? People who have not joined yet can no longer use it."))) return;
                     void act(link.id, "revoke link", () => client.rpc("revoke_group_invite", { p_invite_id: link.id }));
                   }} />
                 </div>
+                {link.expires_at && <p className="text-xs text-slate-500">{t("Works until {date}.", { date: formatDateTime(link.expires_at) })}</p>}
+                {(link.use_count !== undefined || link.requires_approval) && <p className="text-xs text-slate-500">
+                  {link.max_uses ? t("{used} of {max} used", { used: link.use_count ?? 0, max: link.max_uses })
+                    : t(link.use_count === 1 ? "Used 1 time" : "Used {count} times", { count: link.use_count ?? 0 })}
+                  {link.requires_approval && ` · ${t("Admin approval required")}`}
+                </p>}
                 <details>
                   <summary className="min-h-12 cursor-pointer py-3 font-medium text-indigo-700">{t("Show QR code")}</summary>
                   <div className="space-y-2">
@@ -365,7 +559,7 @@ export function GroupMembers({ groupId }: { groupId: string }) {
                 </details>
               </div>
             ))}
-            <p className="text-xs text-slate-500">{t("Anyone signed in who opens a link joins as a member.")}</p>
+            <p className="text-xs text-slate-500">{t("Anyone who opens a link can join as a member, or create an account with a username first. Links work for 7 days.")}</p>
           </div>
         </div>
       </details>
@@ -390,23 +584,24 @@ export function PlatformGroups() {
   const [groups, setGroups] = useState<PlatformGroup[] | null>(null);
   const [error, setError] = useState("");
   const [working, setWorking] = useState("");
+  // Verified by the provider; also false while viewing as a member.
+  const platformAdmin = usePlatformAdminStatus() === "authorized";
 
   useEffect(() => {
     let active = true;
+    if (!platformAdmin) return;
     void (async () => {
       try {
-        const { data: isPlatformAdmin } = await client.rpc("is_platform_admin");
-        if (!active || isPlatformAdmin !== true) return;
         const { data, error: listError } = await client.rpc("get_platform_groups");
         if (!active) return;
         if (listError) setError(t("Unable to load all groups: {error}", { error: t(listError.message) }));
         else setGroups((data || []) as PlatformGroup[]);
       } catch {
-        // Not a platform admin, or the check is unavailable: show nothing.
+        // The list is unavailable: show nothing.
       }
     })();
     return () => { active = false; };
-  }, [client, t]);
+  }, [client, t, platformAdmin]);
 
   async function manage(group: PlatformGroup) {
     if (working || !window.confirm(t("Become a group admin of “{group}”? Its members will see you in the member list.", { group: group.name }))) return;
@@ -439,15 +634,15 @@ export function PlatformGroups() {
               <tr key={group.id} className="border-b border-slate-100 last:border-0">
                 <td className="break-words py-1 pr-2">
                   <p className="font-semibold text-slate-900">{group.name}</p>
-                  <p className="text-sm">{t("{count} members", { count: group.member_count })} · {t("{count} admins", { count: group.admin_count })}{group.my_role === "admin" ? ` · ${t("You are an admin")}` : group.my_role ? ` · ${t("You are a member")}` : ""}</p>
+                  <p className="text-sm">{t(group.member_count === 1 ? "{count} member" : "{count} members", { count: group.member_count })} · {t(group.admin_count === 1 ? "{count} admin" : "{count} admins", { count: group.admin_count })}{group.my_role === "admin" ? ` · ${t("You are an admin")}` : group.my_role ? ` · ${t("You are a member")}` : ""}</p>
                   {group.created_at && (
                     <dl className="mt-2 space-y-1 text-sm">
                       {(group.creator_name || group.creator_email) && (
                         <div>
                           <dt className="inline font-medium">{t("Created by")}: </dt>
                           <dd className="inline">
-                            {group.creator_name || group.creator_email}
-                            {group.creator_name && group.creator_email && <span className="block">{group.creator_email}</span>}
+                            {group.creator_name || accountLabel(group.creator_email)}
+                            {group.creator_name && group.creator_email && <span className="block">{accountLabel(group.creator_email)}</span>}
                           </dd>
                         </div>
                       )}
@@ -459,7 +654,7 @@ export function PlatformGroups() {
                   )}
                   {group.competition_count !== undefined && (
                     <div className="mt-2 text-sm">
-                      <p>{t("{count} competitions", { count: group.competition_count })}</p>
+                      <p>{t(group.competition_count === 1 ? "{count} competition" : "{count} competitions", { count: group.competition_count })}</p>
                       <ul aria-label={t("Competition states")} className="mt-1 flex flex-wrap gap-1">
                         {competitionStates.filter((state) => (group.competition_status_counts?.[state] ?? 0) > 0).map((state) => (
                           <li key={state} className="rounded bg-slate-100 px-2 py-1 text-xs">
@@ -500,6 +695,7 @@ export function CompetitionRole({
   role,
   hasEntry,
   allowParticipantVoting = false,
+  inline = false,
   onChanged,
 }: {
   competitionId: string;
@@ -507,10 +703,13 @@ export function CompetitionRole({
   role: CompetitionRoleName | null;
   hasEntry: boolean;
   allowParticipantVoting?: boolean;
+  /** Inside the competition's own card: a chosen role takes one row, not a card. */
+  inline?: boolean;
   onChanged: () => void;
 }) {
   const { t } = useLocale();
   const { client } = useAuth();
+  const headingId = useId();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const beforeVoting = status === "draft" || status === "submission";
@@ -541,19 +740,40 @@ export function CompetitionRole({
     : null;
   const roleStyle = (name: CompetitionRoleName) => name === "participant" ? "bg-indigo-50 text-indigo-700" : "bg-amber-50 text-amber-700";
 
+  if (inline && role) {
+    return (
+      <section aria-labelledby={headingId} className="border-t border-slate-100 pt-4">
+        <h2 id={headingId} className="sr-only">{t("How you take part")}</h2>
+        <div className="flex items-center gap-3">
+          <span aria-hidden className={`flex size-10 shrink-0 items-center justify-center rounded-full ${roleStyle(role)}`}><Icon name={role} /></span>
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-slate-900">{t(role === "participant" ? "You are taking part as a participant." : "You are taking part as audience.")}</p>
+            <p className="text-sm">{t(summary(role))}</p>
+            {fixedReason && <p className="mt-1 text-sm text-slate-500">{t(fixedReason)}</p>}
+          </div>
+          {available.map((next) => (
+            <IconButton key={next} icon="swap" disabled={working} aria-label={t(next === "participant" ? "Switch to participant" : "Switch to audience")} onClick={() => void choose(next)} />
+          ))}
+        </div>
+        {error && <p role="alert">{error}</p>}
+      </section>
+    );
+  }
+
   return (
-    <Card title={t(role ? "How you take part" : "Take part")}>
+    <Card id="take-part" title={t(role ? "How you take part" : "Take part")}>
       {role ? (
         <div className="flex items-center gap-3">
           <span aria-hidden className={`flex size-10 shrink-0 items-center justify-center rounded-full ${roleStyle(role)}`}><Icon name={role} /></span>
           <div className="min-w-0 flex-1">
             <p className="font-semibold text-slate-900">{t(role === "participant" ? "You are taking part as a participant." : "You are taking part as audience.")}</p>
             <p className="text-sm">{t(summary(role))}</p>
+            {/* A role that can no longer change is explained, not offered as a dead button. */}
+            {fixedReason && <p className="mt-1 text-sm text-slate-500">{t(fixedReason)}</p>}
           </div>
           {available.map((next) => (
             <IconButton key={next} icon="swap" disabled={working} aria-label={t(next === "participant" ? "Switch to participant" : "Switch to audience")} onClick={() => void choose(next)} />
           ))}
-          {fixedReason && <IconButton icon="swap" disabled aria-label={t("Switch role")} title={t(fixedReason)} />}
         </div>
       ) : available.length ? (
         <div className="grid gap-3 sm:grid-cols-2">
@@ -578,5 +798,85 @@ export function CompetitionRole({
       )}
       {error && <p role="alert">{error}</p>}
     </Card>
+  );
+}
+
+type FoundAccount = { user_id: string; display_name: string | null; email: string | null; is_member: boolean };
+
+/** Platform admins add an existing account by its exact username or email. */
+function AddExistingMember({ groupId, onAdded }: { groupId: string; onAdded: () => void }) {
+  const { t } = useLocale();
+  const { client } = useAuth();
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<FoundAccount | null | undefined>(undefined);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [added, setAdded] = useState("");
+
+  async function find(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !query.trim()) return;
+    setPending(true);
+    setError("");
+    setAdded("");
+    try {
+      const { data, error: findError } = await client.rpc("find_account_for_group", { p_group_id: groupId, p_query: query.trim() });
+      if (findError) throw findError;
+      setFound(((data || []) as FoundAccount[])[0] ?? null);
+    } catch (failure) {
+      setFound(undefined);
+      setError(t("Unable to find the account: {error}", { error: t(failureMessage(failure)) }));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function add(account: FoundAccount) {
+    if (pending) return;
+    setPending(true);
+    setError("");
+    try {
+      const { error: addError } = await client.rpc("platform_admin_add_group_member", { p_group_id: groupId, p_user_id: account.user_id });
+      if (addError) throw addError;
+      setAdded(t("{name} was added to the group.", { name: account.display_name || accountLabel(account.email) }));
+      setFound(undefined);
+      setQuery("");
+      onAdded();
+    } catch (failure) {
+      setError(t("Unable to add to group: {error}", { error: t(failureMessage(failure)) }));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2 border-t border-slate-200 pt-4">
+      <h3 className="font-semibold text-slate-900">{t("Add an existing account")}</h3>
+      {/* Phones make submit buttons full width, so the button wraps below the field there. */}
+      <form onSubmit={find} aria-busy={pending} className="flex flex-wrap items-center gap-2">
+        <input type="text" autoCapitalize="none" spellCheck={false} maxLength={320} aria-label={t("Username or email")}
+          aria-describedby="add-existing-hint" placeholder={t("@username or email")} value={query} disabled={pending}
+          onChange={(event) => { setQuery(event.target.value); setFound(undefined); setAdded(""); }}
+          className="block min-h-12 min-w-0 flex-[1_1_12rem] rounded border border-slate-300 p-2" />
+        <Button type="submit" variant="secondary" disabled={pending || !query.trim()}>{t("Find")}</Button>
+      </form>
+      <p id="add-existing-hint" className="text-xs text-slate-500">{t("Platform admin: enter an exact username or email. They join right away, without an invitation.")}</p>
+      {found === null && <p role="status">{t("No account matches exactly.")}</p>}
+      {found && (
+        <div className="flex items-center gap-2">
+          <p className="min-w-0 flex-1 break-words">
+            {found.display_name && <span className="block font-semibold text-slate-900">{found.display_name}</span>}
+            <span className="block text-sm text-slate-500">{accountLabel(found.email)}</span>
+          </p>
+          {found.is_member ? <span className="text-sm">{t("Already a member")}</span> : (
+            <IconButton icon="invite" tone="primary" disabled={pending}
+              aria-label={t("Add {name} to the group", { name: found.display_name || accountLabel(found.email) })}
+              onClick={() => void add(found)} />
+          )}
+        </div>
+      )}
+      {error && <p role="alert">{error}</p>}
+      {added && <p role="status">{added}</p>}
+    </div>
   );
 }

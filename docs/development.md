@@ -24,10 +24,12 @@ guidance and safe previews; authenticated group features require configuration.
 Restart the dev server after changing environment variables.
 If you do not use nvm, install the same Node.js version directly.
 
-Tooling uses the latest compatible stable releases. ESLint stays on 9.39.5
-because Next.js's React/import/accessibility plugins do not yet support ESLint
-10; TypeScript stays on 6.0.3 because typescript-eslint does not yet support
-TypeScript 7. Upgrade these together once upstream support is available.
+Type checking uses the native TypeScript 7 compiler. The `typescript` package
+is temporarily aliased to the TypeScript 6 compatibility API because
+typescript-eslint does not yet support TypeScript 7. Next.js also uses this
+compatibility package for its own build check, so the build first runs the
+TypeScript 7 type check separately. Remove the compatibility alias once its
+tools support the TypeScript 7 API.
 
 Available commands:
 
@@ -38,10 +40,19 @@ Available commands:
 | `npm run typecheck` | Check TypeScript without building |
 | `npm run build` | Type-check and create a production build |
 | `npm start` | Serve the production build |
+| `npm run test:unit` | Run browserless unit tests in seconds, each within its 10 ms budget |
 | `npm run test:e2e` | Run desktop Chromium, Android Chromium, and iPhone WebKit tests |
 | `npm run test:smoke` | Run the deployment smoke subset |
 
 For local browser tests, run `npx playwright install --with-deps chromium webkit` first.
+
+Unit tests (`tests/unit/`) need no browser or server. They use a migrated PGlite
+database that is built once and cached in `node_modules/.cache/openjury-test-db`,
+with every test rolled back. A reporter prints the slowest tests and fails any
+that take more than 10 ms × `UNIT_BUDGET_FACTOR` (3 by default, 5 in CI). Use
+virtual clocks and in-memory stubs instead of waiting; the rules are in
+[AGENTS.md](../AGENTS.md#testing-and-ci-speed). To see which CI jobs your branch
+will run, use `node .github/scripts/ci-select.mjs origin/main`.
 Playwright builds and starts the production server automatically.
 Set `PLAYWRIGHT_BASE_URL` to test an already running container or deployment.
 Tests cover navigation, health checks, and mocked authentication/group journeys.
@@ -208,8 +219,15 @@ Migration 23 adds the home page's personal totals and per-competition next steps
 Without it, the home page still lists open competitions without totals or highlights.
 Migration 27 switches result scoring to absolute category points and converts
 existing published result snapshots.
-Competition setup and details support English and Finnish through `lib/i18n.tsx`.
-Choose the language from the account menu; the preference is stored in the browser.
+The interface supports Finnish and English through `lib/i18n.tsx`. Finnish is the
+default. Choose the language from the account menu; that explicit choice is stored
+in the browser and always wins. Without one, a group's pages, its competitions and
+its invite links use the group's language, which its admins set in Group settings
+(migration 49); everywhere else uses Finnish. Server-sent emails are in Finnish and
+English (`lib/email-text.ts`): group emails use the group's language, and the
+account email code uses the language the app shows.
+Browser tests save English as the visitor's choice in `tests/fixtures.ts`; use
+`test.use({ savedLocale: null })` to test what a fresh visitor sees.
 Translate interface labels and messages, not user-provided competition names,
 descriptions, or rules.
 

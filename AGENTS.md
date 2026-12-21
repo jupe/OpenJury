@@ -7,3 +7,22 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## Testing and CI speed
+
+CI must stay fast: unit tests run on every code PR and browser tests only where a change can affect them. Keep it that way when adding tests or CI steps.
+
+- **Unit tests** live in `tests/unit/` and run with `npm run test:unit` (`playwright.unit.config.ts`): no browser, no web server, no network, no real waiting. Anything needing a page or the running app is a browser test in `tests/*.spec.ts` (`npm run test:e2e`).
+- **Each unit test must finish within 10 ms.** The duration-budget reporter (`tests/unit/support/duration-budget.ts`) reports the slowest tests and fails the run above budget × `UNIT_BUDGET_FACTOR` (3 locally, 5 in CI, where runner timing varies 2-3×). Measure with `npm run test:unit` before you push.
+- Make tests fast; don't raise budgets:
+  - Never sleep or wait on real timers. Replace `timers.sleep` from `lib/timers.ts` (and `Date.now`) with a virtual clock, and pass short timeouts in, as `tests/unit/competition-start-api.spec.ts` does.
+  - Stub `fetch`, SMTP (`mailer.createTransport`) and push delivery (`pushSender.sendNotification`) in memory.
+  - Database tests use the `db` fixture from `tests/unit/support/fixtures.ts`. It is a migrated PGlite database loaded once per worker; each test runs in a transaction that is rolled back. Never create a `PGlite` or replay migrations in a test.
+  - Keep each database test to one behaviour with a small `seed()`. Warm up the PL/pgSQL functions it calls with `warmUp()` in `test.beforeAll`; worker fixtures and `beforeAll` don't count towards the budget.
+- **Only when a test cannot be fast** (it spawns a process or must drive a real limit), annotate its budget with the reason: `test("…", { annotation: { type: "budget", description: "150ms: runs a workflow step in bash" } }, …)`. List the new exception in `docs/ci-cd.md`.
+- A test whose time depends on the runner rather than our code (starting a process) may add a fixed failure limit, `"50ms, fail 1000ms: <reason>"`: it still warns above its budget but fails only above that limit. Don't use this for slow code.
+- **CI selection.** `.github/scripts/ci-select.mjs` maps changed paths to jobs; its tests are in `tests/unit/ci-select.spec.js`.
+  - When you add a top-level path or a new kind of file, add a rule and a test. Unknown paths run everything, which is safe but slow.
+  - Preview the selection locally with `node .github/scripts/ci-select.mjs origin/main`.
+- The required check is `checks`. It must fail unless every selected job succeeded and every unselected job was skipped. Never make a job `continue-on-error`, or use `paths` filters, to save time.
+- Keep browser tests lean: prefer a unit test when no page is needed, and use web-first assertions instead of `waitForTimeout`. Only `@smoke` and `@mobile` tests run on the Android and iPhone projects.

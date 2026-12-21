@@ -1,4 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
+import { usernameFromEmail } from "@/lib/usernames";
+import { emailLocale, groupInvitationEmail } from "@/lib/email-text";
 import { describeMailError, mailConfiguration, mailer, sendMail, type MailConfig } from "@/lib/mailer";
 
 export const runtime = "nodejs";
@@ -59,7 +61,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ gro
   try {
     const body = await request.json();
     email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
-    if (email.length > 320 || !/^[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+$/.test(email)) {
+    // Username accounts' reserved addresses receive no mail; add them with an invite link instead.
+    if (email.length > 320 || !/^[^<>@\s]+@[^<>@\s]+\.[^<>@\s]+$/.test(email) || usernameFromEmail(email)) {
       return json({ error: "Enter a valid email address" }, 400);
     }
   } catch {
@@ -105,12 +108,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ gro
         : error.code === "P0001" ? 409 : 502;
       return json({ error: status === 403 ? "Group administrator access required"
         : status === 400 ? "Enter a valid email address"
-          : status === 409 ? "This email is already registered. Use an invite link instead."
+          : status === 409 ? "This person is already a member of this group."
             : "Unable to invite member" }, status);
     }
     invited = true;
     log("invite-saved", context);
-    const { data: group, error: groupError } = await client.from("groups").select("name").eq("id", groupId).single();
+    const { data: group, error: groupError } = await client.from("groups").select("name,default_locale").eq("id", groupId).single();
     if (groupError || !group) throw new Error(`Group unavailable: ${groupError?.message ?? "not found"}`);
     const link = new URL("/dashboard", config.origin);
     const fragment = new URLSearchParams({ email });
@@ -135,17 +138,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ gro
       fragment.set("token_hash", invitationToken);
     }
     link.hash = fragment.toString();
-    const signInGuidance = emailOtp
-      ? `Sign-in code: ${emailOtp}\nUsing the Home Screen app? Open OpenJury and enter this code.\nUse the email address ${email} when entering the code.`
-      : `Using the Home Screen app? Open OpenJury and request a sign-in code inside the app with ${email}.\nThis invitation does not contain a sign-in code.`;
+    // Written in the group's language, which its admins choose.
+    const message = groupInvitationEmail(emailLocale(group.default_locale), {
+      group: group.name, email, link: link.href, code: emailOtp,
+    });
     const sendStarted = Date.now();
     const transport = mailer.createTransport(config.mail);
     try {
       const result = await sendMail(transport, config.mail, {
         from: config.mail.from,
         to: [email],
-        subject: "You have been invited to an OpenJury group",
-        text: `You have been invited to "${group.name}" on OpenJury.\n${signInGuidance}\n\nSign in with ${email} to join the group:\n${link.href}`,
+        ...message,
       });
       log("email-accepted", {
         ...context, smtpHost: config.mail.host,

@@ -1,21 +1,31 @@
 "use client";
 
+import EmptyState from "@/components/EmptyState";
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
+import TopicBanner from "@/components/TopicBanner";
+import { useNow } from "@/components/CompetitionCard";
+import { relativeTime } from "@/lib/relativeTime";
+import { placeMessage } from "@/lib/placing";
+import ThemeSelect from "@/components/ThemeSelect";
+import { topicOf, type Topic } from "@/lib/topics";
 import Breadcrumbs, { type Crumb } from "@/components/Breadcrumbs";
 import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
-import Podium, { type PodiumPlace } from "@/components/Podium";
+import Podium, { PlaceRosette, type PodiumPlace } from "@/components/Podium";
+import Rosette from "@/components/Rosette";
 import IconButton, { Icon, IconLink } from "@/components/IconButton";
 import ImageLightbox from "@/components/ImageLightbox";
 import CompetitionReminders from "@/components/CompetitionReminders";
 import Toast, { type ToastMessage } from "@/components/Toast";
 import { StatusBadge, nextTransition, previousTransition } from "@/components/CompetitionStatus";
+import { accountLabel } from "@/lib/usernames";
 import { CompetitionRole, type CompetitionRoleName } from "@/components/Membership";
-import { useLocale } from "@/lib/i18n";
+import { useContextLocale, useLocale } from "@/lib/i18n";
+import { useEffectiveGroupRole, useMemberView } from "@/components/PlatformAdmin";
 
 type LocalizedError = { message: string; error?: string };
 
@@ -47,6 +57,19 @@ const MEDIA_TYPES = new Map([
   ["image/heic", "heic"],
   ["image/heif", "heif"],
 ]);
+const EXTENSION_TYPES: Record<string, string> = {
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic", heif: "image/heif",
+};
+
+/**
+ * The file's image type. Some Android pickers and camera apps hand over
+ * photos with no type (or a generic one), so the file name decides then.
+ */
+function mediaType(file: File) {
+  if (MEDIA_TYPES.has(file.type)) return file.type;
+  if (file.type && file.type !== "application/octet-stream") return file.type;
+  return EXTENSION_TYPES[file.name.split(".").pop()?.toLowerCase() ?? ""] ?? file.type;
+}
 
 type Competition = {
   id: string;
@@ -57,18 +80,22 @@ type Competition = {
   submission_type?: "photo" | "text";
   allow_participant_voting: boolean;
   status: string;
+  topic?: string | null;
   submission_deadline: string | null;
   voting_deadline: string | null;
   results_publish_at: string | null;
   // A many-to-one embed is one object; untyped clients infer an array.
-  groups?: { name: string } | { name: string }[] | null;
+  groups?: { name: string; default_locale?: string } | { name: string; default_locale?: string }[] | null;
   // Row-level security returns only the signed-in member's own role.
   competition_participants?: { role: CompetitionRoleName }[] | null;
 };
 
+/** The competition's group language, for people who have not chosen their own. */
+const groupLocaleOf = (competition: Competition) => [competition.groups].flat()[0]?.default_locale ?? null;
+
 function competitionCrumbs(competitionId: string, competition: Competition, groupId: string | null, t: ReturnType<typeof useLocale>["t"]): Crumb[] {
   return [
-    { label: t("Dashboard"), href: "/dashboard" },
+    { label: t("Groups"), href: "/dashboard" },
     ...(groupId ? [{ label: [competition.groups].flat()[0]?.name || t("Group"), href: `/group/${encodeURIComponent(groupId)}` }] : []),
     { label: competition.name, href: `/competition/${encodeURIComponent(competitionId)}` },
   ];
@@ -88,16 +115,10 @@ function Deadlines({ competition }: { competition: Competition }) {
   );
 }
 
-function CompetitionDetails({ competition, categories }: { competition: Competition; categories: Category[] }) {
+function CompetitionDetails({ competition, categories, folded = false }: { competition: Competition; categories: Category[]; folded?: boolean }) {
   const { t } = useLocale();
-  return (
+  const reference = (
     <>
-      {competition.description && (
-        <section>
-          <h3 className="font-semibold">{t("Description")}</h3>
-          <p className="whitespace-pre-wrap break-words">{competition.description}</p>
-        </section>
-      )}
       {competition.rules && (
         <section>
           <h3 className="font-semibold">{t("Rules")}</h3>
@@ -110,12 +131,29 @@ function CompetitionDetails({ competition, categories }: { competition: Competit
           <ul className="list-inside list-disc">
             {categories.map((category) => (
               <li key={category.id}>
-                {category.name} <span className="text-sm text-slate-600">({category.max_score} {t("points")})</span>
+                {category.name} <span className="text-sm text-slate-600">({category.max_score} {t(category.max_score === 1 ? "point" : "points")})</span>
               </li>
             ))}
           </ul>
         </section>
       )}
+    </>
+  );
+  return (
+    <>
+      {competition.description && (
+        <section>
+          <h3 className="font-semibold">{t("Description")}</h3>
+          <p className="whitespace-pre-wrap break-words">{competition.description}</p>
+        </section>
+      )}
+      {/* Once entries close, rules and scoring are reference: folded away, a tap from view. */}
+      {folded && (competition.rules || categories.length > 0) ? (
+        <details className="group">
+          <summary className="min-h-11 cursor-pointer py-2.5 font-semibold text-slate-900">{t("Rules and scoring")}</summary>
+          <div className="mt-3 space-y-4">{reference}</div>
+        </details>
+      ) : reference}
     </>
   );
 }
@@ -194,6 +232,44 @@ function localDateTime(value: string | null) {
   return date.toISOString().slice(0, 16);
 }
 
+/**
+ * The winning entry's first photo as the cover of published results, with a
+ * small winner badge. Members can already open this image in the results list.
+ */
+function WinnerCover({ client, mediaKey, title }: {
+  client: ReturnType<typeof useAuth>["client"];
+  mediaKey: string;
+  title: string;
+}) {
+  const { t } = useLocale();
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let active = true;
+    let objectUrl = "";
+    void client.storage.from("competition-submissions").download(mediaKey).then(({ data, error }) => {
+      if (!active || error || !data) return;
+      objectUrl = URL.createObjectURL(data);
+      setUrl(objectUrl);
+    });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [client, mediaKey]);
+  // Without the image there is no cover; the results below still name the winner.
+  if (!url) return null;
+  return (
+    <figure className="winner-cover relative mb-4 overflow-hidden rounded-xl">
+      {/* eslint-disable-next-line @next/next/no-img-element -- a private blob URL, not an optimizable asset */}
+      <img src={url} alt={t("Winning photo: {title}", { title })} className="h-44 w-full object-cover sm:h-64" />
+      <figcaption className="winner-cover-badge absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-full py-1 pr-3 pl-1 text-sm font-semibold">
+        <Rosette petal="var(--color-golden)" tail="var(--color-rosette)" className="h-8 w-6 shrink-0" />
+        <span className="truncate">{t("Winner:")} {title}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
 function MediaGallery({
   client,
   mediaKeys,
@@ -202,6 +278,7 @@ function MediaGallery({
   onRemove,
   pendingFiles = NO_PENDING_FILES,
   onRemovePending,
+  featured = false,
 }: {
   client: ReturnType<typeof useAuth>["client"];
   mediaKeys: string[];
@@ -211,6 +288,8 @@ function MediaGallery({
   onRemove?: (key: string) => void;
   pendingFiles?: File[];
   onRemovePending?: (index: number) => void;
+  /** For judging: the first photo spans the full width; the rest follow as thumbnails. */
+  featured?: boolean;
 }) {
   const { t } = useLocale();
   const [images, setImages] = useState<Array<{ key: string; url: string }>>([]);
@@ -293,10 +372,52 @@ function MediaGallery({
     ...images.filter(({ key }) => mediaKeys.includes(key)),
     ...pendingImages,
   ];
+  const [lead, ...rest] = featured ? shown : [];
   return (
-    <div ref={gallery} className={mediaKeys.length || pendingFiles.length ? "min-h-24 sm:min-h-28" : ""}>
+    <div ref={gallery} className={featured && mediaKeys.length ? "space-y-2" : mediaKeys.length || pendingFiles.length ? "min-h-24 sm:min-h-28" : ""}>
       {error && mediaKeys.length > 0 && <p role="alert">{t(error)}</p>}
-      {shown.length > 0 && (
+      {featured && mediaKeys.length > 0 && (
+        // The space is held while the photo loads, so the ballot below doesn't jump.
+        <div className="featured-photo aspect-[4/3] w-full overflow-hidden rounded-xl bg-slate-100">
+          {lead && (
+            <button
+              type="button"
+              title={t("Open gallery")}
+              onClick={() => setOpenAt(0)}
+              className="block size-full cursor-zoom-in"
+            >
+              <Image
+                src={lead.url}
+                alt={`${label} 1`}
+                width={1200}
+                height={900}
+                unoptimized
+                className="size-full object-contain"
+              />
+            </button>
+          )}
+        </div>
+      )}
+      {featured && mediaKeys.length > 1 && (
+        // Held before any download finishes: thumbnail, its 1 px border each side, and pb-1.
+        // No scrollbar, which would add its own height once many photos overflow;
+        // the row still scrolls by swipe, wheel and keyboard focus.
+        <ul className="flex min-h-[4.375rem] snap-x gap-2 overflow-x-auto pb-1 [scrollbar-width:none] sm:min-h-[5.375rem] [&::-webkit-scrollbar]:hidden">
+          {rest.map((image, index) => (
+            <li key={image.key} className="shrink-0 snap-start">
+              <button
+                type="button"
+                title={t("Open gallery")}
+                onClick={() => setOpenAt(index + 1)}
+                className="block cursor-zoom-in overflow-hidden rounded-lg border border-slate-200 hover:border-indigo-400"
+              >
+                <Image src={image.url} alt={`${label} ${index + 2}`} width={160} height={160} unoptimized className="h-16 w-16 object-cover sm:h-20 sm:w-20" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!featured && shown.length > 0 && (
         <ul className="flex snap-x gap-2 overflow-x-auto pb-1">
           {shown.map((image, index) => (
             <li key={image.key} className="relative shrink-0 snap-start">
@@ -345,12 +466,89 @@ function MediaGallery({
   );
 }
 
+/**
+ * A deadline as members read it: "Voting closes in 5 days" with the exact
+ * time beside it, or when it closed once it has passed. An admin can close a
+ * phase before its deadline; `closed` then says so without the stale date.
+ * Updates every minute.
+ */
+function Deadline({ at, upcoming, passed, closed, closedEarly }: { at: string; upcoming: string; passed: string; closed: boolean; closedEarly: string }) {
+  const { t, locale, formatDateTime } = useLocale();
+  const now = useNow();
+  const until = Date.parse(at) - now;
+  const exact = formatDateTime(at);
+  if (closed && until > 0) return <p>{t(closedEarly)}</p>;
+  return (
+    <p>
+      <time dateTime={at} title={exact}>
+        {until > 0 ? (
+          <>
+            <span className="font-semibold text-slate-900">{t(upcoming, { when: relativeTime(locale, until) })}</span>
+            <span className="text-slate-500"> · {exact}</span>
+          </>
+        ) : t(passed, { date: exact })}
+      </time>
+    </p>
+  );
+}
+
+type NextStep = { message: string; values?: Record<string, string | number>; href?: string; action?: string };
+
+/**
+ * The one thing this member can do next on a competition, shown under its
+ * title so it needs no scrolling; the deadlines are right above it. Null when
+ * the page below already says it.
+ */
+function memberNextStep({ status, role, submissionOpen, votingOpen, canVote, hasEntry, voted, total }: {
+  status: string;
+  role: CompetitionRoleName | null;
+  submissionOpen: boolean;
+  votingOpen: boolean;
+  canVote: boolean;
+  hasEntry: boolean;
+  voted: number;
+  total: number;
+}): NextStep | null {
+  if (status === "submission") {
+    // Joining stays open for the whole submission phase, even after its deadline.
+    if (!role) return { message: "Choose how you take part to join.", href: "#take-part", action: "Take part" };
+    if (!submissionOpen) return { message: "Entries are closed. Voting starts soon." };
+    if (role === "audience") return { message: "You vote once entries close. Entries stay anonymous while you vote." };
+    if (!hasEntry) return { message: "Your entry is still missing.", href: "#your-entry", action: "Submit your entry" };
+    return { message: "Your entry is in. You can edit it until entries close." };
+  }
+  if (status === "voting" && votingOpen) {
+    if (!role) return { message: "Join as audience to vote on the entries.", href: "#take-part", action: "Take part" };
+    if (!canVote || total === 0) return null;
+    if (voted < total) {
+      return {
+        message: total === 1 ? "{voted} of {total} entry voted." : "{voted} of {total} entries voted.",
+        values: { voted, total },
+        href: "#ballot",
+        action: voted ? "Continue voting" : "Start voting",
+      };
+    }
+    return { message: "You have voted on every entry. You can change scores until voting closes." };
+  }
+  return null;
+}
+
+/** Two ballots for one entry match when every category has the same score; key order is ignored. */
+function sameScores(a: Record<string, string>, b: Record<string, string>) {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => (a[key] ?? "0") === (b[key] ?? "0"));
+}
+
 export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const { t, formatDateTime, locale } = useLocale();
   const { client, session } = useAuth();
   const [competition, setCompetition] = useState<Competition | null>(null);
   const [groupId, setGroupId] = useState<string | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
+  // Kept while the competition reloads, so the page does not switch languages back and forth.
+  const [groupLocale, setGroupLocale] = useState<string | null>(null);
+  useContextLocale(groupLocale);
+  // The real role is kept; member view hides admin tools without reloading.
+  const [groupRole, setGroupRole] = useState<string | null>(null);
+  const isAdmin = useEffectiveGroupRole(groupRole) === "admin";
   const [role, setRole] = useState<CompetitionRoleName | null>(null);
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [blindEntries, setBlindEntries] = useState<BlindEntry[]>([]);
@@ -362,6 +560,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const dismissToast = useCallback(() => setToast(null), []);
   // Slider moves are saved after a short pause; saves for one entry run in order.
   const pendingBallots = useRef(new Map<number, { timer: number; save: () => void }>());
+  // The entry whose first complete ballot, once saved, moves on to the next
+  // unscored entry; and the latest scores, which that move checks again.
+  const advanceFrom = useRef<number | null>(null);
+  const latestScores = useRef<Record<number, Record<string, string>>>({});
+  const mounted = useRef(true);
   const ballotQueue = useRef(new Map<number, Promise<void>>());
   const [publishedResults, setPublishedResults] = useState<PublishedResult[]>([]);
   const [publishedCategoryResults, setPublishedCategoryResults] = useState<PublishedCategoryResult[]>([]);
@@ -370,6 +573,17 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const [title, setTitle] = useState("");
   const [submissionText, setSubmissionText] = useState("");
   const [newFiles, setNewFiles] = useState<File[]>([]);
+  // The saved values the form last started from for this competition, moved
+  // on by this tab's own saves. A realtime reload, such as after an admin edits
+  // the details, keeps fields the member has changed since.
+  const loaded = useRef<{
+    id: string;
+    title: string;
+    text: string;
+    // Ballot drafts are kept only while the same ballot stays open.
+    ballotEntries: string | null;
+    ballots: Record<number, Record<string, string>>;
+  } | null>(null);
   const [removedKeys, setRemovedKeys] = useState<string[]>([]);
   const [cleanupKeys, setCleanupKeys] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -380,20 +594,21 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const captureInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
+    const previous = loaded.current?.id === competitionId ? loaded.current : null;
     setLoading(true);
     setError("");
     setCompetition(null);
-    setIsAdmin(false);
+    setGroupRole(null);
     setSubmission(null);
     setBlindEntries([]);
     setCategories([]);
-    setBallotScores({});
+    if (!previous) setBallotScores({});
     setSavedBallots({});
     setPublishedResults([]);
     setPublishedCategoryResults([]);
     try {
       const result = await client.from("competitions")
-        .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,submission_deadline,voting_deadline,results_publish_at,groups(name),competition_participants(role)")
+        .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name,default_locale),competition_participants(role)")
         .eq("id", competitionId)
         .maybeSingle();
       if (result.error || !result.data) {
@@ -404,6 +619,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         return;
       }
       setGroupId(result.data.group_id);
+      setGroupLocale(groupLocaleOf(result.data));
       setCompetition(result.data);
       setSubmissionOpen(result.data.status === "submission"
         && (!result.data.submission_deadline
@@ -436,15 +652,17 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           : Promise.resolve({ data: [], error: null }),
       ]);
       // Only decides whether to offer the admin page; the server enforces access.
-      setIsAdmin(membership.data?.role === "admin");
+      setGroupRole(membership.data?.role ?? null);
       if (mine.error) {
         setError(localizedFailure("Unable to load your submission: {error}", mine.error));
         return;
       }
       const own = (mine.data || [])[0] as Submission | undefined;
       setSubmission(own || null);
-      setTitle(own?.title || "");
-      setSubmissionText(own?.submission_text || "");
+      const ownTitle = own?.title || "";
+      const ownText = own?.submission_text || "";
+      setTitle((current) => previous && current !== previous.title ? current : ownTitle);
+      setSubmissionText((current) => previous && current !== previous.text ? current : ownText);
       if (blind.error) {
         setError(localizedFailure("Unable to load anonymous entries: {error}", blind.error));
         return;
@@ -479,8 +697,22 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         }),
         {},
       );
-      setBallotScores(saved);
+      // Entry numbers are reassigned when voting restarts, so a draft only
+      // carries over while the ballot stays open on the same entries.
+      const ballotEntries = isBallotOpen
+        ? ((blind.data || []) as BlindEntry[]).map((entry) => entry.entry_number).sort((a, b) => a - b).join(",")
+        : null;
+      const sameBallot = ballotEntries !== null && previous?.ballotEntries === ballotEntries;
+      setBallotScores((current) => {
+        if (!sameBallot) return saved;
+        const merged = { ...saved };
+        for (const [entry, scores] of Object.entries(current)) {
+          if (!sameScores(scores, previous.ballots[Number(entry)] ?? {})) merged[Number(entry)] = scores;
+        }
+        return merged;
+      });
       setSavedBallots(saved);
+      loaded.current = { id: competitionId, title: ownTitle, text: ownText, ballotEntries, ballots: saved };
     } catch {
       setError({ message: "Unable to load competition submissions. Please try again." });
     } finally {
@@ -534,7 +766,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       if (!append) setNewFiles([]);
       return;
     }
-    if (selected.some((file) => !MEDIA_TYPES.has(file.type) || file.size < 1 || file.size > MAX_MEDIA_SIZE)) {
+    if (selected.some((file) => !MEDIA_TYPES.has(mediaType(file)) || file.size < 1 || file.size > MAX_MEDIA_SIZE)) {
       setError(t("Choose JPEG, PNG, WebP, HEIC, or HEIF images no larger than 10 MB each."));
       if (!append) setNewFiles([]);
       return;
@@ -560,6 +792,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     setSaveMessage("");
     let entryId = submission?.id || null;
     const uploaded: string[] = [];
+    // The fields as sent; edits typed during the request stay unsaved.
+    const sent = { title, text: submissionText };
+    const acknowledge = () => {
+      if (loaded.current?.id === competitionId) loaded.current = { ...loaded.current, ...sent };
+    };
     try {
       if (competition.submission_type === "text") {
         const { data: savedEntryId, error: saveTextError } = await client.rpc("save_text_submission", {
@@ -575,6 +812,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           media_keys: [],
           submission_text: submissionText.trim(),
         });
+        acknowledge();
         setSaveMessage(t("Thanks for taking part! Your entry has been saved."));
         return;
       }
@@ -591,14 +829,17 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       entryId = savedEntryId;
 
       for (const file of newFiles) {
-        const extension = MEDIA_TYPES.get(file.type);
+        const type = mediaType(file);
+        const extension = MEDIA_TYPES.get(type);
         if (!extension) throw new Error(t("Choose a supported image type."));
         const key = `${competitionId}/${savedEntryId}/${crypto.randomUUID()}.${extension}`;
         const { error: uploadError } = await client.storage
           .from("competition-submissions")
-          .upload(key, file, {
+          // Storage reads the type from the file itself (sent as a form part),
+          // so a file that came without one gets it set here.
+          .upload(key, file.type === type ? file : new File([file], file.name, { type }), {
             cacheControl: "0",
-            contentType: file.type,
+            contentType: type,
             upsert: false,
           });
         if (uploadError) throw uploadError;
@@ -615,6 +856,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       if (saveError) throw saveError;
 
       setSubmission({ id: savedEntryId, title: title.trim(), media_keys: desiredKeys, submission_text: null });
+      acknowledge();
       setRemovedKeys([]);
       setNewFiles([]);
       if (fileInput.current) fileInput.current.value = "";
@@ -646,6 +888,44 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     else setError("");
   }
 
+  useEffect(() => { latestScores.current = ballotScores; }, [ballotScores]);
+
+  // The sticky voting progress sits just below the site header, whose height
+  // changes with the screen width and while the connection banner shows.
+  const ballotShown = competition?.status === "voting" && votingOpen && !!canVote;
+  useEffect(() => {
+    const header = document.querySelector<HTMLElement>(".site-header");
+    if (!ballotShown || !header) return;
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => root.style.setProperty("--site-header-height", `${header.getBoundingClientRect().height}px`));
+    observer.observe(header);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--site-header-height");
+    };
+  }, [ballotShown]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  /** Moves view and keyboard focus to the first unscored entry after this one. */
+  function advanceAfter(entryNumber: number) {
+    const unscored = (entry: number) => categories.some((category) => (latestScores.current[entry]?.[category.id] || "0") === "0");
+    const from = blindEntries.findIndex((item) => item.entry_number === entryNumber);
+    const next = blindEntries.slice(from + 1).find((entry) => unscored(entry.entry_number));
+    const heading = next && document.getElementById(`entry-${next.entry_number}-heading`);
+    if (!heading) return;
+    // Clear of the sticky header and progress bar at their current heights.
+    const covered = (document.querySelector(".site-header")?.getBoundingClientRect().height ?? 0)
+      + (document.querySelector("[data-testid=ballot-progress]")?.getBoundingClientRect().height ?? 0) + 16;
+    heading.focus({ preventScroll: true });
+    window.scrollTo({
+      top: (heading.closest("li") ?? heading).getBoundingClientRect().top + window.scrollY - covered,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }
+
   // Leaving the page saves any score change still waiting for its pause.
   useEffect(() => {
     const pending = pendingBallots.current;
@@ -662,6 +942,12 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     return ballotScores[entryNumber]?.[category.id] || "0";
   }
 
+  /** The entry's displayed scores are the ones saved on the server. */
+  function isRecorded(entryNumber: number) {
+    return categories.every((category) =>
+      savedBallots[entryNumber]?.[category.id] === ballotScore(entryNumber, category));
+  }
+
   function saveBallot(entryNumber: number, scores: Record<string, string>) {
     const previous = ballotQueue.current.get(entryNumber) ?? Promise.resolve();
     const next = previous.then(async () => {
@@ -676,7 +962,15 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         });
         if (ballotError) throw ballotError;
         setSavedBallots((current) => ({ ...current, [entryNumber]: scores }));
+        if (loaded.current?.id === competitionId) {
+          loaded.current = { ...loaded.current, ballots: { ...loaded.current.ballots, [entryNumber]: scores } };
+        }
         setToast({ id: Date.now(), text: t("Vote recorded · Entry {number}", { number: entryNumber }), tone: "success" });
+        // Only a saved vote moves on, and only while the screen still shows it.
+        if (mounted.current && advanceFrom.current === entryNumber && sameScores(latestScores.current[entryNumber] ?? {}, scores)) {
+          advanceFrom.current = null;
+          advanceAfter(entryNumber);
+        }
       } catch {
         setToast({ id: Date.now(), text: t("Couldn't save your vote for Entry {number}. Select a score to try again.", { number: entryNumber }), tone: "error" });
       }
@@ -690,7 +984,13 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       ...Object.fromEntries(categories.map((category) => [category.id, ballotScore(entryNumber, category)])),
       [categoryId]: value,
     };
+    const wasIncomplete = categories.some((category) => ballotScore(entryNumber, category) === "0");
     setBallotScores((current) => ({ ...current, [entryNumber]: scores }));
+    // Completing an entry's ballot moves on to the next unscored entry once
+    // the vote is saved. Editing another entry or emptying this one cancels it.
+    const complete = !Object.values(scores).some((score) => Number(score) < 1);
+    if (wasIncomplete && complete) advanceFrom.current = entryNumber;
+    else if (advanceFrom.current !== entryNumber || !complete) advanceFrom.current = null;
     const pending = pendingBallots.current;
     window.clearTimeout(pending.get(entryNumber)?.timer);
     pending.delete(entryNumber);
@@ -707,9 +1007,33 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     .filter((result) => !result.is_disqualified && result.rank >= 1 && result.rank <= 3)
     .sort((a, b) => a.rank - b.rank)
     .slice(0, 3);
+  // The member's own best placed entry, as the first thing in the results.
+  const ranked = publishedResults.filter((result) => !result.is_disqualified);
+  const mine = ranked.filter((result) => result.creator_id === session.user.id).sort((a, b) => a.rank - b.rank)[0];
+  const myPlace = mine ? { rank: mine.rank, title: mine.title, ...placeMessage(mine.rank, locale) } : null;
+  // The cover shows the first winner that has a photo; text entries have none.
+  const winnerCover = podium.find((result) => result.rank === 1 && (result.media_keys?.length ?? 0) > 0);
 
-  if (loading) return <p role="status">{t("Loading competition…")}</p>;
-  if (!competition) return <p role="alert"><ErrorText error={error || { message: "Competition is unavailable." }} /></p>;
+  const pageHeading = <h1 className="text-3xl font-bold">{t("Competition")}</h1>;
+  if (loading) return <>{pageHeading}<p role="status">{t("Loading competition…")}</p></>;
+  if (!competition) return <>{pageHeading}<p role="alert"><ErrorText error={error || { message: "Competition is unavailable." }} /></p></>;
+
+  // Entries this member can vote on, and how many already hold a recorded vote.
+  // A vote counts once a complete ballot is saved, even while it is being revised.
+  const votedCount = blindEntries.filter((entry) => {
+    const saved = savedBallots[entry.entry_number];
+    return !!saved && categories.every((category) => Number(saved[category.id] ?? 0) >= 1);
+  }).length;
+  const step = memberNextStep({
+    status: competition.status,
+    role,
+    submissionOpen,
+    votingOpen,
+    canVote: !!canVote,
+    hasEntry: !!submission,
+    voted: votedCount,
+    total: blindEntries.length,
+  });
 
   return (
     <div className="space-y-6">
@@ -717,6 +1041,8 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         index === all.length - 1 ? { label: crumb.label } : crumb)} />
       <Card
         title={competition.name}
+        headingLevel={1}
+        banner={<TopicBanner topic={competition.topic} />}
         action={
           <div className="flex shrink-0 items-center gap-1">
             <p><span className="sr-only">{t("Status:")} </span><StatusBadge status={competition.status} /></p>
@@ -724,20 +1050,36 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           </div>
         }
       >
-        {(competition.submission_deadline || competition.voting_deadline || competition.description || competition.rules || categories.length > 0) && (
-          <>
-            {(competition.submission_deadline || competition.voting_deadline) && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-                {competition.submission_deadline && <p>{t("Submissions close {date}", { date: formatDateTime(competition.submission_deadline) })}</p>}
-                {competition.voting_deadline && <p>{t("Voting closes {date}", { date: formatDateTime(competition.voting_deadline) })}</p>}
-              </div>
-            )}
-            <CompetitionDetails competition={competition} categories={categories} />
-          </>
+        {(competition.submission_deadline || competition.voting_deadline) && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+            {competition.submission_deadline && <Deadline at={competition.submission_deadline} upcoming="Submissions close {when}" passed="Submissions closed {date}" closedEarly="Submissions closed" closed={!["draft", "submission"].includes(competition.status)} />}
+            {competition.voting_deadline && <Deadline at={competition.voting_deadline} upcoming="Voting closes {when}" passed="Voting closed {date}" closedEarly="Voting closed" closed={["review_pending", "results_published"].includes(competition.status)} />}
+          </div>
+        )}
+        {/* The task comes before the description and rules, however long they are. */}
+        {step && (
+          <div className="next-step" data-testid="next-step">
+            <p>{t(step.message, step.values)}</p>
+            {step.href && step.action && <ButtonLink href={step.href} className="min-h-11 py-2">{t(step.action)}</ButtonLink>}
+          </div>
+        )}
+        {(competition.description || competition.rules || categories.length > 0) && (
+          <CompetitionDetails competition={competition} categories={categories} folded={!["draft", "submission"].includes(competition.status)} />
+        )}
+        {role && ["draft", "submission", "voting"].includes(competition.status) && (
+          <CompetitionRole
+            inline
+            competitionId={competitionId}
+            status={competition.status}
+            role={role}
+            hasEntry={!!submission}
+            allowParticipantVoting={competition.allow_participant_voting}
+            onChanged={() => void load()}
+          />
         )}
       </Card>
 
-      {["draft", "submission", "voting"].includes(competition.status) && (
+      {!role && ["draft", "submission", "voting"].includes(competition.status) && (
         <CompetitionRole
           competitionId={competitionId}
           status={competition.status}
@@ -749,7 +1091,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       )}
 
       {editable && (
-        <Card title={t(submission ? "Edit your submission" : "Submit an entry")}>
+        <Card id="your-entry" title={t(submission ? "Edit your submission" : "Submit an entry")}>
           <form onSubmit={save} className="space-y-4" aria-busy={saving}>
             <label className="block">{t("Entry title")}
               <input
@@ -800,10 +1142,14 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                   <IconButton icon="addImage" aria-label={t("Add images")} onClick={() => fileInput.current?.click()} />
                   <p className="ml-2 text-xs text-slate-500">{t("JPEG, PNG, WebP, HEIC, or HEIF · up to {count} images, 10 MB each", { count: maxSubmissionImages })}</p>
                 </div>
+                {/* image/* rather than a list of types: Android only opens its
+                    photo picker (the gallery) for image/*. With a list it shows
+                    a generic chooser of camera, camcorder and files instead.
+                    The types are checked on selection. */}
                 <input
                   ref={fileInput}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                  accept="image/*"
                   multiple
                   aria-label={t("Add images")}
                   onChange={(event) => {
@@ -815,7 +1161,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                 <input
                   ref={captureInput}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                  accept="image/*"
                   capture="environment"
                   aria-label={t("Take a photo")}
                   onChange={(event) => {
@@ -824,7 +1170,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                   }}
                   className="hidden"
                 />
-                {newFiles.length > 0 && <p>{t("{count} new image(s) selected.", { count: newFiles.length })}</p>}
+                {newFiles.length > 0 && <p>{t(newFiles.length === 1 ? "1 new image selected." : "{count} new images selected.", { count: newFiles.length })}</p>}
                 {removedKeys.length > 0 && <p role="status">{t("Save submission to delete the removed images.")}</p>}
               </>
             )}
@@ -847,10 +1193,23 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         </Card>
       )}
       {competition.status === "voting" && votingOpen && canVote && (
-        <Card title={t("Anonymous entries")}>
-          <p className="mb-4 text-sm text-slate-600">
+        <Card id="ballot" title={t("Anonymous entries")}>
+          <p className="text-sm text-slate-600">
             {t("Changes save automatically once every category of this entry is scored.")}
           </p>
+          {blindEntries.length > 0 && (
+            <div className="ballot-progress" data-testid="ballot-progress">
+              <p className="mb-1 text-sm font-semibold text-slate-900">
+                {t(blindEntries.length === 1 ? "{voted} of {total} entry voted" : "{voted} of {total} entries voted", { voted: votedCount, total: blindEntries.length })}
+              </p>
+              <progress
+                aria-label={t(blindEntries.length === 1 ? "{voted} of {total} entry voted" : "{voted} of {total} entries voted", { voted: votedCount, total: blindEntries.length })}
+                max={blindEntries.length}
+                value={votedCount}
+                className="block w-full [--progress-fill:var(--color-emerald-600)]"
+              />
+            </div>
+          )}
           {submission && (
             <section aria-labelledby="own-entry-heading" className="mb-6 space-y-2">
               <h2 id="own-entry-heading" className="font-semibold">{t("Your entry")}</h2>
@@ -869,38 +1228,35 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           {blindEntries.length ? (
             <ol className="space-y-6">
               {blindEntries.map((entry) => {
-                const recorded = categories.every((category) =>
-                  savedBallots[entry.entry_number]?.[category.id] === ballotScore(entry.entry_number, category));
+                const recorded = isRecorded(entry.entry_number);
                 const incomplete = categories.some((category) => ballotScore(entry.entry_number, category) === "0");
                 const helpId = `ballot-help-${entry.entry_number}`;
                 return (
-                  <li key={entry.entry_number} className="space-y-3">
-                    <h2 className="flex flex-wrap items-center gap-2 font-semibold">
-                      {t("Entry {number}", { number: entry.entry_number })}
-                      {recorded && (
-                        <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">{t("Voted")}</span>
-                      )}
-                    </h2>
+                  <li key={entry.entry_number} id={`entry-${entry.entry_number}`} className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 id={`entry-${entry.entry_number}-heading`} tabIndex={-1} className="font-semibold">{t("Entry {number}", { number: entry.entry_number })}</h2>
+                      {/* One short state per entry; the ballot's instructions are above. */}
+                      <span id={helpId} className={`rounded-full px-2 py-0.5 text-xs font-semibold ${recorded
+                        ? "bg-emerald-100 text-emerald-800"
+                        : incomplete ? "bg-slate-100 text-slate-700" : "bg-amber-100 text-amber-800"}`}>
+                        {t(recorded ? "Voted" : incomplete ? "Not voted yet" : "Not saved yet")}
+                      </span>
+                    </div>
                     {competition.submission_type === "text" ? (
                       <SubmissionText text={entry.submission_text} />
                     ) : (
                       <MediaGallery
                         client={client}
+                        featured
                         mediaKeys={entry.media_keys}
                         label={t("Anonymous entry {number} image", { number: entry.entry_number })}
                       />
                     )}
-                    <p id={helpId} className="text-sm text-slate-600">
-                      {t(incomplete
-                        ? "Not recorded. Select a score for every category to vote."
-                        : recorded ? "Your displayed scores are recorded."
-                          : "Changes not saved yet.")}
-                    </p>
                     <div className="space-y-4">
                       {categories.map((category) => {
                         const id = `ballot-${entry.entry_number}-${category.id}`;
                         const score = Number(ballotScore(entry.entry_number, category));
-                        const points = score === 0 ? t("Not scored") : t("{score} of {max} points", { score, max: category.max_score });
+                        const points = score === 0 ? t("Not scored") : t(category.max_score === 1 ? "{score} of {max} point" : "{score} of {max} points", { score, max: category.max_score });
                         const min = savedBallots[entry.entry_number] ? 1 : 0;
                         const ticks = Array.from({ length: 5 }, (_, index) =>
                           1 + Math.round((category.max_score - 1) * index / 4));
@@ -918,7 +1274,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                                   <button
                                     key={value}
                                     type="button"
-                                    aria-label={t("{score} of {max} points", { score: value, max: category.max_score })}
+                                    aria-label={t(category.max_score === 1 ? "{score} of {max} point" : "{score} of {max} points", { score: value, max: category.max_score })}
                                     aria-pressed={score === value}
                                     onClick={() => changeScore(entry.entry_number, category.id, String(value))}
                                     className={`min-h-11 rounded-lg border font-semibold tabular-nums ${score === value
@@ -976,7 +1332,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                 );
               })}
             </ol>
-          ) : <p>{t("No entries are available for blind voting.")}</p>}
+          ) : (
+            <EmptyState icon="frame" tint="photography"><p>{t("No entries are available for blind voting.")}</p></EmptyState>
+          )}
           <Toast toast={toast} onDismiss={dismissToast} />
         </Card>
       )}
@@ -995,6 +1353,18 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       )}
       {competition.status === "results_published" && (
         <Card title={t("Published results")}>
+          {myPlace && (
+            <p className="flex items-center gap-3 rounded-xl bg-amber-50 p-3 font-semibold text-slate-900" data-testid="my-result">
+              {myPlace.rank <= 3 && <span aria-hidden="true"><PlaceRosette place={myPlace.rank as PodiumPlace} className="h-10 w-8" /></span>}
+              <span>
+                {t(myPlace.message, myPlace.values)}
+                <span className="block text-sm font-normal text-slate-600">{myPlace.title}</span>
+              </span>
+            </p>
+          )}
+          {winnerCover?.media_keys?.[0] && (
+            <WinnerCover client={client} mediaKey={winnerCover.media_keys[0]} title={winnerCover.title} />
+          )}
           {podium.length > 0 && (
             <section className="mb-6">
               <h2 className="sr-only">{t("Top 3 winners")}</h2>
@@ -1003,8 +1373,8 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                 place: result.rank as PodiumPlace,
                 name: result.title,
                 detail: <>
-                  <span className="block">{result.creator_name || t("Participant")}</span>
-                  {result.score !== null && <span className="block">{formatPoints(result.score, locale)} {t("points")}</span>}
+                  <span className="block">{accountLabel(result.creator_name) || t("Participant")}</span>
+                  {result.score !== null && <span className="block">{formatPoints(result.score, locale)} {t(result.score === 1 ? "point" : "points")}</span>}
                 </>,
               }))} />
             </section>
@@ -1013,18 +1383,22 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
             <ol className="space-y-3">
               {publishedResults.map((result) => (
                 <li key={`${result.rank}:${result.creator_id}`} className={`space-y-2 rounded-xl border border-slate-200 p-4 ${result.rank === 1 && !result.is_disqualified ? "winner-result" : ""}`}>
-                  {result.rank === 1 && !result.is_disqualified && (
-                    <span className="winner-badge"><Icon name="trophy" className="size-4" />{t("Winner:")}</span>
-                  )}
-                  <h2 className="font-semibold">{t("Rank {rank}: {title}", { rank: result.rank, title: result.title })}</h2>
-                  <p>{t("Submitted by {name}", { name: result.creator_name || t("Participant") })}</p>
+                  <div className="flex items-start gap-3">
+                    {!result.is_disqualified && result.rank >= 1 && result.rank <= 3 && (
+                      <PlaceRosette place={result.rank as PodiumPlace} className="h-12 w-10" />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <h2 className="font-semibold">{t("Rank {rank}: {title}", { rank: result.rank, title: result.title })}</h2>
+                      <p>{t("Submitted by {name}", { name: accountLabel(result.creator_name) || t("Participant") })}</p>
+                    </div>
+                  </div>
                   {result.media_keys && result.media_keys.length > 0 && (
                     <MediaGallery client={client} mediaKeys={result.media_keys} label={`${result.title} image`} />
                   )}
                   <SubmissionText text={result.submission_text} />
                   {result.is_disqualified
                     ? <p>{t("Disqualified")}</p>
-                    : <p>{result.score === null ? "—" : `${formatPoints(result.score, locale)} ${t("points")}`} · {t("{count} complete ballots", { count: result.vote_count })}</p>}
+                    : <p><span className="result-score text-slate-900">{result.score === null ? "—" : `${formatPoints(result.score, locale)} ${t(result.score === 1 ? "point" : "points")}`}</span> · {t(result.vote_count === 1 ? "1 complete ballot" : "{count} complete ballots", { count: result.vote_count })}</p>}
                 </li>
               ))}
             </ol>
@@ -1041,8 +1415,8 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                   <ol className="list-inside list-decimal">
                     {publishedCategoryResults.filter((result) => result.category_id === categoryId).map((result, index) => (
                       <li key={`${categoryId}:${index}`} className={result.rank === 1 ? "category-winner font-semibold text-amber-800" : ""}>
-                        {result.rank === 1 ? `${t("Winner:")} ` : ""}{result.title} ({result.creator_name})
-                        {" — "}{formatPoints(result.score, locale)} {t("points")}
+                        {result.rank === 1 ? `${t("Winner:")} ` : ""}{result.title} ({accountLabel(result.creator_name)})
+                        {" — "}{formatPoints(result.score, locale)} {t(result.score === 1 ? "point" : "points")}
                       </li>
                     ))}
                   </ol>
@@ -1065,8 +1439,12 @@ export function AdminSubmissions({ competitionId }: { competitionId: string }) {
 
 function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const { t, formatDateTime, locale } = useLocale();
+  const memberView = useMemberView();
   const { client, session } = useAuth();
   const [groupId, setGroupId] = useState<string | null>(null);
+  // Kept while the competition reloads, so the page does not switch languages back and forth.
+  const [groupLocale, setGroupLocale] = useState<string | null>(null);
+  useContextLocale(groupLocale);
   const [attempt, setAttempt] = useState(0);
   const [entries, setEntries] = useState<AdminEntry[]>([]);
   const [attendees, setAttendees] = useState<CompetitionAttendee[]>([]);
@@ -1094,7 +1472,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const [notificationsPending, setNotificationsPending] = useState(false);
   const [pushPending, setPushPending] = useState(false);
   const [sendingPush, setSendingPush] = useState(false);
-  const [detailsDraft, setDetailsDraft] = useState<{ name: string; description: string; rules: string; maxSubmissionImages: number } | null>(null);
+  const [detailsDraft, setDetailsDraft] = useState<{ name: string; description: string; rules: string; maxSubmissionImages: number; topic: Topic; openedTopic: Topic } | null>(null);
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<LocalizedError | null>(null);
   const [detailsMessage, setDetailsMessage] = useState("");
@@ -1118,7 +1496,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         const [submissionResult, competitionResult, attendeeResult, participationResult, roleResult, notificationResult, pushResult, categoryResult] = await Promise.all([
           client.rpc("get_admin_submissions", { p_competition_id: competitionId }),
           client.from("competitions")
-            .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,submission_deadline,voting_deadline,results_publish_at,groups(name)")
+            .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name,default_locale)")
             .eq("id", competitionId).maybeSingle(),
           client.rpc("get_admin_competition_attendees", { p_competition_id: competitionId }),
           client.rpc("get_admin_competition_participation_progress", { p_competition_id: competitionId }),
@@ -1156,6 +1534,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
           return;
         }
         setGroupId(competitionResult.data.group_id);
+        setGroupLocale(groupLocaleOf(competitionResult.data));
         setAttendees((attendeeResult.data || []) as CompetitionAttendee[]);
         setParticipationProgress(((participationResult.data || []) as ParticipationProgress[])[0] ?? {
           joined_count: 0,
@@ -1213,6 +1592,8 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         p_description: detailsDraft.description.trim() || null,
         p_rules: detailsDraft.rules.trim() || null,
         p_max_submission_images: detailsDraft.maxSubmissionImages,
+        // Null keeps the stored theme, so an unchanged pick cannot undo another admin's change.
+        p_topic: detailsDraft.topic === detailsDraft.openedTopic ? null : detailsDraft.topic,
       });
       if (saveError) throw saveError;
       setDetailsDraft(null);
@@ -1452,7 +1833,8 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   }
 
   if (loading) return <p role="status">{t("Loading admin submissions…")}</p>;
-  if (forbidden) {
+  // In member view a group admin sees what members see here.
+  if (forbidden || memberView) {
     return (
       <Card title={t("Admin access required")}>
         <p>{t("Only group administrators can manage this competition.")}</p>
@@ -1499,16 +1881,18 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
           {transitionError && <p role="alert"><ErrorText error={transitionError} /></p>}
           {competitionStatus === "draft" && (
             <>
-              <label className="my-3 flex min-h-11 items-center gap-3">
-                <input
-                  type="checkbox"
-                  checked={notifyMembers}
-                  disabled={transitioning || session.access_token.startsWith("demo-")}
-                  onChange={(event) => setNotifyMembers(event.target.checked)}
-                  className="h-11 w-11 shrink-0 accent-indigo-600"
-                />
-                {t("Email existing group members when submissions open")}
-              </label>
+              {!session.access_token.startsWith("demo-") && (
+                <label className="my-3 flex min-h-11 items-center gap-3">
+                  <input
+                    type="checkbox"
+                    checked={notifyMembers}
+                    disabled={transitioning}
+                    onChange={(event) => setNotifyMembers(event.target.checked)}
+                    className="h-11 w-11 shrink-0 accent-indigo-600"
+                  />
+                  {t("Email existing group members when submissions open")}
+                </label>
+              )}
               <p className="mb-3 text-sm text-slate-600">
                 {t(session.access_token.startsWith("demo-")
                   ? "Email notifications are unavailable in the demo."
@@ -1556,7 +1940,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
               />
             ) : !detailsDraft && (
               <IconButton icon="edit" aria-label={t("Edit competition details")} onClick={() => {
-                setDetailsDraft({ name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES });
+                setDetailsDraft({ name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES, topic: topicOf(competition.topic), openedTopic: topicOf(competition.topic) });
                 setDetailsError(null);
                 setDetailsMessage("");
               }} />
@@ -1568,6 +1952,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                   <label className="block">{t("Competition name")}
                     <input required maxLength={100} value={detailsDraft.name} onChange={(event) => setDetailsDraft({ ...detailsDraft, name: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
                   </label>
+                  <ThemeSelect value={detailsDraft.topic} onChange={(topic) => setDetailsDraft({ ...detailsDraft, topic })} />
                   <label className="block">{t("Description (optional)")}
                     <textarea maxLength={10000} rows={3} value={detailsDraft.description} onChange={(event) => setDetailsDraft({ ...detailsDraft, description: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
                   </label>
@@ -1615,13 +2000,13 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         <div className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
           <div>
             <p className="text-sm font-medium">
-              {t("Submission completion: {complete} of {expected} participants", {
+              {t(participationProgress?.participant_count === 1 ? "Submission completion: {complete} of {expected} participant" : "Submission completion: {complete} of {expected} participants", {
                 complete: participationProgress?.submitted_count ?? 0,
                 expected: participationProgress?.participant_count ?? 0,
               })}
             </p>
             <progress
-              aria-label={t("Submission completion: {complete} of {expected} participants", {
+              aria-label={t(participationProgress?.participant_count === 1 ? "Submission completion: {complete} of {expected} participant" : "Submission completion: {complete} of {expected} participants", {
                 complete: participationProgress?.submitted_count ?? 0,
                 expected: participationProgress?.participant_count ?? 0,
               })}
@@ -1632,13 +2017,13 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
           </div>
           <div>
             <p className="text-sm font-medium">
-              {t("Complete ballots: {complete} of {eligible} eligible voters", {
+              {t(participationProgress?.eligible_voter_count === 1 ? "Complete ballots: {complete} of {eligible} eligible voter" : "Complete ballots: {complete} of {eligible} eligible voters", {
                 complete: participationProgress?.complete_ballot_count ?? 0,
                 eligible: participationProgress?.eligible_voter_count ?? 0,
               })}
             </p>
             <progress
-              aria-label={t("Complete ballots: {complete} of {eligible} eligible voters", {
+              aria-label={t(participationProgress?.eligible_voter_count === 1 ? "Complete ballots: {complete} of {eligible} eligible voter" : "Complete ballots: {complete} of {eligible} eligible voters", {
                 complete: participationProgress?.complete_ballot_count ?? 0,
                 eligible: participationProgress?.eligible_voter_count ?? 0,
               })}
@@ -1693,8 +2078,8 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                 </h3>
                 <p className="break-words text-sm text-slate-600">{t("Submitted by {name}", { name: attendeeName(entry.creator_id) })}</p>
                 {!entry.is_disqualified && (
-                  <p>{entry.score === null ? t("No complete ballots") : `${formatPoints(entry.score, locale)} ${t("points")}`}
-                    {" · "}{t("{count} complete ballots", { count: entry.vote_count })}</p>
+                  <p>{entry.score === null ? t("No complete ballots") : `${formatPoints(entry.score, locale)} ${t(entry.score === 1 ? "point" : "points")}`}
+                    {" · "}{t(entry.vote_count === 1 ? "1 complete ballot" : "{count} complete ballots", { count: entry.vote_count })}</p>
                 )}
                 {entry.is_disqualified && (
                   <p>
@@ -1769,7 +2154,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
               <h3 className="text-lg font-semibold">{t("Preliminary category winners")}</h3>
               {reviewCategories.filter((category) => category.rank === 1).map((winner) => (
                 <p key={`${winner.category_id}:${winner.entry_id}`}>
-                  {winner.category_name}: {winner.title} ({attendeeName(winner.creator_id)}) — {formatPoints(winner.score, locale)} {t("points")}
+                  {winner.category_name}: {winner.title} ({attendeeName(winner.creator_id)}) — {formatPoints(winner.score, locale)} {t(winner.score === 1 ? "point" : "points")}
                 </p>
               ))}
             </section>

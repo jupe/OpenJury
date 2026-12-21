@@ -5,22 +5,44 @@ import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, ty
 export type Locale = "en" | "fi";
 
 const STORAGE_KEY = "openjury:locale";
+/** The language for anyone who has not chosen one, where no group decides it. */
+export const DEFAULT_LOCALE: Locale = "fi";
 const localeListeners = new Set<() => void>();
-let currentLocale: Locale | null = null;
+
+const isLocale = (value: unknown): value is Locale => value === "en" || value === "fi";
+
+/*
+ * Two kinds of language:
+ * - the explicit choice the person saved with the language switch, which always wins;
+ * - the default when there is none: the context's language (a group's pages use
+ *   the group's language), else DEFAULT_LOCALE.
+ */
+// The explicit choice, kept in memory when browser storage is unavailable.
+// Undefined until read from storage; null when there is no explicit choice.
+let explicitLocale: Locale | null | undefined;
+// Languages pages provide for their context, latest last.
+const contextLocales: { locale: Locale }[] = [];
+
+function readExplicitLocale(): Locale | null {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    return isLocale(saved) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function notifyLocale() {
+  localeListeners.forEach((listener) => listener());
+}
 
 function getLocaleSnapshot(): Locale {
-  if (currentLocale !== null) return currentLocale;
-  try {
-    const savedLocale = window.localStorage.getItem(STORAGE_KEY);
-    if (savedLocale === "en" || savedLocale === "fi") return savedLocale;
-  } catch {
-    return "en";
-  }
-  return "en";
+  if (explicitLocale === undefined) explicitLocale = readExplicitLocale();
+  return explicitLocale ?? contextLocales.at(-1)?.locale ?? DEFAULT_LOCALE;
 }
 
 function getServerLocaleSnapshot(): Locale {
-  return "en";
+  return DEFAULT_LOCALE;
 }
 
 function subscribeToLocale(listener: () => void) {
@@ -28,8 +50,8 @@ function subscribeToLocale(listener: () => void) {
   const handleStorage = (event: StorageEvent) => {
     if (event.key !== STORAGE_KEY && event.key !== null) return;
     try {
-      const savedLocale = window.localStorage.getItem(STORAGE_KEY);
-      currentLocale = savedLocale === "en" || savedLocale === "fi" ? savedLocale : "en";
+      const saved = window.localStorage.getItem(STORAGE_KEY);
+      explicitLocale = isLocale(saved) ? saved : null;
     } catch {
       // Keep the in-memory language when browser storage is unavailable.
     }
@@ -43,17 +65,169 @@ function subscribeToLocale(listener: () => void) {
   };
 }
 
+/** Saves an explicit choice, which then wins over every default. */
 function updateLocale(locale: Locale) {
-  currentLocale = locale;
+  explicitLocale = locale;
   try {
     window.localStorage.setItem(STORAGE_KEY, locale);
   } catch {
     // Language preference remains available for this session.
   }
-  localeListeners.forEach((listener) => listener());
+  notifyLocale();
+}
+
+/**
+ * Sets the language of the page's context, such as a group's language on its
+ * pages, while the calling component is mounted. It applies only to people
+ * without an explicit choice. Pass null while it is unknown, e.g. loading.
+ */
+export function useContextLocale(locale: string | null | undefined) {
+  const contextLocale = isLocale(locale) ? locale : null;
+  useEffect(() => {
+    if (!contextLocale) return;
+    const entry = { locale: contextLocale };
+    contextLocales.push(entry);
+    notifyLocale();
+    return () => {
+      const index = contextLocales.indexOf(entry);
+      if (index >= 0) contextLocales.splice(index, 1);
+      notifyLocale();
+    };
+  }, [contextLocale]);
 }
 
 const finnish: Record<string, string> = {
+  "No answer to the notification request. Please try again.": "Ilmoituslupaan ei saatu vastausta. Yritä uudelleen.",
+  "This device could not register for notifications. Check that OpenJury may send notifications in Settings → Notifications, then try again.": "Laite ei voinut rekisteröityä ilmoituksiin. Tarkista kohdasta Asetukset → Ilmoitukset, että OpenJury saa lähettää ilmoituksia, ja yritä uudelleen.",
+  "Notifications are blocked for OpenJury. Allow them in Settings → Notifications → OpenJury, then try again.": "Ilmoitukset on estetty OpenJurylta. Salli ne kohdasta Asetukset → Ilmoitukset → OpenJury ja yritä uudelleen.",
+  "No answer to the notification request. If the address bar shows a bell, tap it and allow notifications, then try again.": "Ilmoituslupaan ei saatu vastausta. Jos osoiterivillä näkyy kello, napauta sitä ja salli ilmoitukset. Yritä sitten uudelleen.",
+  "This device could not register for notifications. Check that the browser may send notifications in the phone's settings, then try again.": "Laite ei voinut rekisteröityä ilmoituksiin. Tarkista puhelimen asetuksista, että selain saa lähettää ilmoituksia, ja yritä uudelleen.",
+  "Notifications are blocked for OpenJury. Allow them in the browser's site settings (lock icon in the address bar → Permissions → Notifications), then try again.": "Ilmoitukset on estetty OpenJurylta. Salli ne selaimen sivustoasetuksista (osoiterivin lukkokuvake → Luvat → Ilmoitukset) ja yritä uudelleen.",
+  "Last used": "Viimeksi käytetty",
+  "waiting for them to accept": "odottaa hyväksyntää",
+  "Joined ({count})": "Liittyneet ({count})",
+  "Wants to join ({count})": "Haluavat liittyä ({count})",
+  "Invited ({count})": "Kutsutut ({count})",
+  "Join {group} on OpenJury:": "Liity ryhmään {group} OpenJuryssa:",
+  "Search groups": "Hae ryhmiä",
+  "No groups match your search.": "Haullasi ei löytynyt ryhmiä.",
+  "Add an existing account": "Lisää olemassa oleva tili",
+  "Username or email": "Käyttäjätunnus tai sähköposti",
+  "@username or email": "@käyttäjätunnus tai sähköposti",
+  "Find": "Hae",
+  "Platform admin: enter an exact username or email. They join right away, without an invitation.": "Alustan ylläpitäjä: kirjoita tarkka käyttäjätunnus tai sähköposti. Hän liittyy heti ilman kutsua.",
+  "No account matches exactly.": "Täsmälleen vastaavaa tiliä ei löytynyt.",
+  "Already a member": "Jo jäsen",
+  "Add {name} to the group": "Lisää {name} ryhmään",
+  "{name} was added to the group.": "{name} lisättiin ryhmään.",
+  "Unable to find the account: {error}": "Tilin hakeminen epäonnistui: {error}",
+  "Use OpenJury as an app": "Käytä OpenJurya sovelluksena",
+  "Dismiss tip": "Sulje vinkki",
+  "Your account is ready. Add OpenJury to your Home Screen to open it like an app.": "Tilisi on valmis. Lisää OpenJury aloitusnäyttöön, niin voit avata sen kuin sovelluksen.",
+  "The app keeps its own sign-in: open it and choose Sign in with username, then use @{username} and your password.": "Sovelluksella on oma kirjautumisensa: avaa se ja valitse Kirjaudu käyttäjätunnuksella, ja käytä tunnusta @{username} ja salasanaasi.",
+  "Add an email": "Lisää sähköpostiosoite",
+  "Optional. Lets you get email notifications and sign in with an email link. You keep signing in with your username too.": "Valinnainen. Saat sähköposti-ilmoituksia ja voit kirjautua sähköpostilinkillä. Voit edelleen kirjautua myös käyttäjätunnuksellasi.",
+  "We sent a code to {email}.": "Lähetimme koodin osoitteeseen {email}.",
+  "Confirmation code": "Vahvistuskoodi",
+  "Confirm email": "Vahvista sähköposti",
+  "Use another email": "Käytä toista osoitetta",
+  "Send code": "Lähetä koodi",
+  "Not added": "Ei lisätty",
+  "Adding an email is not configured": "Sähköpostin lisäämistä ei ole määritetty",
+  "This email address is already used by another account.": "Tämä sähköpostiosoite on jo toisen tilin käytössä.",
+  "Only username accounts add an email here.": "Vain käyttäjätunnustilit lisäävät sähköpostin täällä.",
+  "Unable to send the code. Please try again.": "Koodin lähettäminen epäonnistui. Yritä uudelleen.",
+  "The code is not correct.": "Koodi ei ole oikein.",
+  "The code has expired. Request a new one.": "Koodi on vanhentunut. Pyydä uusi.",
+  "Unable to add the email. Please try again.": "Sähköpostin lisääminen epäonnistui. Yritä uudelleen.",
+  "Username sign-in is not configured": "Käyttäjätunnuksella kirjautumista ei ole määritetty",
+  "Choose a new password": "Valitse uusi salasana",
+  "A platform admin set a temporary password for your account. Choose your own password to continue.": "Alustan ylläpitäjä asetti tilillesi väliaikaisen salasanan. Valitse oma salasanasi jatkaaksesi.",
+  "Save new password": "Tallenna uusi salasana",
+  "Your password was changed. Sign in again with the new password.": "Salasanasi vaihdettiin. Kirjaudu uudelleen uudella salasanalla.",
+  "Password change is not configured": "Salasanan vaihtoa ei ole määritetty",
+  "No password change is required.": "Salasanaa ei tarvitse vaihtaa.",
+  "Password set. Give it to them privately. They must choose a new password when they sign in.": "Salasana asetettu. Kerro se hänelle yksityisesti. Hänen on valittava uusi salasana kirjautuessaan.",
+  "Your request to join is waiting for a group admin's approval. The group appears in your groups once it is approved.": "Liittymispyyntösi odottaa ryhmän ylläpitäjän hyväksyntää. Ryhmä näkyy ryhmissäsi, kun pyyntö on hyväksytty.",
+  "A group admin approves new members before they join.": "Ryhmän ylläpitäjä hyväksyy uudet jäsenet ennen liittymistä.",
+  "Request to join": "Pyydä liittymistä",
+  "Waiting for approval": "Odottaa hyväksyntää",
+  "Requested {date}": "Pyydetty {date}",
+  "Withdraw request to join {group}": "Peru pyyntö liittyä ryhmään {group}",
+  "Unable to withdraw the request: {error}": "Pyynnön peruminen epäonnistui: {error}",
+  "Joined via a link created {date}, no longer active": "Liittyi linkillä, joka luotiin {date} ja ei ole enää voimassa",
+  "Joined via a link created {date}": "Liittyi linkillä, joka luotiin {date}",
+  "Wants to join": "Haluaa liittyä",
+  "via a link created {date}": "linkillä, joka luotiin {date}",
+  "Approve {name}": "Hyväksy {name}",
+  "Decline {name}": "Hylkää {name}",
+  "approve request": "hyväksy pyyntö",
+  "decline request": "hylkää pyyntö",
+  "Join limit": "Liittymisraja",
+  "No limit": "Ei rajaa",
+  "Who joins": "Kuka voi liittyä",
+  "Anyone with the link": "Kuka tahansa, jolla on linkki",
+  "After admin approval": "Ylläpitäjän hyväksynnän jälkeen",
+  "{used} of {max} used": "{used}/{max} käytetty",
+  "Used 1 time": "Käytetty 1 kerran",
+  "Used {count} times": "Käytetty {count} kertaa",
+  "Admin approval required": "Vaatii ylläpitäjän hyväksynnän",
+  "This invite link has reached its join limit": "Kutsulinkin liittymisraja on täynnä",
+  "This join request is no longer waiting": "Tämä liittymispyyntö ei ole enää odottamassa",
+  "Choose a join limit from 1 to 10000": "Valitse liittymisraja väliltä 1–10000",
+  "Invitations": "Kutsut",
+  "{name} invited you to {group}.": "{name} kutsui sinut ryhmään {group}.",
+  "You were invited to {group}.": "Sinut kutsuttiin ryhmään {group}.",
+  "Accept invitation to {group}": "Hyväksy kutsu ryhmään {group}",
+  "Decline invitation to {group}": "Hylkää kutsu ryhmään {group}",
+  "Accept": "Hyväksy",
+  "Decline": "Hylkää",
+  "Unable to answer the invitation: {error}": "Kutsuun vastaaminen epäonnistui: {error}",
+  "This invitation is no longer available.": "Tämä kutsu ei ole enää voimassa.",
+  "Already have an account? Sign in below and you can join right after.": "Onko sinulla jo tili? Kirjaudu sisään alla, niin voit liittyä heti sen jälkeen.",
+  "Anyone who opens a link can join as a member, or create an account with a username first. Links work for 7 days.": "Linkin avaaja voi liittyä jäseneksi tai luoda ensin tilin käyttäjätunnuksella. Linkit toimivat 7 päivää.",
+  "At least 8 characters.": "Vähintään 8 merkkiä.",
+  "Change password": "Vaihda salasana",
+  "Creating accounts from invite links is not available.": "Tilien luominen kutsulinkeistä ei ole käytettävissä.",
+  "Creating accounts is unavailable in the demo. Pick a demo person in the toolbar below.": "Tilien luominen ei ole käytettävissä demossa. Valitse demohenkilö alla olevasta työkalupalkista.",
+  "Create account and join": "Luo tili ja liity",
+  "Creating account…": "Luodaan tiliä…",
+  "Enter your name, at most 80 characters.": "Kirjoita nimesi, enintään 80 merkkiä.",
+  "Fill in your name, username, and password.": "Täytä nimi, käyttäjätunnus ja salasana.",
+  "For accounts created from a group invite link.": "Ryhmän kutsulinkistä luoduille tileille.",
+  "Invalid login credentials": "Virheellinen käyttäjätunnus tai salasana",
+  "Join our group on OpenJury:": "Liity ryhmäämme OpenJuryssa:",
+  "New password": "Uusi salasana",
+  "New to OpenJury? Create an account to join. No email is needed.": "Uusi OpenJuryssa? Luo tili liittyäksesi. Sähköpostia ei tarvita.",
+  "Only username accounts get a password from an admin. Others reset it by email.": "Vain käyttäjätunnustilit saavat salasanan ylläpitäjältä. Muut vaihtavat sen sähköpostin kautta.",
+  "Password reset is not configured": "Salasanan vaihtoa ei ole määritetty",
+  "Password set. Give it to them privately; they can change it in Profile.": "Salasana asetettu. Kerro se hänelle yksityisesti; hän voi vaihtaa sen profiilissa.",
+  "Repeat new password": "Toista uusi salasana",
+  "Repeat password": "Toista salasana",
+  "Set a new password": "Aseta uusi salasana",
+  "Set a new password for {name}": "Aseta uusi salasana käyttäjälle {name}",
+  "Set password": "Aseta salasana",
+  "Share link": "Jaa linkki",
+  "Shown to the group, for example in results.": "Näkyy ryhmälle esimerkiksi tuloksissa.",
+  "Sign in with username": "Kirjaudu käyttäjätunnuksella",
+  "The passwords do not match.": "Salasanat eivät täsmää.",
+  "This invite link is invalid or has expired.": "Kutsulinkki on virheellinen tai vanhentunut.",
+  "This invite link is invalid or has expired. Ask a group admin for a new one.": "Kutsulinkki on virheellinen tai vanhentunut. Pyydä ryhmän ylläpitäjältä uusi linkki.",
+  "This invite link works until {date}.": "Tämä kutsulinkki toimii {date} asti.",
+  "This username is already taken.": "Tämä käyttäjätunnus on jo käytössä.",
+  "Too many attempts. Please wait a few minutes and try again.": "Liian monta yritystä. Odota muutama minuutti ja yritä uudelleen.",
+  "Unable to change your password: {error}": "Salasanan vaihtaminen epäonnistui: {error}",
+  "Unable to create your account. Please try again.": "Tilin luominen epäonnistui. Yritä uudelleen.",
+  "Unable to set the password. Please try again.": "Salasanan asettaminen epäonnistui. Yritä uudelleen.",
+  "Use at least 8 characters in your password.": "Käytä salasanassa vähintään 8 merkkiä.",
+  "Use at most 72 characters in your password.": "Käytä salasanassa enintään 72 merkkiä.",
+  "Username": "Käyttäjätunnus",
+  "Usernames have 3–30 lowercase letters, digits, dots, hyphens, or underscores, and start and end with a letter or digit.": "Käyttäjätunnuksessa on 3–30 pientä kirjainta, numeroa, pistettä, yhdysmerkkiä tai alaviivaa, ja se alkaa ja päättyy kirjaimeen tai numeroon.",
+  "Works until {date}.": "Toimii {date} asti.",
+  "You sign in with this. 3–30 lowercase letters, digits, dots, hyphens, or underscores.": "Kirjaudut tällä. 3–30 pientä kirjainta, numeroa, pistettä, yhdysmerkkiä tai alaviivaa.",
+  "Your account was created. Sign in with your username and password.": "Tilisi luotiin. Kirjaudu käyttäjätunnuksellasi ja salasanallasi.",
+  "Your password has been changed.": "Salasanasi on vaihdettu.",
+  "Sign in": "Kirjaudu sisään",
   "Account": "Tili",
   "Signed in as": "Kirjautuneena käyttäjänä",
   "Profile": "Profiili",
@@ -78,6 +252,14 @@ const finnish: Record<string, string> = {
   "Group memberships": "Ryhmäjäsenyydet",
   "No group memberships": "Ei ryhmäjäsenyyksiä",
   "Delete account for {name}": "Poista käyttäjän {name} tili",
+  "Add {name} to a group": "Lisää {name} ryhmään",
+  "Add to group": "Lisää ryhmään",
+  "Adding…": "Lisätään…",
+  "Group not found": "Ryhmää ei löytynyt",
+  "Account not found": "Tiliä ei löytynyt",
+  "Unable to add to group: {error}": "Ryhmään lisääminen epäonnistui: {error}",
+  "They join right away, without an invitation.": "Hän liittyy heti ilman kutsua.",
+  "This account already belongs to every group.": "Tämä tili kuuluu jo kaikkiin ryhmiin.",
   "Unnamed account": "Nimetön tili",
   "No users on this page.": "Tällä sivulla ei ole käyttäjiä.",
   "Previous users": "Edelliset käyttäjät",
@@ -111,6 +293,16 @@ const finnish: Record<string, string> = {
   "English": "English",
   "Finnish": "Suomi",
   "Skip to content": "Siirry sisältöön",
+  "Connected to the server": "Yhteys palvelimeen toimii",
+  "No connection to the server": "Ei yhteyttä palvelimeen",
+  "Demo: data stays in this browser": "Demo: tiedot pysyvät tässä selaimessa",
+  "Reconnecting…": "Yhdistetään uudelleen…",
+  "Connecting to the server…": "Yhdistetään palvelimeen…",
+  "Demo": "Demo",
+  "You are offline. Changes won't be saved until the connection is back.": "Laite on offline-tilassa. Muutoksia ei tallenneta ennen kuin yhteys palaa.",
+  "No connection to the server. Changes won't be saved until it is back. Retrying…": "Ei yhteyttä palvelimeen. Muutoksia ei tallenneta ennen kuin yhteys palaa. Yritetään uudelleen…",
+  "Connected again": "Yhteys palautui",
+  "Try now": "Yritä nyt",
   "Main navigation": "Päänavigaatio",
   "Mobile navigation": "Mobiilinavigaatio",
   "Home": "Etusivu",
@@ -125,15 +317,16 @@ const finnish: Record<string, string> = {
   "Entries": "Ehdotukset",
   "Voted on {count} entry": "Äänestänyt {count} ehdotusta",
   "Voted on {count} entries": "Äänestänyt {count} ehdotusta",
-  "Happening now": "Käynnissä nyt",
   "Choose your role": "Valitse roolisi",
   "Submit your entry": "Lähetä ehdotuksesi",
   "Vote now": "Äänestä nyt",
-  "All groups": "Kaikki ryhmät",
   "No competitions are open right now.": "Yksikään kilpailu ei ole juuri nyt avoinna.",
   "Groups": "Ryhmät",
   "Users": "Käyttäjät",
   "Platform administration": "Alustan ylläpito",
+  "View as member": "Näytä jäsenenä",
+  "Member view": "Jäsennäkymä",
+  "Back to admin view": "Takaisin ylläpitonäkymään",
   "Checking access…": "Tarkistetaan käyttöoikeutta…",
   "Access denied": "Pääsy estetty",
   "Platform administrator access required.": "Alustan ylläpitäjän käyttöoikeus vaaditaan.",
@@ -199,7 +392,6 @@ const finnish: Record<string, string> = {
   "Attendees": "Osallistujat",
   "Description and rules have not been added yet.": "Kuvausta ja sääntöjä ei ole vielä lisätty.",
   "Group invite": "Ryhmän kutsu",
-  "Dashboard": "Hallintapaneeli",
   "Draft": "Luonnos",
   "Open for entries": "Osallistuminen avoinna",
   "Voting": "Äänestys",
@@ -273,7 +465,9 @@ const finnish: Record<string, string> = {
   "Create group": "Luo ryhmä",
   "Creating group…": "Luodaan ryhmää…",
   "Retry groups": "Yritä ladata ryhmät uudelleen",
-  "You do not belong to any groups yet. Open an invite link from a group admin, or create a group with +.": "Et kuulu vielä yhteenkään ryhmään. Avaa ryhmän ylläpitäjän kutsulinkki tai luo ryhmä painamalla +.",
+  "You do not belong to any groups yet. Open an invite link from a group admin, or create a group below.": "Et kuulu vielä yhteenkään ryhmään. Avaa ryhmän ylläpitäjän kutsulinkki tai luo ryhmä alta.",
+  "Create a group": "Luo uusi ryhmä",
+  "Live competitions": "Käynnissä olevat kilpailut",
   "Group created.": "Ryhmä luotu.",
   "Open group": "Avaa ryhmä",
   "Loading group…": "Ladataan ryhmää…",
@@ -301,11 +495,14 @@ const finnish: Record<string, string> = {
   "Unable to create group. Please try again.": "Ryhmän luominen epäonnistui. Yritä uudelleen.",
   "Unable to load group. Please try again.": "Ryhmän lataaminen epäonnistui. Yritä uudelleen.",
   "Unable to rename group. Please try again.": "Ryhmän uudelleennimeäminen epäonnistui. Yritä uudelleen.",
+  "Group language": "Ryhmän kieli",
+  "Members who haven't chosen their own language see the group's pages in this language. Group emails use it too.": "Jäsenet, jotka eivät ole valinneet omaa kieltään, näkevät ryhmän sivut tällä kielellä. Ryhmän sähköpostit käyttävät myös sitä.",
+  "Group language updated.": "Ryhmän kieli päivitetty.",
+  "Unable to change the group language: {error}": "Ryhmän kielen vaihtaminen epäonnistui: {error}",
+  "Unable to change the group language. Please try again.": "Ryhmän kielen vaihtaminen epäonnistui. Yritä uudelleen.",
+  "Group language must be en or fi": "Ryhmän kielen on oltava en tai fi",
   "Unable to remove group. Please try again.": "Ryhmän poistaminen epäonnistui. Yritä uudelleen.",
   "Competitions unavailable": "Kilpailut eivät ole käytettävissä",
-  "Finding active competitions…": "Etsitään käynnissä olevia kilpailuja…",
-  "None of your groups has a competition open for entries or voting right now.": "Yhdessäkään ryhmässäsi ei ole tällä hetkellä kilpailua, johon voi osallistua tai jossa voi äänestää.",
-  "Unable to load your competitions. Please try again.": "Kilpailujesi lataaminen epäonnistui. Yritä uudelleen.",
   "Retry competitions": "Yritä ladata kilpailut uudelleen",
   "Loading competitions…": "Ladataan kilpailuja…",
   "Competition attendees": "Kilpailun osallistujat",
@@ -352,6 +549,7 @@ const finnish: Record<string, string> = {
   "The voting deadline has passed. Preliminary results are not available to members.": "Äänestysaika on päättynyt. Alustavat tulokset eivät ole jäsenten nähtävillä.",
   "Voting has ended! The administrator is reviewing the results. Please wait for the results to be published.": "Äänestys on päättynyt! Ylläpitäjä tarkistaa tuloksia. Odota tulosten julkaisua.",
   "Scores average absolute points across categories equally. Ties share a rank; only complete ballots count.": "Kokonaispisteet lasketaan kategorioiden raakapisteiden keskiarvona, ja jokaisella kategorialla on sama paino. Tasapisteissä sijoitus on sama; vain täydet äänestysliput lasketaan.",
+  "point": "piste",
   "points": "pistettä",
   "Publication schedule saved.": "Julkaisuaikataulu tallennettu.",
   "Save publication schedule": "Tallenna julkaisuaikataulu",
@@ -399,7 +597,6 @@ const finnish: Record<string, string> = {
   "This competition is no longer open to new participants or audience.": "Tähän kilpailuun ei voi enää liittyä osallistujaksi tai yleisöön.",
   "Switch to participant": "Vaihda osallistujaksi",
   "Switch to audience": "Vaihda yleisöksi",
-  "Switch role": "Vaihda roolia",
   "Unable to join: {error}": "Liittyminen epäonnistui: {error}",
   "Roles are fixed once voting starts.": "Roolit lukitaan äänestyksen alkaessa.",
   "You have submitted an entry, so you stay a participant.": "Olet lähettänyt ehdotuksen, joten pysyt osallistujana.",
@@ -420,7 +617,9 @@ const finnish: Record<string, string> = {
   "Not taking part": "Ei osallistu",
   "Group members and anyone who has submitted or voted, with how each takes part in this competition.": "Ryhmän jäsenet sekä kaikki, jotka ovat lähettäneet ehdotuksen tai äänestäneet, ja heidän roolinsa tässä kilpailussa.",
   "Joined": "Liittynyt",
+  "Submission completion: {complete} of {expected} participant": "Ehdotusten valmius: {complete}/{expected} osallistujaa",
   "Submission completion: {complete} of {expected} participants": "Ehdotusten valmius: {complete}/{expected} osallistujaa",
+  "Complete ballots: {complete} of {eligible} eligible voter": "Valmiit äänestykset: {complete}/{eligible} äänioikeutettua",
   "Complete ballots: {complete} of {eligible} eligible voters": "Valmiit äänestykset: {complete}/{eligible} äänioikeutettua",
   "Has voted": "Äänestänyt",
   "Has not voted": "Ei ole äänestänyt",
@@ -428,11 +627,10 @@ const finnish: Record<string, string> = {
   "Unable to load members. Please try again.": "Jäsenten lataaminen epäonnistui. Yritä uudelleen.",
   "Retry members": "Yritä ladata jäsenet uudelleen",
   "Remove": "Poista",
-  "A group needs at least one admin. Make someone else an admin first.": "Ryhmällä on oltava vähintään yksi ylläpitäjä. Tee ensin joku toinen ylläpitäjäksi.",
   "Invite by email": "Kutsu sähköpostitse",
   "An invitation email is sent. They join when they sign in with this address.": "Kutsu lähetetään sähköpostitse. Henkilö liittyy, kun hän kirjautuu tällä osoitteella.",
   "Resend invite to {email}": "Lähetä kutsu uudelleen osoitteeseen {email}",
-  "This email is already registered. Use an invite link instead.": "Tämä sähköpostiosoite on jo rekisteröity. Käytä sen sijaan kutsulinkkiä.",
+  "This person is already a member of this group.": "Tämä henkilö on jo ryhmän jäsen.",
   "Invitation email sent to {email}.": "Kutsusähköposti lähetettiin osoitteeseen {email}.",
   "Invite saved for {email}. They can join when they sign in with this address.": "Kutsu tallennettiin osoitteelle {email}. Henkilö voi liittyä kirjautumalla tällä osoitteella.",
   "Invitation emails are not configured": "Kutsusähköposteja ei ole määritetty",
@@ -485,6 +683,20 @@ const finnish: Record<string, string> = {
   "Group": "Ryhmä",
   "Competition name": "Kilpailun nimi",
   "Submission format": "Osallistumisen muoto",
+  "Competition theme": "Kilpailun teema",
+  "Subjects": "Aiheet",
+  "Seasons and holidays": "Vuodenajat ja juhlat",
+  "Photography": "Valokuvaus",
+  "Baking and food": "Leivonta ja ruoka",
+  "Music and karaoke": "Musiikki ja karaoke",
+  "Code and hackathons": "Koodi ja hackathon",
+  "Crafts": "Käsityöt",
+  "Spring": "Kevät",
+  "Summer": "Kesä",
+  "Autumn": "Syksy",
+  "Winter": "Talvi",
+  "Christmas": "Joulu",
+  "Other": "Muu",
   "Submission format is fixed once submissions open.": "Osallistumisen muoto lukitaan osallistumisen avauduttua.",
   "Photos": "Kuvat",
   "Text": "Teksti",
@@ -507,6 +719,38 @@ const finnish: Record<string, string> = {
   "Scheduled publication time must be in the future": "Ajastetun julkaisuajan on oltava tulevaisuudessa.",
   "Submissions close {date}": "Osallistuminen päättyy {date}",
   "Voting closes {date}": "Äänestys päättyy {date}",
+  "Submissions close {when}": "Osallistuminen päättyy {when}",
+  "Voting closes {when}": "Äänestys päättyy {when}",
+  "Submissions closed": "Osallistuminen suljettu",
+  "Submissions closed {date}": "Osallistuminen päättyi {date}",
+  "Voting closed {date}": "Äänestys päättyi {date}",
+  "You won!": "Voitit!",
+  "You placed 2nd": "Sijoituit toiseksi",
+  "You placed 3rd": "Sijoituit kolmanneksi",
+  "You placed {place}": "Sijoituksesi: {place}",
+  "Waiting for you": "Odottaa sinua",
+  "All competitions": "Kaikki kilpailut",
+  "1 more waiting for you": "1 muu odottaa sinua",
+  "{count} more waiting for you": "{count} muuta odottaa sinua",
+  "Nothing is waiting for you right now.": "Mikään ei odota sinua juuri nyt.",
+  "Your next steps could not be loaded. Open a competition to see what it needs.": "Seuraavia vaiheitasi ei voitu ladata. Avaa kilpailu nähdäksesi, mitä se vaatii.",
+  "Open now": "Käynnissä nyt",
+  "Nothing else is open right now.": "Muita kilpailuja ei ole nyt käynnissä.",
+  "Being prepared": "Valmisteilla",
+  "Create new competitions from the group page.": "Uudet kilpailut luodaan ryhmän sivulta.",
+  "Finished": "Päättyneet",
+  "No results were published in the last {days} days.": "Viimeisen {days} päivän aikana ei julkaistu tuloksia.",
+  "History": "Historia",
+  "Show history ({count})": "Näytä historia ({count})",
+  "Submission deadline passed": "Osallistumisaika on päättynyt",
+  "Voting deadline passed": "Äänestysaika on päättynyt",
+  "{count} joined": "{count} mukana",
+  "{done} of {total} submitted": "{done}/{total} jättänyt ehdotuksen",
+  "{done} of {total} voted": "{done}/{total} äänestänyt",
+  "1 voted": "1 äänestänyt",
+  "{count} voted": "{count} äänestänyttä",
+  "1 entry": "1 ehdotus",
+  "{count} entries": "{count} ehdotusta",
   "Return to draft": "Palauta luonnokseksi",
   "Reopen submissions": "Avaa osallistuminen uudelleen",
   "Reopen voting": "Avaa äänestys uudelleen",
@@ -556,7 +800,6 @@ const finnish: Record<string, string> = {
   "Unable to close voting: {error}": "Äänestyksen sulkeminen epäonnistui: {error}",
   "Unable to save publication schedule: {error}": "Julkaisuaikataulun tallentaminen epäonnistui: {error}",
   "Unable to publish results: {error}": "Tulosten julkaiseminen epäonnistui: {error}",
-  "No active competitions": "Ei käynnissä olevia kilpailuja",
   "Breadcrumb": "Murupolku",
   "gallery": "galleria",
   "Sign-in link failed: {error}. Request a new link below.": "Kirjautumislinkin käyttö epäonnistui: {error}. Pyydä uusi linkki alla.",
@@ -602,8 +845,10 @@ const finnish: Record<string, string> = {
   "1st place": "1. sija",
   "2nd place": "2. sija",
   "3rd place": "3. sija",
+  "Winning photo: {title}": "Voittajakuva: {title}",
+  "{count} win": "{count} voitto",
   "{count} wins": "{count} voittoa",
-  "{count} podiums": "{count} palkintosijaa",
+  "{count} admin": "{count} ylläpitäjä",
   "{count} admins": "{count} ylläpitäjää",
   "Admin": "Ylläpitäjä",
   "Submitted": "Lähettänyt ehdotuksen",
@@ -617,16 +862,31 @@ const finnish: Record<string, string> = {
   "Unable to save submission.": "Ehdotuksen tallentaminen epäonnistui.",
   "Remove image {number}": "Poista kuva {number}",
   "Save submission to delete the removed images.": "Tallenna ehdotus poistaaksesi poistetut kuvat.",
-  "{count} new image(s) selected.": "Valittu {count} uutta kuvaa.",
+  "1 new image selected.": "Valittu 1 uusi kuva.",
+  "{count} new images selected.": "Valittu {count} uutta kuvaa.",
   "Vote recorded · Entry {number}": "Ääni tallennettu · ehdotus {number}",
   "Couldn't save your vote for Entry {number}. Select a score to try again.": "Äänesi ehdotukselle {number} ei tallentunut. Yritä uudelleen valitsemalla pistemäärä.",
+  "{score} of {max} point": "{score} / {max} pistettä",
   "{score} of {max} points": "{score} / {max} pistettä",
   "Decrease points for {category}": "Vähennä kategorian {category} pisteitä",
   "Increase points for {category}": "Lisää kategorian {category} pisteitä",
   "Changes save automatically once every category of this entry is scored.": "Muutokset tallentuvat automaattisesti, kun tämän ehdotuksen jokainen kategoria on arvioitu.",
-  "Not recorded. Select a score for every category to vote.": "Ei tallennettu. Äänestä valitsemalla pistemäärä jokaiseen kategoriaan.",
-  "Your displayed scores are recorded.": "Näytetyt pistemääräsi on tallennettu.",
-  "Changes not saved yet.": "Muutoksia ei ole vielä tallennettu.",
+  "Not voted yet": "Ei vielä äänestetty",
+  "Not saved yet": "Ei vielä tallennettu",
+  "{voted} of {total} entry voted": "{voted}/{total} ehdotusta äänestetty",
+  "{voted} of {total} entries voted": "{voted}/{total} ehdotusta äänestetty",
+  "{voted} of {total} entry voted.": "{voted}/{total} ehdotusta äänestetty.",
+  "{voted} of {total} entries voted.": "{voted}/{total} ehdotusta äänestetty.",
+  "Start voting": "Aloita äänestys",
+  "Continue voting": "Jatka äänestystä",
+  "You have voted on every entry. You can change scores until voting closes.": "Olet äänestänyt kaikkia ehdotuksia. Voit muuttaa pisteitä äänestyksen päättymiseen asti.",
+  "Join as audience to vote on the entries.": "Liity yleisöksi äänestääksesi ehdotuksia.",
+  "Choose how you take part to join.": "Valitse, miten osallistut.",
+  "Entries are closed. Voting starts soon.": "Osallistuminen on päättynyt. Äänestys alkaa pian.",
+  "You vote once entries close. Entries stay anonymous while you vote.": "Äänestät, kun osallistuminen päättyy. Ehdotukset ovat nimettömiä äänestyksen ajan.",
+  "Your entry is still missing.": "Ehdotuksesi puuttuu vielä.",
+  "Your entry is in. You can edit it until entries close.": "Ehdotuksesi on lähetetty. Voit muokata sitä osallistumisen päättymiseen asti.",
+  "Rules and scoring": "Säännöt ja pisteytys",
   "Not scored": "Ei arvioitu",
   "Entry {number}": "Ehdotus {number}",
   "Anonymous entry {number} image": "Nimettömän ehdotuksen {number} kuva",
@@ -637,6 +897,7 @@ const finnish: Record<string, string> = {
   "Submitted by {name}": "Lähettäjä: {name}",
   "Participant": "Osallistuja",
   "Disqualified": "Hylätty",
+  "1 complete ballot": "1 täydellinen äänestyslippu",
   "{count} complete ballots": "{count} täydellistä äänestyslippua",
   "No results were published.": "Tuloksia ei ole julkaistu.",
   "No attendees are involved yet.": "Kilpailuun ei ole vielä osallistujia.",

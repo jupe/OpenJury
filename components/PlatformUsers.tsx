@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import AddToGroupDialog from "@/components/AddToGroupDialog";
 import { useAuth } from "@/components/AuthBoundary";
 import Button from "@/components/Button";
 import Card from "@/components/Card";
 import DeleteAccountDialog, { demoDeletionMessage } from "@/components/DeleteAccountDialog";
 import IconButton from "@/components/IconButton";
+import { usePlatformAdminStatus } from "@/components/PlatformAdmin";
+import SetPasswordDialog from "@/components/SetPasswordDialog";
 import { useLocale } from "@/lib/i18n";
+import { accountLabel, usernameFromEmail } from "@/lib/usernames";
 
 type PlatformUser = {
   id: string;
@@ -15,6 +19,7 @@ type PlatformUser = {
   created_at: string;
   last_active_at: string | null;
   groups: { id: string; name: string; role: "admin" | "member" }[];
+  username?: string | null;
 };
 
 const pageSize = 100;
@@ -23,17 +28,22 @@ export default function PlatformUsers() {
   const { client, demo, session } = useAuth();
   const { t, formatDateTime } = useLocale();
   const [authorized, setAuthorized] = useState(false);
+  // Also false while viewing as a member; each page of users still re-checks access with the server.
+  const platformAdmin = usePlatformAdminStatus() === "authorized";
   const [users, setUsers] = useState<PlatformUser[]>([]);
   const [offset, setOffset] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<PlatformUser | null>(null);
+  const [adding, setAdding] = useState<PlatformUser | null>(null);
+  const [resetting, setResetting] = useState<PlatformUser | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     let active = true;
     let adminVerified = false;
+    if (!platformAdmin) return () => { active = false; controller.abort(); };
     void (async () => {
       try {
         const admin = await client.rpc("is_platform_admin").abortSignal(controller.signal);
@@ -42,6 +52,7 @@ export default function PlatformUsers() {
           setAuthorized(false);
           setUsers([]);
           setSelected(null);
+          setAdding(null);
           return;
         }
         adminVerified = true;
@@ -56,6 +67,7 @@ export default function PlatformUsers() {
             setAuthorized(false);
             setUsers([]);
             setSelected(null);
+            setAdding(null);
           }
           setError(t("Unable to load users. Please try again."));
         }
@@ -64,7 +76,7 @@ export default function PlatformUsers() {
       }
     })();
     return () => { active = false; controller.abort(); };
-  }, [client, session.user.id, session.access_token, offset, attempt, t]);
+  }, [client, session.user.id, session.access_token, offset, attempt, t, platformAdmin]);
 
   function refresh(nextOffset = offset) {
     setLoading(true);
@@ -74,7 +86,7 @@ export default function PlatformUsers() {
     setAttempt((value) => value + 1);
   }
 
-  if (!authorized) return null;
+  if (!authorized || !platformAdmin) return null;
   return (
     <Card title={t("All users (platform admin)")}>
       {demo && <p>{t(demoDeletionMessage)}</p>}
@@ -85,7 +97,7 @@ export default function PlatformUsers() {
           <thead className="text-sm text-slate-500">
             <tr className="border-b border-slate-200">
               <th scope="col" className="pb-2 font-medium">{t("Name / email")}</th>
-              <th scope="col" className="w-12 pb-2"><span className="sr-only">{t("Actions")}</span></th>
+              <th scope="col" className="w-36 pb-2"><span className="sr-only">{t("Actions")}</span></th>
             </tr>
           </thead>
           <tbody>
@@ -93,7 +105,8 @@ export default function PlatformUsers() {
               <tr key={user.id} className="border-b border-slate-100 last:border-0">
                 <td className="break-words py-3 pr-2">
                   {user.display_name && <p className="font-semibold text-slate-900">{user.display_name}</p>}
-                  <p>{user.email || t("No email address")}</p>
+                  <p>{accountLabel(user.email) || t("No email address")}</p>
+                  {user.username && !usernameFromEmail(user.email) && <p className="text-sm text-slate-500">@{user.username}</p>}
                   <dl className="mt-2 space-y-1 text-sm">
                     <div><dt className="inline font-medium">{t("Created")}: </dt><dd className="inline"><time dateTime={user.created_at}>{formatDateTime(user.created_at)}</time></dd></div>
                     <div><dt className="inline font-medium">{t("Last active")}: </dt><dd className="inline">{user.last_active_at ? <time dateTime={user.last_active_at}>{formatDateTime(user.last_active_at)}</time> : t("No activity recorded")}</dd></div>
@@ -102,10 +115,18 @@ export default function PlatformUsers() {
                     {user.groups.map((group) => <li key={group.id}>{group.name} · {t(group.role === "admin" ? "Admin" : "Member")}</li>)}
                   </ul> : <p className="mt-2 text-sm">{t("No group memberships")}</p>}
                 </td>
-                <td className="py-3 align-top text-right">
-                  <IconButton icon="remove" tone="danger" disabled={demo}
-                    aria-label={t("Delete account for {name}", { name: user.display_name || user.email || t("Unnamed account") })}
-                    onClick={() => setSelected(user)} />
+                <td className="py-3 align-top">
+                  <div className="flex justify-end">
+                  <IconButton icon="invite"
+                    aria-label={t("Add {name} to a group", { name: user.display_name || accountLabel(user.email) || t("Unnamed account") })}
+                    onClick={() => setAdding(user)} />
+                  {(user.username || usernameFromEmail(user.email)) && !demo && <IconButton icon="key"
+                    aria-label={t("Set a new password for {name}", { name: user.display_name || accountLabel(user.email) })}
+                    onClick={() => setResetting(user)} />}
+                  {!demo && <IconButton icon="remove" tone="danger"
+                    aria-label={t("Delete account for {name}", { name: user.display_name || accountLabel(user.email) || t("Unnamed account") })}
+                    onClick={() => setSelected(user)} />}
+                  </div>
                 </td>
               </tr>
             ))}
@@ -117,6 +138,8 @@ export default function PlatformUsers() {
         <span>{t("Page {page}", { page: offset / pageSize + 1 })}</span>
         <Button variant="secondary" disabled={loading || !!error || users.length < pageSize} onClick={() => refresh(offset + pageSize)}>{t("Next users")}</Button>
       </div>
+      {resetting && <SetPasswordDialog account={resetting} onClose={() => setResetting(null)} />}
+      {adding && <AddToGroupDialog account={adding} onCancel={() => setAdding(null)} onAdded={() => { setAdding(null); refresh(); }} />}
       {selected && <DeleteAccountDialog account={selected} onCancel={() => setSelected(null)} onDeleted={() => { setSelected(null); refresh(); }} />}
     </Card>
   );

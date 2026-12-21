@@ -140,8 +140,7 @@ begin
   perform public.save_draft_competition(
     v_competition_id, v_group_id, 'Updated challenge', 'live',
     null, null, '[{"name":"Creativity","max_score":4}]',
-    null, null, false, 7,
-    '  New description  ', '  New rules  '
+    '  New description  ', '  New rules  ', false, 7
   );
   if not exists (
     select 1 from public.competitions where id = v_competition_id
@@ -298,14 +297,11 @@ declare
   v_competition_id uuid;
 begin
   select id into v_group_id from public.groups where name = 'Competition setup tenant';
-  select id into v_competition_id from public.competitions where name = 'Updated challenge';
 
-  if not exists (
-    select 1 from public.competitions as competition
-    where competition.id = v_competition_id and competition.group_id = v_group_id
-  ) or (select count(*) from public.categories
-        where categories.competition_id = v_competition_id) <> 1 then
-    raise exception 'Group members must read authorized competition setup';
+  -- Drafts stay with the group's admins until submissions open.
+  if exists (select 1 from public.competitions)
+     or exists (select 1 from public.categories) then
+    raise exception 'A group member can read a draft competition';
   end if;
 
   begin
@@ -319,12 +315,25 @@ begin
 end;
 $$;
 
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000003', true);
 reset role;
 update public.competitions
 set status = 'submission'
 where name = 'Updated challenge';
 set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000002', true);
+do $$
+declare
+  v_competition_id uuid;
+begin
+  select id into v_competition_id from public.competitions where name = 'Updated challenge';
+  if v_competition_id is null or (select count(*) from public.categories
+        where categories.competition_id = v_competition_id) <> 1 then
+    raise exception 'Group members must read an opened competition and its categories';
+  end if;
+end;
+$$;
+
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000003', true);
 do $$
 declare
   v_competition_id uuid;
@@ -482,12 +491,22 @@ begin
         is not null then
     raise exception 'Draft RPC must not be overloaded';
   end if;
+  -- The theme wrapper (migration 46) delegates the row lock to the
+  -- photo-limit save it wraps, which only the wrapper may call.
   if not exists (
     select 1 from pg_proc
-    where oid = 'public.save_competition_details(uuid,text,text,text,integer)'::regprocedure
+    where oid = 'public.save_competition_details(uuid,text,text,text,integer,text)'::regprocedure
+      and prosecdef and proconfig @> array['search_path=""']
+      and lower(prosrc) like '%save_competition_details_photo_limit(%'
+  ) or not exists (
+    select 1 from pg_proc
+    where oid = 'public.save_competition_details_photo_limit(uuid,text,text,text,integer)'::regprocedure
       and prosecdef and proconfig @> array['search_path=""']
       and lower(prosrc) like '%for update%'
-  ) then
+  ) or (select count(*) from pg_proc
+        where pronamespace = 'public'::regnamespace and proname = 'save_competition_details') <> 1
+     or has_function_privilege('authenticated',
+          'public.save_competition_details_photo_limit(uuid,text,text,text,integer)', 'execute') then
     raise exception 'Metadata RPC must be security definer, empty search path, and row locked';
   end if;
 end;

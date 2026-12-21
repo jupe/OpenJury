@@ -22,10 +22,11 @@ export function statusLabel(status: string) {
   return labels[status] ?? status;
 }
 
-export function StatusBadge({ status }: { status: string }) {
+/** The phase as a coloured pill; `compact` fits it beside a name in a list. */
+export function StatusBadge({ status, compact = false }: { status: string; compact?: boolean }) {
   const { t } = useLocale();
   return (
-    <span className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${styles[status] ?? styles.draft}`}>
+    <span className={`inline-flex rounded-full text-xs font-semibold ${compact ? "shrink-0 whitespace-nowrap px-2 py-0.5" : "px-3 py-1"} ${styles[status] ?? styles.draft}`}>
       {t(statusLabel(status))}
     </span>
   );

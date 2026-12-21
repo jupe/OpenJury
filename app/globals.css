@@ -1,31 +1,71 @@
 @import "tailwindcss";
 
 @theme {
-  --color-coral: #ff6b5b;
-  --color-coral-hover: #ff8274;
-  --color-coral-active: #ff7566;
-  --color-golden: #ffc107;
-  --color-cream: #fff8f0;
-  --color-charcoal: #2d3142;
+  /* The prize-ribbon palette: ink on cool paper, ribbon blue for actions,
+     rosette red for the brand, prize gold for winners. */
+  --color-ribbon: #2e4fe0;
+  --color-ribbon-hover: #4462ea;
+  --color-ribbon-active: #2340c4;
+  --color-rosette: #ef4e4a;
+  --color-golden: #f4b41a;
+  --color-paper: #f4f6fb;
+  --color-charcoal: #171a2b;
+  --font-display: var(--font-bricolage), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
-  /* Existing accent utilities share the brand palette across every workspace. */
-  --color-indigo-50: #fff1ed;
-  --color-indigo-100: #ffe2da;
-  --color-indigo-200: #ffc7bb;
-  --color-indigo-400: #de5142;
-  --color-indigo-600: #bc3b2e;
-  --color-indigo-700: #a52f24;
-  --color-indigo-800: #87291f;
-  --color-slate-50: #fffbf6;
-  --color-slate-100: #f6eee5;
-  --color-slate-200: #e8dbcf;
-  --color-slate-300: #cbbbad;
-  --color-slate-400: #8e827b;
-  --color-slate-500: #716660;
-  --color-slate-600: #625a57;
-  --color-slate-700: #494651;
-  --color-slate-800: #393b4b;
-  --color-slate-900: #2d3142;
+  /* Existing accent and neutral utilities share the palette across every workspace. */
+  --color-indigo-50: #eef1ff;
+  --color-indigo-100: #e0e6ff;
+  --color-indigo-200: #c3cdfd;
+  --color-indigo-400: #5b74ec;
+  --color-indigo-600: #2e4fe0;
+  --color-indigo-700: #2340c4;
+  --color-indigo-800: #1c33a0;
+  --color-slate-50: #f8f9fc;
+  --color-slate-100: #eef1f7;
+  --color-slate-200: #dfe3ee;
+  --color-slate-300: #c4cad9;
+  --color-slate-400: #8a91a8;
+  --color-slate-500: #636981;
+  --color-slate-600: #4a5068;
+  --color-slate-700: #383d55;
+  --color-slate-800: #262a40;
+  --color-slate-900: #171a2b;
+}
+
+/* Theme banners: a light tint behind line drawings in a deeper shade.
+   Winter and Christmas turn it around, light drawings on a deep ground. */
+:root {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23636981' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 7.5 5 5 5-5'/%3E%3C/svg%3E");
+  --t-photography-bg: #e8edff; --t-photography: #2e4fe0;
+  --t-baking-bg: #fff0d9; --t-baking: #b86e00;
+  --t-music-bg: #efeaff; --t-music: #6a46f0;
+  --t-code-bg: #dcf4ea; --t-code: #13805b;
+  --t-crafts-bg: #ffe6e4; --t-crafts: #d2332f;
+  --t-other-bg: #fff4d6; --t-other: #b07a00;
+  --t-spring-bg: #e4f5dc; --t-spring: #3f8a2a;
+  --t-summer-bg: #dcf2fb; --t-summer: #0b7fa6;
+  --t-autumn-bg: #fde3d0; --t-autumn: #b5501a;
+  --t-winter-bg: #2b3a67; --t-winter: #e3ecff;
+  --t-christmas-bg: #a82630; --t-christmas: #ffd98a;
+}
+
+html[data-theme="dark"],
+.demo-toolbar {
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23c4cad9' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 7.5 5 5 5-5'/%3E%3C/svg%3E");
+}
+
+html[data-theme="dark"] {
+  --t-photography-bg: #1e2652; --t-photography: #9fb0ff;
+  --t-baking-bg: #3a2c14; --t-baking: #ffc766;
+  --t-music-bg: #2a2154; --t-music: #b9a6ff;
+  --t-code-bg: #133a2c; --t-code: #6be0b3;
+  --t-crafts-bg: #44201f; --t-crafts: #ff8a86;
+  --t-other-bg: #3a3018; --t-other: #f4c64e;
+  --t-spring-bg: #1d3519; --t-spring: #9ad97f;
+  --t-summer-bg: #12313d; --t-summer: #7fd3f0;
+  --t-autumn-bg: #3d2415; --t-autumn: #ffa36b;
+  --t-winter-bg: #1b2647; --t-winter: #cfe0ff;
+  --t-christmas-bg: #4a1418; --t-christmas: #ffc94d;
 }
 
 @layer base {
@@ -35,7 +75,7 @@
   }
 
   body {
-    background: var(--color-cream);
+    background: var(--color-paper);
     color: var(--color-charcoal);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     line-height: 1.5;
@@ -44,6 +84,8 @@
 
   h1, h2, h3 {
     color: var(--color-charcoal);
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
     line-height: 1.2;
     text-wrap: balance;
   }
@@ -69,6 +111,17 @@
     border: 1px solid var(--color-slate-300);
     border-radius: 0.875rem;
     padding: 0.65rem 0.8rem;
+  }
+
+  /* WebKit keeps a bordered select at its own ~20px height and drops padding
+     and min-height, so Safari users got tap targets far under 44px. Drawing
+     the select ourselves keeps the height, padding and a chevron everywhere. */
+  select:not([multiple]):not([size]) {
+    appearance: none;
+    background-image: var(--select-chevron);
+    background-position: right 0.75rem center;
+    background-repeat: no-repeat;
+    background-size: 1.25rem;
   }
 
   input[type="file"] {
@@ -134,6 +187,30 @@
     background: var(--color-golden);
   }
 
+  /* Progress bars: a rounded track with the fill colour from --progress-fill. */
+  progress {
+    appearance: none;
+    border: 0;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--color-slate-100);
+    color: var(--progress-fill, var(--color-indigo-600));
+  }
+
+  progress::-webkit-progress-bar {
+    background: var(--color-slate-100);
+  }
+
+  progress::-webkit-progress-value {
+    border-radius: 999px;
+    background: var(--progress-fill, var(--color-indigo-600));
+  }
+
+  progress::-moz-progress-bar {
+    border-radius: 999px;
+    background: var(--progress-fill, var(--color-indigo-600));
+  }
+
   button, a, input, select, textarea, summary {
     transition: background-color 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
   }
@@ -171,7 +248,7 @@ html[data-theme="dark"] {
 }
 
 html[data-theme="dark"] body {
-  background: #0b1120;
+  background: #0f1222;
   color: #e2e8f0;
 }
 
@@ -182,31 +259,36 @@ html[data-theme="dark"] h3 {
 }
 
 html[data-theme="dark"] main a {
-  color: #ffb4a9;
+  color: #9fb0ff;
 }
 
 html[data-theme="dark"] main a.text-charcoal {
   color: var(--color-charcoal);
 }
 
+/* Filled link buttons keep their white text on the ribbon-blue fill (≥ 4.5:1). */
+html[data-theme="dark"] main a.text-white {
+  color: #fff;
+}
+
 html[data-theme="dark"] :where(.bg-white) {
-  background-color: #111827;
+  background-color: #181c31;
 }
 
 html[data-theme="dark"] :where(.bg-slate-50) {
-  background-color: #172033;
+  background-color: #1c2139;
 }
 
 html[data-theme="dark"] :where(.bg-slate-100) {
-  background-color: #1e293b;
+  background-color: #232842;
 }
 
 html[data-theme="dark"] :where(.bg-indigo-50) {
-  background-color: #3a2528;
+  background-color: #232c5c;
 }
 
 html[data-theme="dark"] :where(.bg-indigo-100) {
-  background-color: #4a2d31;
+  background-color: #2a3466;
 }
 
 html[data-theme="dark"] :where(.text-slate-900, .text-slate-800, .text-slate-700) {
@@ -222,27 +304,54 @@ html[data-theme="dark"] :where(.text-slate-400) {
 }
 
 html[data-theme="dark"] :where(.text-indigo-700, .text-indigo-800) {
-  color: #ffb4a9;
+  color: #9fb0ff;
 }
 
 html[data-theme="dark"] :where(.border-slate-100, .border-slate-200, .border-slate-300) {
-  border-color: #334155;
+  border-color: #2a3050;
 }
 
 html[data-theme="dark"] :where(.hover\:bg-slate-50:hover, .hover\:bg-slate-100:hover) {
-  background-color: #263247;
+  background-color: #2a3050;
 }
 
 html[data-theme="dark"] :where(.hover\:bg-indigo-50:hover) {
-  background-color: #4a2d31;
+  background-color: #2a3466;
 }
 
 html[data-theme="dark"] :where(.hover\:text-indigo-700:hover) {
-  color: #ffc7bb;
+  color: #c3cdfd;
 }
 
 html[data-theme="dark"] :where(.hover\:border-indigo-400:hover) {
-  border-color: #ff8274;
+  border-color: #8ea2ff;
+}
+
+html[data-theme="dark"] :where(.border-indigo-200) {
+  border-color: #3a4a9a;
+}
+
+/* Status and role chips keep their meaning in dark mode on darker tints. */
+html[data-theme="dark"] :where(.bg-amber-50, .bg-amber-100) {
+  background-color: #3a2f12;
+}
+
+html[data-theme="dark"] :where(.text-amber-700, .text-amber-800) {
+  color: #fcd34d;
+}
+
+html[data-theme="dark"] :where(.bg-emerald-50, .bg-emerald-100) {
+  background-color: #14382c;
+}
+
+html[data-theme="dark"] :where(.text-emerald-700, .text-emerald-800) {
+  color: #6ee7b7;
+}
+
+/* Dark text on a yellow fill, such as the demo badge. */
+html[data-theme="dark"] main a.text-amber-950,
+html[data-theme="dark"] :where(.text-amber-950) {
+  color: #451a03;
 }
 
 html[data-theme="dark"] :where(.bg-red-50) {
@@ -253,31 +362,70 @@ html[data-theme="dark"] :where(.text-red-700) {
   color: #fca5a5;
 }
 
+/* Outside the base layer so padding utilities on a select cannot slide its
+   text under the chevron. */
+select:not([multiple]):not([size]) {
+  padding-inline-end: 2.5rem;
+}
+
 html[data-theme="dark"] input:not([type="range"]),
 html[data-theme="dark"] select,
 html[data-theme="dark"] textarea {
-  background-color: #111827;
+  background-color: #181c31;
   color: #e2e8f0;
-  border-color: #475569;
+  border-color: #3a4166;
+}
+
+html[data-theme="dark"] progress,
+html[data-theme="dark"] progress::-webkit-progress-bar {
+  background: #2a3050;
 }
 
 html[data-theme="dark"] input::file-selector-button {
-  background: #4a2d31;
-  color: #ffc7bb;
+  background: #2a3466;
+  color: #c3cdfd;
+}
+
+.connection-banner {
+  border-top: 1px solid;
+}
+
+.connection-banner.is-offline {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.connection-banner.is-reconnected {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+html[data-theme="dark"] .connection-banner.is-offline {
+  border-color: #7f1d1d;
+  background: #451a24;
+  color: #fecaca;
+}
+
+html[data-theme="dark"] .connection-banner.is-reconnected {
+  border-color: #065f46;
+  background: #10291f;
+  color: #a7f3d0;
 }
 
 html[data-theme="dark"] .site-header {
-  background: rgb(15 23 42 / 92%);
+  background: rgb(24 28 49 / 92%);
 }
 
 html[data-theme="dark"] .app-card {
-  border-color: #334155;
+  border-color: #2a3050;
   box-shadow: 0 2px 10px rgb(0 0 0 / 18%);
 }
 
 html[data-theme="dark"] .mobile-tabbar {
-  border-color: #334155;
-  background: rgb(15 23 42 / 94%);
+  border-color: #2a3050;
+  background: rgb(24 28 49 / 94%);
 }
 
 html[data-theme="dark"] .mobile-tab {
@@ -285,16 +433,16 @@ html[data-theme="dark"] .mobile-tab {
 }
 
 html[data-theme="dark"] .mobile-tab-active {
-  background: #4a2d31;
-  color: #ffb4a9;
+  background: #2a3466;
+  color: #9fb0ff;
 }
 
 html[data-theme="dark"] .landing-hero {
-  border-color: #334155;
+  border-color: #2a3050;
   background:
-    radial-gradient(ellipse at top right, rgb(255 193 7 / 10%), transparent 55%),
-    radial-gradient(ellipse at bottom left, rgb(255 107 91 / 10%), transparent 65%),
-    #111827;
+    radial-gradient(ellipse at top right, rgb(244 180 26 / 10%), transparent 55%),
+    radial-gradient(ellipse at bottom left, rgb(142 162 255 / 12%), transparent 65%),
+    #181c31;
 }
 
 html[data-theme="dark"] .winner-result {
@@ -322,21 +470,86 @@ html[data-theme="dark"] .category-winner {
   top: 0;
   z-index: 20;
   border-color: var(--color-slate-200);
-  background: rgb(255 248 240 / 94%);
+  background: rgb(255 255 255 / 90%);
   backdrop-filter: blur(16px);
-  box-shadow: 0 2px 16px rgb(45 49 66 / 4%);
+  box-shadow: none;
 }
 
 .app-card {
   border-color: var(--color-slate-200);
   border-radius: 1.25rem;
-  box-shadow: 0 4px 24px rgb(45 49 66 / 5%);
+  box-shadow: 0 1px 2px rgb(23 26 43 / 4%);
 }
 
 .app-card > h2,
-.app-card > div:first-child > h2 {
-  font-size: 1.125rem;
-  font-weight: 650;
+.app-card > div:first-child > h2,
+.app-card .card-title {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+/* A ballot's lead photo: letterboxed on a quiet ground so the whole photo is judged. */
+html[data-theme="dark"] .featured-photo {
+  background: #0b0d18;
+}
+
+/* A card that heads its page carries the page's only h1. */
+.app-card h1.card-title {
+  font-size: 1.6rem;
+  line-height: 1.2;
+}
+
+/* The member's one next step on a competition, under its title. */
+.next-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-radius: 0.875rem;
+  background: var(--color-indigo-50);
+  padding: 0.75rem 1rem;
+  color: var(--color-slate-900);
+  font-weight: 600;
+}
+
+html[data-theme="dark"] .next-step {
+  background: #1e2652;
+  color: #e3e8ff;
+}
+
+/* Voting progress stays in view below the sticky site header. */
+.ballot-progress {
+  position: sticky;
+  /* The ballot measures the site header (it grows while the connection
+     banner shows); before that, 57 px on phones and 81 px from 640 px up. */
+  top: var(--site-header-height, 3.5625rem);
+  z-index: 10;
+  margin-inline: -0.5rem;
+  border-radius: 0.75rem;
+  background: rgb(255 255 255 / 94%);
+  padding: 0.5rem;
+  backdrop-filter: blur(12px);
+}
+
+@media (min-width: 640px) {
+  .ballot-progress {
+    top: var(--site-header-height, 5.0625rem);
+  }
+}
+
+html[data-theme="dark"] .ballot-progress {
+  background: rgb(26 30 52 / 94%);
+}
+
+main h1 {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.brand-name {
+  font-family: var(--font-display);
+  font-weight: 800;
 }
 
 .app-button {
@@ -345,9 +558,9 @@ html[data-theme="dark"] .category-winner {
 }
 
 .brand-mark {
-  background: var(--color-coral);
-  color: var(--color-charcoal);
-  box-shadow: 3px 3px 0 var(--color-golden);
+  width: 2.25rem;
+  height: 2.75rem;
+  flex: none;
 }
 
 .landing-hero {
@@ -355,35 +568,117 @@ html[data-theme="dark"] .category-winner {
   border: 1px solid var(--color-slate-200);
   border-radius: 1.5rem;
   background:
-    radial-gradient(ellipse at top right, rgb(255 193 7 / 18%), transparent 55%),
-    radial-gradient(ellipse at bottom left, rgb(255 107 91 / 12%), transparent 65%),
+    radial-gradient(ellipse at top right, rgb(244 180 26 / 16%), transparent 55%),
+    radial-gradient(ellipse at bottom left, rgb(46 79 224 / 10%), transparent 65%),
     #fff;
 }
 
 .winner-result {
   border-color: var(--color-golden);
-  background: #fffbeb;
+  background: #fff8e6;
 }
 
-.winner-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  border-radius: 999px;
-  padding: 0.25rem 0.625rem;
-  background: var(--color-golden);
+/* Podium steps in the medal colours, quiet enough for text on top. */
+.podium-step-1 {
+  background: #fdeeb8;
+  color: #6b4a00;
+}
+
+.podium-step-2 {
+  background: var(--color-slate-200);
+  color: var(--color-slate-800);
+}
+
+.podium-step-3 {
+  background: #f6dcc6;
+  color: #6e3a12;
+}
+
+html[data-theme="dark"] .podium-step-1 {
+  background: #4a3a10;
+  color: #fde68a;
+}
+
+html[data-theme="dark"] .podium-step-2 {
+  background: #2f3552;
+  color: #dfe3ee;
+}
+
+html[data-theme="dark"] .podium-step-3 {
+  background: #4a2e1c;
+  color: #f6c9a4;
+}
+
+.winner-cover-badge {
+  background: rgb(255 255 255 / 92%);
   color: var(--color-charcoal);
-  font-size: 0.75rem;
+  box-shadow: 0 1px 4px rgb(23 26 43 / 18%);
+}
+
+html[data-theme="dark"] .winner-cover-badge {
+  background: rgb(24 28 49 / 92%);
+  color: #eef0f8;
+}
+
+/* Result scores read as figures in the display face. */
+.result-score {
+  font-family: var(--font-display);
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The one motion moment: the first-place rosette arrives when results show.
+   The reduced-motion rule below turns it off. */
+.rosette-reveal {
+  animation: rosette-reveal 400ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  transform-origin: 50% 40%;
+}
+
+@keyframes rosette-reveal {
+  from {
+    opacity: 0;
+    transform: scale(0.4) rotate(-40deg);
+  }
 }
 
 .app-dialog {
   border-color: var(--color-slate-200);
-  box-shadow: 0 24px 80px rgb(45 49 66 / 20%);
+  box-shadow: 0 24px 80px rgb(23 26 43 / 20%);
 }
 
 .mobile-tabbar {
   display: none;
+}
+
+.desktop-sections {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+/* The current section is a filled pill, like the active phone tab. */
+.desktop-section[aria-current="page"] {
+  background: var(--color-indigo-50);
+  color: var(--color-indigo-700);
+}
+
+html[data-theme="dark"] .desktop-section[aria-current="page"] {
+  background: #2a3466;
+  color: #c3cdfd;
+}
+
+/* Between the phone layout and wide screens the header also holds the section
+   links, so the wordmark stays only as the logo link's name. */
+@media (min-width: 640px) and (max-width: 1023px) {
+  .site-nav > a:first-child > span:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 @media (min-width: 640px) {
@@ -397,6 +692,10 @@ html[data-theme="dark"] .category-winner {
 }
 
 @media (max-width: 639px) {
+  .desktop-sections {
+    display: none;
+  }
+
   .site-nav {
     min-height: 3.5rem;
     padding-top: 0.25rem;
@@ -407,10 +706,9 @@ html[data-theme="dark"] .category-winner {
     font-size: 1.05rem;
   }
 
-  .site-nav > a:first-child > span:first-child {
-    width: 2rem;
-    height: 2rem;
-    border-radius: 0.7rem;
+  .site-nav > a:first-child > .brand-mark {
+    width: 1.9rem;
+    height: 2.3rem;
   }
 
   .site-main {
@@ -438,12 +736,13 @@ html[data-theme="dark"] .category-winner {
     bottom: 0;
     left: 0;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    padding: 0.5rem max(1.5rem, env(safe-area-inset-right)) calc(0.5rem + env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.25rem;
+    padding: 0.5rem max(0.75rem, env(safe-area-inset-right)) calc(0.5rem + env(safe-area-inset-bottom)) max(0.75rem, env(safe-area-inset-left));
     border-top: 1px solid var(--color-slate-200);
-    background: rgb(255 248 240 / 96%);
+    background: rgb(255 255 255 / 94%);
     backdrop-filter: blur(18px);
-    box-shadow: 0 -4px 20px rgb(45 49 66 / 5%);
+    box-shadow: none;
   }
 
   .mobile-tab {
@@ -490,8 +789,8 @@ html[data-theme="dark"] .category-winner {
   gap: 0.5rem;
   overflow-x: auto;
   padding: 0.375rem max(1rem, env(safe-area-inset-right)) calc(0.375rem + env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
-  background: rgb(45 49 66 / 96%);
-  box-shadow: 0 -2px 12px rgb(45 49 66 / 20%);
+  background: rgb(23 26 43 / 96%);
+  box-shadow: 0 -2px 12px rgb(23 26 43 / 20%);
 }
 
 .demo-mode .site-main {
@@ -511,7 +810,7 @@ html[data-theme="dark"] .category-winner {
 }
 
 .app-dialog::backdrop {
-  background: rgb(45 49 66 / 45%);
+  background: rgb(23 26 43 / 45%);
 }
 
 input.vote-score-range {
@@ -555,7 +854,7 @@ input.vote-score-range {
 }
 
 html[data-theme="dark"] input.vote-score-range {
-  --score-track: #475569;
+  --score-track: #3a4166;
   background-color: transparent;
 }
 
@@ -594,4 +893,73 @@ html[data-theme="dark"] input.vote-score-range {
   .demo-mode .toast-region {
     bottom: calc(8.75rem + env(safe-area-inset-bottom));
   }
+}
+
+/* A banner fills the card's top edge: the margins cancel the card padding.
+   The bottom margin keeps the card's space-y-4 gap, which Tailwind 4 puts on
+   the preceding child's bottom margin. */
+.app-card > .card-banner {
+  margin: -1rem -1rem 1rem;
+}
+
+.topic-banner {
+  position: relative;
+  height: 4.75rem;
+  overflow: hidden;
+}
+
+.topic-banner svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.6;
+}
+
+.topic-banner.theme-preview {
+  height: 3.5rem;
+  border-radius: 0.75rem;
+}
+
+.topic-banner[data-topic="photography"] { background: var(--t-photography-bg); color: var(--t-photography); }
+.topic-banner[data-topic="baking"] { background: var(--t-baking-bg); color: var(--t-baking); }
+.topic-banner[data-topic="music"] { background: var(--t-music-bg); color: var(--t-music); }
+.topic-banner[data-topic="code"] { background: var(--t-code-bg); color: var(--t-code); }
+.topic-banner[data-topic="crafts"] { background: var(--t-crafts-bg); color: var(--t-crafts); }
+.topic-banner[data-topic="other"] { background: var(--t-other-bg); color: var(--t-other); }
+.topic-banner[data-topic="spring"] { background: var(--t-spring-bg); color: var(--t-spring); }
+.topic-banner[data-topic="summer"] { background: var(--t-summer-bg); color: var(--t-summer); }
+.topic-banner[data-topic="autumn"] { background: var(--t-autumn-bg); color: var(--t-autumn); }
+.topic-banner[data-topic="winter"] { background: var(--t-winter-bg); color: var(--t-winter); }
+.topic-banner[data-topic="christmas"] { background: var(--t-christmas-bg); color: var(--t-christmas); }
+
+@media (min-width: 640px) {
+  .topic-banner {
+    height: 5.75rem;
+  }
+
+  .app-card > .card-banner {
+    margin: -1.5rem -1.5rem 1rem;
+  }
+}
+
+@media (max-width: 639px) {
+  .app-card > .card-banner {
+    margin: -1.125rem -1.125rem 1rem;
+  }
+}
+
+/* Empty states: a small tinted tile with a line drawing beside the message. */
+.empty-state-art {
+  display: grid;
+  width: 4rem;
+  height: 4rem;
+  flex: none;
+  place-items: center;
+  border-radius: 1.25rem;
+}
+
+.empty-state-art svg {
+  width: 2.25rem;
+  height: 2.25rem;
 }

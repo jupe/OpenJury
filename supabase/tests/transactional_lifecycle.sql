@@ -2,25 +2,39 @@
 -- Fixtures and RPC-created data are rolled back.
 begin;
 
+-- Migration 47 wraps the submission and ballot RPCs in a draft-visibility
+-- check; the wrapped functions take the competition row locks.
 do $$
 declare
   submission_function text;
+  submission_unguarded_function text;
+  photo_submission_function text;
   transition_function text;
   ballot_function text;
+  ballot_unguarded_function text;
   deadline_function text;
 begin
   select lower(pg_get_functiondef('public.save_submission(uuid,uuid,text,text[])'::regprocedure))
     into submission_function;
+  select lower(pg_get_functiondef('public.save_submission_unguarded(uuid,uuid,text,text[])'::regprocedure))
+    into submission_unguarded_function;
+  select lower(pg_get_functiondef('public.save_photo_submission_base(uuid,uuid,text,text[])'::regprocedure))
+    into photo_submission_function;
   select lower(pg_get_functiondef('public.transition_competition(uuid,text)'::regprocedure))
     into transition_function;
   select lower(pg_get_functiondef('public.save_ballot(uuid,bigint,jsonb)'::regprocedure))
     into ballot_function;
+  select lower(pg_get_functiondef('public.save_ballot_unguarded(uuid,bigint,jsonb)'::regprocedure))
+    into ballot_unguarded_function;
   select lower(pg_get_functiondef('public.process_remote_competition_deadlines()'::regprocedure))
     into deadline_function;
 
-  if position('for update' in submission_function) = 0
+  if position('public.save_submission_unguarded(' in submission_function) = 0
+     or position('public.save_photo_submission_base(' in submission_unguarded_function) = 0
+     or position('for update' in photo_submission_function) = 0
      or position('for update' in transition_function) = 0
-     or position('for update' in ballot_function) = 0
+     or position('public.save_ballot_unguarded(' in ballot_function) = 0
+     or position('for update' in ballot_unguarded_function) = 0
      or position('skip locked' in deadline_function) = 0 then
     raise exception 'Submissions, transitions, ballots, and deadline workers must serialize on competition rows';
   end if;
@@ -49,8 +63,10 @@ from public.groups where name = 'Transactional lifecycle tenant';
 insert into public.group_members (group_id, user_id, role)
 select id, '00000000-0000-0000-0000-000000000034', 'member'
 from public.groups where name = 'Transactional lifecycle tenant';
+-- Members both submit and vote, so participants may vote (migration 17).
 insert into public.competitions (
-  id, group_id, name, event_type, submission_deadline, voting_deadline
+  id, group_id, name, event_type, submission_deadline, voting_deadline,
+  allow_participant_voting
 )
 select
   '00000000-0000-0000-0000-000000000041',
@@ -58,7 +74,8 @@ select
   'Remote lifecycle',
   'remote',
   clock_timestamp() + interval '1 hour',
-  clock_timestamp() + interval '2 hours'
+  clock_timestamp() + interval '2 hours',
+  true
 from public.groups where name = 'Transactional lifecycle tenant';
 insert into public.competitions (id, group_id, name, event_type)
 select
@@ -75,6 +92,10 @@ where id in (
 );
 insert into public.categories (competition_id, name, max_score)
 values ('00000000-0000-0000-0000-000000000041', 'Presentation', 3);
+-- An entry in the live competition, so opening voting numbers it and
+-- reopening submissions has a number to clear.
+insert into public.entries (competition_id, creator_id, title)
+values ('00000000-0000-0000-0000-000000000042', '00000000-0000-0000-0000-000000000032', 'Live entry');
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000031', true);
@@ -127,6 +148,13 @@ begin
   ) <> 'submission' then
     raise exception 'Admin could not reopen submissions before voting';
   end if;
+end;
+$$;
+
+-- Entries are private to the owner (migration 04), so check them as the owner.
+reset role;
+do $$
+begin
   if exists (
     select 1 from public.entries
     where competition_id = '00000000-0000-0000-0000-000000000042'
@@ -134,6 +162,13 @@ begin
   ) then
     raise exception 'Reopening submissions retained blind entry numbers';
   end if;
+end;
+$$;
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000031', true);
+do $$
+begin
   if public.transition_competition(
     '00000000-0000-0000-0000-000000000042', 'draft'
   ) <> 'draft' then
@@ -169,10 +204,13 @@ begin
 end;
 $$;
 
+-- Only participants submit entries (migration 12).
+select public.join_competition('00000000-0000-0000-0000-000000000041', 'participant');
 select public.save_submission(
   '00000000-0000-0000-0000-000000000041', null, 'First entry', '{}'
 );
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000034', true);
+select public.join_competition('00000000-0000-0000-0000-000000000041', 'participant');
 select public.save_submission(
   '00000000-0000-0000-0000-000000000041', null, 'Second entry', '{}'
 );
@@ -227,22 +265,20 @@ begin
   ) as voting_entry
   limit 1;
 
-  perform public.cast_vote(
-    '00000000-0000-0000-0000-000000000041',
-    entry_number,
-    (select category.id from public.categories as category
-      where category.competition_id = '00000000-0000-0000-0000-000000000041'
-        and category.name = 'Taste'),
-    4
-  );
-  perform public.cast_vote(
-    '00000000-0000-0000-0000-000000000041',
-    entry_number,
-    (select category.id from public.categories as category
-      where category.competition_id = '00000000-0000-0000-0000-000000000041'
-        and category.name = 'Taste'),
-    3
-  );
+  -- The single-score vote API skipped the voting-role check, so members
+  -- may no longer call it (migrations 12 and 17); ballots replace it.
+  begin
+    perform public.cast_vote(
+      '00000000-0000-0000-0000-000000000041',
+      entry_number,
+      (select category.id from public.categories as category
+        where category.competition_id = '00000000-0000-0000-0000-000000000041'
+          and category.name = 'Taste'),
+      3
+    );
+    raise exception 'A member called the obsolete single-score vote API';
+  exception when insufficient_privilege then null;
+  end;
 
   perform public.save_ballot(
     '00000000-0000-0000-0000-000000000041',
@@ -282,13 +318,24 @@ begin
       3
     ))
   );
-  perform public.cast_vote(
+  perform public.save_ballot(
     '00000000-0000-0000-0000-000000000041',
     entry_number,
-    (select category.id from public.categories as category
-      where category.competition_id = '00000000-0000-0000-0000-000000000041'
-        and category.name = 'Taste'),
-    2
+    jsonb_build_array(jsonb_build_object(
+      'category_id',
+      (select category.id from public.categories as category
+        where category.competition_id = '00000000-0000-0000-0000-000000000041'
+          and category.name = 'Taste'),
+      'score',
+      2
+    ), jsonb_build_object(
+      'category_id',
+      (select category.id from public.categories as category
+        where category.competition_id = '00000000-0000-0000-0000-000000000041'
+          and category.name = 'Presentation'),
+      'score',
+      3
+    ))
   );
 
   begin
@@ -360,31 +407,6 @@ begin
   )) <> 2 then
     raise exception 'A member could not read only their own saved ballot';
   end if;
-
-  begin
-    perform public.cast_vote(
-      '00000000-0000-0000-0000-000000000041',
-      entry_number,
-      (select category.id from public.categories as category
-        where category.competition_id = '00000000-0000-0000-0000-000000000041'
-          and category.name = 'Taste'),
-      6
-    );
-    raise exception 'A score above the category maximum was accepted';
-  exception when invalid_parameter_value then null;
-  end;
-
-  begin
-    perform public.cast_vote(
-      '00000000-0000-0000-0000-000000000041',
-      entry_number,
-      (select category.id from public.categories as category
-        where category.competition_id = '00000000-0000-0000-0000-000000000042'),
-      3
-    );
-    raise exception 'A category from another competition was accepted';
-  exception when invalid_parameter_value then null;
-  end;
 end;
 $$;
 
@@ -411,17 +433,6 @@ begin
   )) <> 0 then
     raise exception 'A member could read another member ballot';
   end if;
-
-  begin
-    perform public.cast_vote(
-      '00000000-0000-0000-0000-000000000041',
-      own_entry_number,
-      target_category_id,
-      3
-    );
-    raise exception 'Self-voting through cast_vote was allowed';
-  exception when invalid_parameter_value then null;
-  end;
 
   begin
     perform public.save_ballot(
@@ -521,18 +532,6 @@ set local role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000032', true);
 do $$
 begin
-  begin
-    perform public.cast_vote(
-      '00000000-0000-0000-0000-000000000041',
-      1,
-      (select category.id from public.categories as category
-        where category.competition_id = '00000000-0000-0000-0000-000000000041'
-          and category.name = 'Taste'),
-      3
-    );
-    raise exception 'A vote after the deadline was accepted';
-  exception when object_not_in_prerequisite_state then null;
-  end;
   begin
     perform public.save_ballot(
       '00000000-0000-0000-0000-000000000041',

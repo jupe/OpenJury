@@ -332,7 +332,11 @@ begin
       begin
         perform public.save_ballot('00000000-0000-0000-0000-000000000722', 2, current_setting('test.voting_scores')::jsonb);
         raise exception 'Closed voting accepted ballot';
-      exception when object_not_in_prerequisite_state then null;
+      exception
+        when object_not_in_prerequisite_state then null;
+        -- Members do not see drafts (migration 47): a draft is not found.
+        when insufficient_privilege then
+          if phase <> 'draft' then raise; end if;
       end;
       begin
         perform public.get_blind_voting_entries('00000000-0000-0000-0000-000000000722');
@@ -451,7 +455,7 @@ begin
     raise exception 'Old draft RPC signature must be replaced, not overloaded';
   end if;
   foreach signature in array array[
-    'public.save_draft_competition(uuid,uuid,text,text,timestamptz,timestamptz,jsonb,text,text,boolean,integer)',
+    'public.save_draft_competition(uuid,uuid,text,text,timestamptz,timestamptz,jsonb,text,text,boolean,integer,text,timestamptz,text)',
     'public.save_ballot(uuid,bigint,jsonb)',
     'public.get_blind_voting_entries(uuid)',
     'public.can_read_submission_media(text)'
@@ -472,13 +476,30 @@ begin
       raise exception 'Obsolete vote API accessible to %', forbidden_role;
     end if;
   end loop;
+  -- The public draft RPC wraps earlier versions (migrations 28, 45 and 46);
+  -- the competition row lock is taken in the base it delegates to.
   if not exists (select 1 from pg_proc where oid =
-      'public.save_draft_competition(uuid,uuid,text,text,timestamptz,timestamptz,jsonb,text,text,boolean,integer)'::regprocedure
+      'public.save_draft_competition(uuid,uuid,text,text,timestamptz,timestamptz,jsonb,text,text,boolean,integer,text,timestamptz,text)'::regprocedure
+      and prosrc like '%public.save_draft_competition_scheduled(%')
+     or not exists (select 1 from pg_proc where oid =
+      'public.save_draft_competition_scheduled(uuid,uuid,text,text,timestamptz,timestamptz,jsonb,text,text,boolean,integer,text,timestamptz)'::regprocedure
+      and prosrc like '%public.save_draft_competition_base(%')
+     or not exists (select 1 from pg_proc where oid =
+      'public.save_draft_competition_base(uuid,uuid,text,text,timestamptz,timestamptz,jsonb,text,text,boolean,integer,text)'::regprocedure
       and lower(prosrc) like '%for update%')
+     -- Migration 47 checks draft visibility first, then calls the original
+     -- ballot RPC, which takes the lock and is no longer callable directly.
      or not exists (select 1 from pg_proc where oid = 'public.save_ballot(uuid,bigint,jsonb)'::regprocedure
+      and prosrc like '%public.save_ballot_unguarded(%')
+     or not exists (select 1 from pg_proc where oid = 'public.save_ballot_unguarded(uuid,bigint,jsonb)'::regprocedure
       and lower(prosrc) like '%for update%') then
     raise exception 'Draft and ballot RPCs must retain competition row locks';
   end if;
+  foreach forbidden_role in array array['anon', 'authenticated', 'service_role'] loop
+    if has_function_privilege(forbidden_role, 'public.save_ballot_unguarded(uuid,bigint,jsonb)', 'EXECUTE') then
+      raise exception 'Unguarded ballot RPC accessible to %', forbidden_role;
+    end if;
+  end loop;
 end;
 $$;
 rollback;

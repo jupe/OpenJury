@@ -186,14 +186,77 @@ Migration `12_roles_and_invites.sql` adds the [roles](architecture.md#roles):
   identity is not exposed to ordinary members by this RPC.
   and become a group admin with `platform_admin_join_group()`; all other admin
   checks are unchanged.
-- `group_invites` holds revocable link tokens; `accept_group_invite(token)` joins
-  as a member. `group_email_invites` holds addresses that
-  `claim_group_invites()` turns into memberships once that confirmed address
-  signs in. Email invitations are rejected for addresses that already have a
-  confirmed account; invite links can be used to invite those people instead.
-  Unconfirmed accounts, created when someone requests a sign-in link and never
-  opens it, can still be invited by email. Repeating
-  an invitation for a pending address is allowed so its email can be resent.
+- `group_invites` holds revocable link tokens that expire seven days after
+  creation (`expires_at`, migration 37); `accept_group_invite(token)` joins as a
+  member. `group_email_invites` holds addresses that `claim_group_invites()`
+  turns into memberships once that confirmed address signs in. Registered
+  accounts can be invited by email too (migration 36); only addresses of
+  current members are rejected. Repeating an invitation for a pending address
+  is allowed so its email can be resent.
+- Invite links have optional controls (migration 39). `create_group_invite(group,
+  max_uses, requires_approval)` sets a join limit (1–10000, none by default) and
+  whether new members need approval; the one-argument call still works.
+  `use_group_invite(token)` joins (`joined`), queues a request (`pending`), or
+  reports an existing membership (`member`); `accept_group_invite(token)` is
+  kept for older clients and follows the same rules. Joining locks the link
+  row, so concurrent joins cannot pass the limit. A use is counted only when
+  someone becomes a new member, directly or when an admin approves them;
+  members and waiting requests do not count. A full link stops admitting
+  people and taking requests, but waiting requests stay and admins may still
+  approve them. New username accounts registered through an approval link wait
+  the same way. `group_join_requests` holds waiting requests: admins list them
+  with `get_group_join_requests()` and decide with
+  `approve_group_join_request()` / `decline_group_join_request()`; requesters
+  see theirs with `get_my_group_join_requests()` and may
+  `withdraw_group_join_request()`. Becoming a member any other way settles a
+  request. `group_members.joined_via_invite_id` records the link each member
+  joined through, shown by `get_group_members()` and kept after the link is
+  revoked or expires, so a leaked link can be identified.
+- Registered people are not added silently (migration 40). `claim_group_invites()`
+  only claims an invitation that already existed when the account confirmed its
+  address (`created_at <= email_confirmed_at`): the person signed up by
+  following it. Any other invitation waits on the dashboard:
+  `get_my_group_invitations()` lists them with the inviter's name, and
+  `accept_my_group_invitation(group_id)` / `decline_my_group_invitation(group_id)`
+  answer them. A trigger broadcasts `membership_changed` on the owner's
+  `user:` channel when one appears or goes away.
+- Membership pushes (migration 40): a new invitation to a registered account
+  and a platform admin's direct addition queue one `membership_push_outbox` row
+  per device of that person (`invited` / `added`). The dispatcher delivers them
+  with the same lease, revision, backoff, and 404/410 pruning rules as
+  competition pushes, via the service-only `claim_membership_push()`,
+  `membership_push_claim_active()`, `finish_membership_push()`, and
+  `all_membership_push_sent()`. Work that is no longer true (invitation
+  answered or withdrawn, membership removed) is retired instead of delivered.
+  Resending an invitation email does not notify again.
+- Newcomer pushes (migration 44): a trigger on `group_members` queues a
+  `competitions_open` push per device when someone joins a group in which a
+  competition is still joinable for them (`joinable_competitions()`: entries
+  or voting open, phase deadline not passed, not yet taking part). Every way in
+  is covered: links, approved requests, accepted or claimed invitations, and
+  invited registration; a platform admin taking a group over to manage it is
+  not invited. Delivery waits five minutes, so a person who picks a
+  role in the app right away is not pinged; the push is retired once nothing is
+  left to join or the person leaves the group. A platform admin's direct
+  addition sends only `added`, which replaces the pending push and names the
+  open competition itself. `claim_membership_push()` now also returns what is
+  still joinable at delivery time (count and the soonest competition's id,
+  name, and phase), so the text is never stale.
+- Platform admins add an existing account to any group directly, as member or
+  admin, with `platform_admin_add_group_member()` (migration 36), without
+  joining the group themselves. A pending email invitation for that address is
+  fulfilled at the same time.
+- Invite links can also create accounts (migration 37). `get_invite_preview(token)`
+  shows the group's name to anyone holding the token, also before sign-in. The
+  server route `/api/invite/[token]/register` creates a confirmed Auth account
+  with the service role for a username, then calls the service-role-only
+  `register_invited_account()`, which records the username in
+  `account_usernames` (unique, lowercase) and joins the group; on failure the
+  route deletes the new account. Username accounts sign in with a password at
+  the reserved address `<username>@users.openjury.invalid`, which receives no
+  mail, can never match a real address, platform admin, or email invitation,
+  and is skipped by competition start emails. Platform admins can set a new
+  password for these accounts through `/api/account/password`.
 - Group admins list members with `get_group_members()`, change roles with
   `set_group_member_role()`, and remove members with `remove_group_member()`.
   Membership-management RPCs keep at least one admin; account deletion is an
@@ -263,6 +326,21 @@ who have completed every category for every entry they can vote on. It returns n
 voter identities, entry references, or ballot scores; ineligible voters and
 participants without an entry to score are excluded from the voting denominator.
 
+Migration `42_group_competition_progress.sql` moves that counting into the
+internal `competition_participation_counts(p_competition_id)`, callable by no
+client role, which the admin projection now uses unchanged. It adds
+`get_group_competition_progress(p_group_id uuid)` for any member of the group:
+one row of the same five totals per competition in the group, which the group
+page's competition cards summarize for the current phase.
+
+Migration `43_my_competition_progress.sql` adds `get_my_competition_progress()`
+for the Competitions page, which lists every group at once: the same totals for
+every competition in every group the caller belongs to, plus `finished_at`, when
+published results came out (the latest `published_at`; if no entry was ranked,
+the latest `results_published` event in `competition_push_events`, because
+publication clears `results_publish_at`; then the last deadline), so recent
+results can be kept apart from older history.
+
 ## Implemented group access
 
 Apply `02_group_access.sql` after the initial migration, then
@@ -290,6 +368,69 @@ Migration `28_draft_publication_schedule.sql` adds an optional
 can set or clear the publication time; non-null times must be in the future. The
 schedule is honored after the competition enters review, when the scheduler can
 publish completed results.
+
+Migration `45_competition_topics.sql` adds `topic` to competitions: one of
+`photography`, `baking`, `music`, `code`, `crafts` or `other` (the default),
+enforced by `competitions_topic_check`. It only picks the illustrated banner on
+competition cards and pages; no access rule depends on it, and members read it
+with the rest of the row. `save_draft_competition` gains a trailing optional
+`p_topic`: unknown topics are refused, and null keeps the saved topic. Like the
+other setup fields it can only change while the competition is a draft. The
+previous thirteen-argument save is kept as `save_draft_competition_scheduled`,
+callable by no client role.
+
+Migration `46_seasonal_competition_themes.sql` adds five seasonal themes to the
+topic list: `spring`, `summer`, `autumn`, `winter` and `christmas`. The list now
+lives in `is_competition_topic(text)`, which the column check and both save
+functions use. Because the theme is presentation only, `save_competition_details`
+gains a trailing optional `p_topic`, so admins can change the theme after the
+competition opens, together with its name, description and rules; null keeps
+the saved theme. The previous five-argument details save is kept as
+`save_competition_details_photo_limit`, callable by no client role.
+
+Migration `47_hide_draft_competitions.sql` keeps drafts with the group's admins
+until submissions open. The competition and category read policies now let
+members read only competitions that have left `draft`; group admins still read
+all of them. The member-facing projections follow the same rule:
+`get_my_groups()` counts drafts in `competition_count` only for admins and adds
+`draft_competition_count` (always 0 for members) so an admin's "view as member"
+display can leave them out; `get_group_competition_progress` and
+`get_my_competition_progress` return draft rows only to admins; and
+`join_competition` treats a draft as not found for members, while admins may
+still join one. Returning a competition to draft hides it from members again,
+and so does the own-role policy on `competition_participants`, which now also
+requires the referenced competition to be readable. The member RPCs that take a
+competition ID (`get_my_submission`, `get_my_ballot`, `save_submission`,
+`save_text_submission` and `save_ballot`) first call the internal
+`require_visible_competition`, so a member gets "Competition not found or access
+denied" for a draft before any data or feature-specific error; their previous
+bodies are kept as `*_unguarded`, callable by no client role. Blind voting,
+published results and the storage media checks already refuse drafts with the
+same answer as any closed phase.
+`get_platform_groups()` is unchanged, so platform administrators still see
+every status. Realtime broadcasts carry no row data, only a "something changed"
+signal on the group topic, so members refetch and row-level security leaves the
+draft out.
+
+Migration `48_my_competition_results.sql` adds `get_my_competition_results()`:
+for each published competition in the caller's groups, the best rank of the
+caller's own non-disqualified entries. It returns no entry count, because a
+deleted account removes its result rows without renumbering the rest. Cards
+use it for "You placed 2nd". Disqualified entries and groups the caller has
+left return nothing; anonymous callers are refused.
+
+Migration `49_group_default_locale.sql` adds `groups.default_locale` (`'fi'`
+by default, `'en'` or `'fi'` only), the group's language for people who have
+not chosen their own. Members read it with the group row, which the group page
+already loads. The admin-only, row-locked `set_group_default_locale(group, locale)`
+changes it like `rename_group` changes the name; members get "Group
+administrator access required" and other values "Group language must be en or
+fi". `get_invite_preview` and `get_group_invite` gain a trailing
+`default_locale` column, so the invite page and its link preview use the
+group's language. `claim_competition_start_email` writes competition start
+emails in that language; the payload is still frozen at the first claim. Invite
+emails read the column in `/api/groups/[groupId]/invite`. In the app a saved
+language choice always wins over the group's language (`lib/i18n.tsx`).
 
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
@@ -354,6 +495,10 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/admin_review_and_publi
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/competition_attendees.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/realtime_notifications.sql
 ```
+
+CI runs every file in `supabase/tests/` against the migrated PGlite database
+(`tests/unit/sql-scripts-database.spec.ts`); locally,
+`npx playwright test -c playwright.unit.config.ts sql-scripts` does the same.
 
 Use an owner connection (not an API client). The test creates fixed-ID users
 and test data inside a transaction and rolls everything back; do not run it
