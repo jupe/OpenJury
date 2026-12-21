@@ -197,12 +197,13 @@ begin
   exception when insufficient_privilege then null;
   end;
   if exists (
+    -- A member gets no ballot counts: they would show how many members voted.
     with expected(rank, score, vote_count, title, creator_id, creator_name) as (values
-      (1, 80::numeric, 1, 'Full name entry', '00000000-0000-0000-0000-000000000202'::uuid, 'Full Name'),
-      (1, 80::numeric, 1, 'Short name entry', '00000000-0000-0000-0000-000000000204'::uuid, 'Short Name'),
-      (1, 80::numeric, 1, 'Email fallback entry', '00000000-0000-0000-0000-000000000205'::uuid, 'email@example.invalid'),
-      (1, 80::numeric, 1, 'Participant entry', '00000000-0000-0000-0000-000000000206'::uuid, 'Participant'),
-      (1, 80::numeric, 1, 'Dual entry', '00000000-0000-0000-0000-000000000209'::uuid, 'Dual')
+      (1, 80::numeric, null::integer, 'Full name entry', '00000000-0000-0000-0000-000000000202'::uuid, 'Full Name'),
+      (1, 80::numeric, null::integer, 'Short name entry', '00000000-0000-0000-0000-000000000204'::uuid, 'Short Name'),
+      (1, 80::numeric, null::integer, 'Email fallback entry', '00000000-0000-0000-0000-000000000205'::uuid, 'email@example.invalid'),
+      (1, 80::numeric, null::integer, 'Participant entry', '00000000-0000-0000-0000-000000000206'::uuid, 'Participant'),
+      (1, 80::numeric, null::integer, 'Dual entry', '00000000-0000-0000-0000-000000000209'::uuid, 'Dual')
     ),
     actual as (
       select rank, score, vote_count, title, creator_id, creator_name

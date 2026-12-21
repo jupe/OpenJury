@@ -48,6 +48,14 @@ const paths = {
   lock: "M5.5 11h13v10h-13ZM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11",
   // A ticked ballot: voting is under way.
   ballot: "M4 4h16v16H4ZM8 12.5l2.5 2.5L16 9.5",
+  // An "i" in a circle: instructions and other details.
+  info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v5.5M12 7.5h.01",
+  // A clock: time left before a deadline.
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3 2",
+  // A tick in a circle: done, such as a submitted entry.
+  done: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8 12.5l2.7 2.7L16 9.8",
+  // A page of text: a text entry.
+  text: "M6 3h9l3 3v15H6ZM9 10h6M9 14h6M9 18h4",
 };
 
 export type IconName = keyof typeof paths;

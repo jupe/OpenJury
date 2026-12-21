@@ -443,6 +443,11 @@ column to `get_platform_groups()`, so the platform groups list can show each
 group's language in its details. The other columns, the platform admin check
 and the grants are unchanged.
 
+Migration `52_published_ballot_counts_admin_only.sql` keeps the signature of
+`get_published_competition_results` but returns `vote_count` only to the
+group's admins. Members get null: an entry's ballot count reveals how many
+members voted, which only admins may see.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is

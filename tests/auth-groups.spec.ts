@@ -229,6 +229,14 @@ async function openAdminTab(page: Page, name: string) {
   await expect(tab).toHaveAttribute("aria-selected", "true");
 }
 
+/** Opens the competition page's "Instructions and details" disclosure, closed by default. */
+async function openCompetitionInfo(page: Page) {
+  const toggle = page.getByRole("button", { name: /^(Instructions and details|Ohjeet ja tiedot)$/ });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+}
+
 async function expectPhoneLayout(page: Page) {
   const layout = await page.evaluate(() => ({
     fits: document.documentElement.scrollWidth <= window.innerWidth,
@@ -1359,6 +1367,69 @@ test("text competitions accept editable text submissions without uploading media
   await expect(page.getByRole("status")).toHaveCount(0);
   expect(mediaRequests).toEqual([]);
   await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
+});
+
+test("participants can read their submitted text during voting @mobile", async ({ page }) => {
+  await configure(page, true);
+  let canVote = false;
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: secondId, group_id: groupId, name: "Poetry competition", submission_type: "text",
+      status: "voting", allow_participant_voting: canVote,
+      competition_participants: [{ role: "participant" }],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({
+    json: [{ id: groupId, title: "A short poem", media_keys: [], submission_text: "First line\nSecond line" }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_blind_voting_entries`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_ballot`, (route) => route.fulfill({ json: [] }));
+
+  for (const votingAllowed of [false, true]) {
+    canVote = votingAllowed;
+    await page.goto(`/competition/${secondId}`);
+    const ownEntry = page.getByRole("region", { name: "Your entry" });
+    const text = ownEntry.getByText("First line Second line");
+    await expect(text).toBeHidden();
+    await ownEntry.getByText("Read your entry").click();
+    await expect(text).toBeVisible();
+    await expect(text).toHaveCSS("white-space", "pre-wrap");
+    await ownEntry.getByText("Read your entry").click();
+    await expect(text).toBeHidden();
+    await expectPhoneLayout(page);
+  }
+});
+
+test("decorative entry thumbnails only download the first image @mobile", async ({ page }) => {
+  await configure(page, true);
+  let status = "submission";
+  const keys = ["first.png", "second.png", "third.png"];
+  const downloads: string[] = [];
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{ id: secondId, group_id: groupId, name: "Photo competition", status, competition_participants: [{ role: "participant" }] }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({
+    json: [{ id: groupId, title: "My photos", media_keys: keys }],
+  }));
+  await page.route(`${supabaseURL}/storage/v1/object/**`, (route) => {
+    downloads.push(new URL(route.request().url()).pathname.split("/").pop()!);
+    return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
+  });
+  await page.goto(`/competition/${secondId}`);
+  await expect(page.getByRole("region", { name: "Your entry" }).locator('img[alt=""]')).toBeVisible();
+  await page.getByRole("button", { name: "Save submission" }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole("img", { name: "Your submission image 3", exact: true })).toBeVisible();
+  expect(downloads.filter((key) => key === "first.png")).toHaveLength(2);
+  expect(downloads.filter((key) => key === "second.png")).toHaveLength(1);
+  expect(downloads.filter((key) => key === "third.png")).toHaveLength(1);
+
+  status = "voting";
+  downloads.length = 0;
+  await page.goto(`/competition/${secondId}`);
+  const ownEntry = page.getByRole("region", { name: "Your entry" });
+  await expect.poll(() => downloads.length).toBe(3);
+  await ownEntry.getByRole("button", { name: "Your submission image 1" }).click();
+  await expect(page.getByRole("dialog", { name: "Your submission image gallery" })).toContainText("1 / 3");
 });
 
 for (const failureStage of ["initial save", "upload", "final save"] as const) {
@@ -2793,6 +2864,7 @@ test("admins edit competition details after opening; members read plain text det
 
   await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: "member" }] }));
   await page.goto(`/competition/${competitionId}`);
+  await openCompetitionInfo(page);
   await expect(page.getByRole("heading", { name: "Description", exact: true })).toBeVisible();
   await expect(page.locator(".topic-banner")).toHaveAttribute("data-topic", "christmas");
   await expect(page.getByRole("heading", { name: "Scoring categories", exact: true })).toBeVisible();
@@ -2902,6 +2974,7 @@ test("competition details follow the selected language without translating user 
   await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: "member" }] }));
   await page.goto(`/competition/${competitionId}`);
   await expect(page.locator("html")).toHaveAttribute("lang", "fi");
+  await openCompetitionInfo(page);
   await expect(page.getByRole("heading", { name: "Kuvaus", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Säännöt", exact: true })).toBeVisible();
   await expect(page.getByText("Description", { exact: true })).toBeVisible();
@@ -3085,8 +3158,9 @@ test("members see their own place first, on results and on cards, and deadlines 
   await expect(mine).toContainText("Rye bread");
   // The rosette is decoration beside the words.
   await expect(mine.getByRole("img")).toHaveCount(0);
-  // A passed deadline shows its date. Results are out though voting was
+  // A passed deadline shows its date in the schedule. Results are out though voting was
   // scheduled to run 5 more days: the early close shows no stale "closes in".
+  await openCompetitionInfo(page);
   await expect(page.getByText(/^Submissions closed /)).toBeVisible();
   await expect(page.getByText("Voting closes in 5 days")).toHaveCount(0);
   await expect(page.getByText("Voting closed", { exact: true })).toBeVisible();
@@ -3294,6 +3368,136 @@ test("a realtime reload keeps a partial ballot only while the same ballot stays 
   await expect(page.getByRole("button", { pressed: true })).toHaveCount(0);
 });
 
+test("a phone's first screen shows the competition and the member's own part; details wait behind a tap @mobile @android", async ({ page }) => {
+  const competitionId = "33333333-3333-4333-8333-333333333334";
+  let status = "submission";
+  let role = "participant";
+  let groupRole = "member";
+  let entry: Array<Record<string, unknown>> = [];
+  let progressRequests = 0;
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: groupRole }] }));
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: competitionId, group_id: groupId, name: "Harbour lights after dark", status, topic: "photography",
+      description: "Photograph the harbour after dark.\n".repeat(20), rules: "One photo each.\n".repeat(10),
+      submission_deadline: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+      voting_deadline: new Date(Date.now() + 9 * 86_400_000).toISOString(),
+      competition_participants: [{ role }],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/categories**`, (route) => route.fulfill({
+    json: [{ id: "44444444-4444-4444-8444-444444444441", name: "Mood", max_score: 5 }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: entry }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_blind_voting_entries`, (route) => route.fulfill({
+    json: [7, 8].map((entry_number) => ({ entry_number, media_keys: [], submission_text: `Entry text ${entry_number}` })),
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_ballot`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_competition_participation_progress`, (route) => {
+    progressRequests += 1;
+    return route.fulfill({ json: [{ joined_count: 12, participant_count: 2, submitted_count: 1, complete_ballot_count: 3, eligible_voter_count: 11 }] });
+  });
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_published_competition_results`, (route) => route.fulfill({
+    json: [{ rank: 1, score: 9, vote_count: 4, title: "Harbour crane", creator_id: userId, creator_name: "Me", is_disqualified: false, media_keys: [] }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_published_competition_category_results`, (route) => route.fulfill({ json: [] }));
+
+  const height = page.viewportSize()!.height;
+  async function inFirstScreen(locator: ReturnType<Page["locator"]>) {
+    await expect(locator).toBeVisible();
+    const box = (await locator.boundingBox())!;
+    const scrollY = await page.evaluate(() => window.scrollY);
+    expect(box.y + box.height + scrollY, `${await locator.innerText()} ends within the first screen`).toBeLessThanOrEqual(height);
+  }
+  const title = page.getByRole("heading", { level: 1, name: "Harbour lights after dark" });
+  const info = page.getByRole("button", { name: "Instructions and details" });
+
+  // Submission, no entry yet: name, phase, time left and the one action.
+  await page.goto(`/competition/${competitionId}`);
+  await inFirstScreen(title);
+  await inFirstScreen(page.getByText("Status: Open for entries"));
+  await inFirstScreen(page.getByText("Submissions close in 5 days"));
+  await inFirstScreen(page.getByTestId("next-step").getByRole("link", { name: "Submit your entry" }));
+  // Only the current phase's deadline is up top; the rest of the text waits.
+  await expect(page.getByText(/^Voting closes /)).toBeHidden();
+  await expect(page.getByText("Photograph the harbour after dark.").first()).toBeHidden();
+  await expect(page.getByText("One photo each.").first()).toBeHidden();
+  await expect(info).toHaveAttribute("aria-expanded", "false");
+  // "Read the instructions" opens them beside the action.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.getByRole("button", { name: "Read the instructions" }).click();
+  await expect(info).toHaveAttribute("aria-expanded", "true");
+  await expect(info).toBeFocused();
+  const [headerBottom, infoTop] = await page.evaluate(() => [
+    document.querySelector(".site-header")!.getBoundingClientRect().bottom,
+    document.querySelector(".competition-info button")!.getBoundingClientRect().top,
+  ]);
+  expect(infoTop).toBeGreaterThanOrEqual(headerBottom);
+  await expect(page.getByRole("heading", { name: "Description" })).toBeVisible();
+  await expect(page.getByText("One photo each.").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
+  await expect(page.getByText(/^Voting closes /)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your role" })).toBeVisible();
+  await info.click();
+  await expect(info).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("One photo each.").first()).toBeHidden();
+  // A member gets no one else's participation.
+  await expect(page.getByTestId("admin-progress")).toHaveCount(0);
+  await expectPhoneLayout(page);
+
+  // With an entry in, the entry itself is the member's part.
+  entry = [{ id: "e1", title: "Crane at midnight", media_keys: [] }];
+  await page.reload();
+  const ownEntry = page.getByRole("region", { name: "Your entry" });
+  await inFirstScreen(ownEntry);
+  await expect(ownEntry).toContainText("Crane at midnight");
+  await expect(ownEntry.getByText("Sent", { exact: true })).toBeVisible();
+  await expect(ownEntry.getByText("Editable until entries close.")).toBeVisible();
+  // The entry says it is in, so no separate step repeats it.
+  await expect(page.getByTestId("next-step")).toHaveCount(0);
+  await expect(ownEntry.getByRole("link", { name: "Edit your submission" })).toHaveAttribute("href", "#your-entry");
+
+  // Voting: the member's own progress and the one action.
+  status = "voting";
+  role = "audience";
+  entry = [];
+  await page.reload();
+  await inFirstScreen(title);
+  await inFirstScreen(page.getByText("Status: Voting"));
+  await inFirstScreen(page.getByText("Voting closes in 9 days"));
+  await inFirstScreen(page.getByTestId("next-step").getByRole("link", { name: "Start voting" }));
+  await expect(page.getByTestId("next-step")).toContainText("0 of 2 entries voted.");
+  await expect(info).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("admin-progress")).toHaveCount(0);
+  await expectPhoneLayout(page);
+
+  // Published: the member's place leads; no ballot counts for members.
+  status = "results_published";
+  await page.reload();
+  await inFirstScreen(page.getByTestId("my-result"));
+  await inFirstScreen(page.getByRole("link", { name: "See results" }));
+  await expect(page.getByRole("heading", { name: "Published results" })).toBeVisible();
+  await expect(page.locator("main")).not.toContainText(/complete ballot/);
+  expect(progressRequests).toBe(0);
+
+  // A group admin sees who has voted or submitted, linking to the overview.
+  groupRole = "admin";
+  await page.reload();
+  await expect(page.locator("main")).toContainText("9 points · 4 complete ballots");
+  status = "voting";
+  await page.reload();
+  const progress = page.getByTestId("admin-progress");
+  await inFirstScreen(progress);
+  await expect(progress).toHaveText("Voted 3/11 · waiting 8");
+  await expect(progress).toHaveAttribute("href", `/competition/${competitionId}/admin?tab=overview`);
+  status = "submission";
+  await page.reload();
+  await expect(progress).toHaveText("Submitted 1/2 · waiting 1");
+  await inFirstScreen(progress);
+  await expectPhoneLayout(page);
+});
+
 test("the competition page leads with the member's next step, and voting moves to the next entry @mobile @android", async ({ page }) => {
   const competitionId = "33333333-3333-4333-8333-333333333333";
   const tasteId = "44444444-4444-4444-8444-444444444444";
@@ -3329,10 +3533,13 @@ test("the competition page leads with the member's next step, and voting moves t
   const step = page.getByTestId("next-step");
   await expect(step).toContainText("Your entry is still missing.");
   await expect(step.getByRole("link", { name: "Submit your entry" })).toHaveAttribute("href", "#your-entry");
-  // The task comes before a long description, right under the title.
+  // The task comes before a long description, right under the title; the
+  // description waits behind "Instructions and details".
   const description = page.getByText("Photograph the harbour after dark.").first();
-  expect((await step.boundingBox())!.y).toBeLessThan((await description.boundingBox())!.y);
+  await expect(description).toBeHidden();
   await expect(step).toBeInViewport();
+  await openCompetitionInfo(page);
+  expect((await step.boundingBox())!.y).toBeLessThan((await description.boundingBox())!.y);
   // A chosen role is one row in the competition's card, not a card of its own.
   await expect(page.getByRole("heading", { name: "How you take part" })).toHaveCount(1);
   await expect(page.locator("#take-part")).toHaveCount(0);
@@ -3352,13 +3559,13 @@ test("the competition page leads with the member's next step, and voting moves t
   await expect(step.getByRole("link", { name: "Take part" })).toBeVisible();
   submissionDeadline = null;
 
-  // While voting, rules and scoring fold away and the step counts votes.
+  // While voting, the step counts votes; rules stay a tap away.
   status = "voting";
   role = "audience";
   await page.reload();
   await expect(step).toContainText("0 of 3 entries voted.");
   await expect(page.getByText("One photo each.")).toBeHidden();
-  await page.getByText("Rules and scoring").click();
+  await openCompetitionInfo(page);
   await expect(page.getByText("One photo each.")).toBeVisible();
   await step.getByRole("link", { name: "Start voting" }).click();
   await expect(page.getByRole("heading", { name: "Anonymous entries" })).toBeInViewport();
@@ -3645,6 +3852,7 @@ test(`${votingRole} voting cards load a private ballot and save score revisions 
   await expect(page.getByRole("heading", { name: "Entry 7" })).toBeVisible();
   await expect(page.getByText("Anonymous poem line.")).toBeVisible();
   if (votingRole === "participant") {
+    await openCompetitionInfo(page);
     await expect(page.getByText("Submit your own entry and vote on other entries. You cannot vote on your own entry.")).toBeVisible();
     await expect(page.getByText("Submit your own entry. Participants do not vote.")).toHaveCount(0);
   }
@@ -4477,6 +4685,7 @@ test("participants cannot load the ballot when disabled, and newcomers may only 
   await page.goto(`/competition/${competitionId}`);
   await expect(page.getByRole("heading", { name: "Voting in progress" })).toBeVisible();
   // The fixed role is explained in text; no dead switch button is shown.
+  await openCompetitionInfo(page);
   await expect(page.getByText("Roles are fixed once voting starts.")).toBeVisible();
   await expect(page.getByRole("button", { name: /Switch (role|to)/ })).toHaveCount(0);
   expect(ballotRequested).toBe(false);
