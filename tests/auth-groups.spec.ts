@@ -1261,7 +1261,18 @@ test("phone image upload, uncropped preview and removal work @mobile @android", 
   // image/* lets Android open its photo picker (gallery) and the camera
   // directly; a list of types brought up a generic chooser on Samsung phones.
   await expect(cameraInput).toHaveAttribute("accept", "image/*");
-  await expect(page.locator('input[type="file"][multiple]')).toHaveAttribute("accept", "image/*");
+  // One photo per pick, so the picker returns on a tap without a separate Done.
+  await expect(page.locator('input[type="file"]:not([capture])')).toHaveAttribute("accept", "image/*");
+  await expect(page.locator('input[type="file"]:not([capture])')).not.toHaveAttribute("multiple", /.*/);
+  // Labelled buttons, not bare icons.
+  await expect(page.getByRole("button", { name: "Take a photo" })).toHaveText("Take a photo");
+  await expect(page.getByRole("button", { name: "Choose from gallery" })).toHaveText("Choose from gallery");
+  // A first photo entry cannot be sent without a photo.
+  await expect(page.getByText("Add at least one photo to your entry.")).toBeVisible();
+  await page.getByRole("button", { name: "Submit entry" }).click();
+  await expect(page.locator("form").filter({ has: page.getByRole("textbox", { name: "Entry title" }) })
+    .getByRole("alert")).toContainText("Add at least one photo: a photo entry cannot be saved without one.");
+  expect(saves).toEqual([]);
   // Types are still checked on selection.
   await cameraInput.setInputFiles({ name: "animation.gif", mimeType: "image/gif", buffer: png });
   await expect(page.locator("form").filter({ has: page.getByRole("textbox", { name: "Entry title" }) })
@@ -1272,7 +1283,7 @@ test("phone image upload, uncropped preview and removal work @mobile @android", 
   await expect(pendingPreview).toBeVisible();
   await expect.poll(() => pendingPreview.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBe(1);
   // Some Android pickers hand over photos without a type: the name decides.
-  await page.locator('input[type="file"][multiple]').evaluate((element, bytes) => {
+  await page.locator('input[type="file"]:not([capture])').evaluate((element, bytes) => {
     const input = element as HTMLInputElement;
     const transfer = new DataTransfer();
     transfer.items.add(new File([new Uint8Array(bytes)], "phone.HEIC", { type: "" }));
@@ -1282,7 +1293,7 @@ test("phone image upload, uncropped preview and removal work @mobile @android", 
   }, Array.from(png));
   await expect(page.getByText("2 new images selected.")).toBeVisible();
   await expect(page.getByText("JPEG, PNG, WebP, HEIC, or HEIF · up to 2 images, 10 MB each")).toBeVisible();
-  await page.locator('input[type="file"][multiple]').setInputFiles({ name: "extra.png", mimeType: "image/png", buffer: png });
+  await page.locator('input[type="file"]:not([capture])').setInputFiles({ name: "extra.png", mimeType: "image/png", buffer: png });
   await expect(page.locator("form").filter({ has: page.getByRole("textbox", { name: "Entry title" }) })
     .getByRole("alert")).toContainText("An entry may contain up to 2 images.");
   await expect(page.getByRole("img", { name: "Your submission image 2", exact: true })).toBeVisible();
@@ -1290,19 +1301,21 @@ test("phone image upload, uncropped preview and removal work @mobile @android", 
   await expect(page.getByText("1 new image selected.")).toBeVisible();
   await expect(page.getByRole("img", { name: "Your submission image 1", exact: true })).toBeVisible();
   await expectPhoneLayout(page);
-  const saveSubmission = page.getByRole("button", { name: "Save submission" });
-  await expect(saveSubmission).toHaveAttribute("title", "Save submission");
-  await expect(saveSubmission).toHaveText("");
-  await expect(saveSubmission.locator("svg")).toHaveAttribute("aria-hidden", "true");
-  await expect(saveSubmission).toHaveCSS("width", "48px");
+  const saveSubmission = page.getByRole("button", { name: "Submit entry" });
+  await expect(saveSubmission).toHaveText("Submit entry");
+  await expect(page.getByRole("button", { name: "Cancel" })).toHaveCount(0);
   await saveSubmission.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
+  // Saved: the form gives way to the entry's summary.
   await expect(page.getByRole("status")).toContainText("Thanks for taking part! Your entry has been saved.");
+  await expect(page.getByRole("heading", { name: "Edit your submission" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Entry title" })).toHaveCount(0);
   expect(saves[1].p_title).toBe("My phone photo");
   expect(saves[1].p_media_keys).toHaveLength(1);
   expect(saves[1].p_media_keys[0]).toMatch(/\.heic$/);
   expect(uploadTypes).toEqual(["image/heic"]);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeFocused();
   const preview = page.getByRole("img", { name: "Your submission image 1", exact: true });
   await preview.scrollIntoViewIfNeeded();
   await expect(preview).toBeVisible();
@@ -1313,11 +1326,19 @@ test("phone image upload, uncropped preview and removal work @mobile @android", 
   await expectPhoneLayout(page);
   await page.getByRole("button", { name: "Close gallery" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Removing the only photo leaves nothing to send: saving is refused, clearly.
   await page.getByRole("button", { name: "Remove image 1" }).click();
-  await expect(page.getByRole("status")).toContainText("Save submission to delete the removed images.");
+  await expect(page.getByText("Add at least one photo to your entry.")).toBeVisible();
+  const saveCount = saves.length;
   await page.getByRole("button", { name: "Save submission" }).click();
-  await expect.poll(() => saves.at(-1)?.p_media_keys).toEqual([]);
-  await expect.poll(() => deletions).toEqual([saves[1].p_media_keys]);
+  await expect(page.locator("form").getByRole("alert")).toContainText("Add at least one photo: a photo entry cannot be saved without one.");
+  expect(saves).toHaveLength(saveCount);
+  expect(deletions).toEqual([]);
+  // Cancel brings the sent entry back unchanged.
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("textbox", { name: "Entry title" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeFocused();
+  await expect(page.getByText("My phone photo")).toBeVisible();
 });
 
 test("text competitions accept editable text submissions without uploading media", async ({ page }) => {
@@ -1353,9 +1374,9 @@ test("text competitions accept editable text submissions without uploading media
   await expect(text).toHaveAttribute("maxlength", "10000");
   await text.fill("First line\nSecond line");
   await expect(page.getByRole("button", { name: "Take a photo" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Add images" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Choose from gallery" })).toHaveCount(0);
   await expectPhoneLayout(page);
-  await page.getByRole("button", { name: "Save submission" }).click();
+  await page.getByRole("button", { name: "Submit entry" }).click();
   await expect.poll(() => saves).toEqual([{
     p_competition_id: secondId,
     p_entry_id: null,
@@ -1363,10 +1384,14 @@ test("text competitions accept editable text submissions without uploading media
     p_submission_text: "First line\nSecond line",
   }]);
   await expect(page.getByRole("status")).toContainText("Thanks for taking part! Your entry has been saved.");
-  await text.fill("Updated poem");
+  // The sent text stays readable from the summary.
+  await page.getByText("Show your text").click();
+  await expect(page.getByText(/First line\s+Second line/)).toBeVisible();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("status")).toHaveCount(0);
-  expect(mediaRequests).toEqual([]);
   await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
+  await text.fill("Updated poem");
+  expect(mediaRequests).toEqual([]);
 });
 
 for (const failureStage of ["initial save", "upload", "final save"] as const) {
@@ -1406,15 +1431,16 @@ for (const failureStage of ["initial save", "upload", "final save"] as const) {
     });
     await page.goto(`/competition/${secondId}`);
     await page.getByRole("textbox", { name: "Entry title" }).fill("Retry photo");
-    await page.locator('input[type="file"][multiple]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
-    await page.getByRole("button", { name: "Save submission" }).click();
+    await page.locator('input[type="file"]:not([capture])').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+    await page.getByRole("button", { name: "Submit entry" }).click();
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(`Unable to save submission: ${message}`);
     await expect(page.getByText("1 new image selected.")).toBeVisible();
     expect(deletions).toEqual(failureStage === "final save" ? [[uploads[0]]] : []);
 
     fail = false;
-    await page.getByRole("button", { name: "Save submission" }).click();
-    await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
+    // After the first failed step an entry may exist, so the button can read either way.
+    await page.getByRole("button", { name: /^(Submit entry|Save submission)$/ }).click();
+    await expect(page.getByRole("status")).toContainText("Thanks for taking part! Your entry has been saved.");
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
     await expect(page.getByText("1 new image selected.")).toHaveCount(0);
   });
@@ -1423,7 +1449,8 @@ for (const failureStage of ["initial save", "upload", "final save"] as const) {
 test("existing submission images are deleted only after a successful save @mobile", async ({ page }) => {
   await configure(page, true);
   const key = `${secondId}/${groupId}/00000000-0000-4000-8000-000000000204.png`;
-  const existing = { id: groupId, title: "Existing photo", media_keys: [key] };
+  const kept = `${secondId}/${groupId}/00000000-0000-4000-8000-000000000205.png`;
+  const existing = { id: groupId, title: "Existing photo", media_keys: [key, kept] };
   let fail = true;
   const deletions: string[][] = [];
   await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: "member" }] }));
@@ -1433,7 +1460,7 @@ test("existing submission images are deleted only after a successful save @mobil
   await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [existing] }));
   await page.route(`${supabaseURL}/rest/v1/rpc/save_submission`, (route) => {
     const keys = route.request().postDataJSON().p_media_keys as string[];
-    if (fail && keys.length === 0) {
+    if (fail && keys.length === 1) {
       return route.fulfill({ status: 400, json: { message: "Unable to update media" } });
     }
     existing.media_keys = keys;
@@ -1447,6 +1474,7 @@ test("existing submission images are deleted only after a successful save @mobil
     return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
   });
   await page.goto(`/competition/${secondId}`);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   // The gallery loads its images only once it nears the viewport, so scroll to the form first.
   await page.getByRole("button", { name: "Save submission" }).scrollIntoViewIfNeeded();
   await page.getByRole("img", { name: "Your submission image 1", exact: true }).scrollIntoViewIfNeeded();
@@ -1455,16 +1483,47 @@ test("existing submission images are deleted only after a successful save @mobil
   expect(deletions).toEqual([]);
   await page.getByRole("button", { name: "Save submission" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toHaveText("Unable to save submission: Unable to update media");
-  expect(existing.media_keys).toEqual([key]);
+  expect(existing.media_keys).toEqual([key, kept]);
   expect(deletions).toEqual([]);
 
   fail = false;
   await page.getByRole("button", { name: "Save submission" }).click();
   await expect.poll(() => deletions).toEqual([[key]]);
   await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  expect(existing.media_keys).toEqual([kept]);
   await page.reload();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
-  await expect(page.getByRole("img", { name: "Your submission image 1", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "Your submission image 2", exact: true })).toHaveCount(0);
+});
+
+test("coming back from the camera or photo picker keeps the entry form in place @mobile", async ({ page }) => {
+  await configure(page, true);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{ id: secondId, group_id: groupId, name: "Phone photos", status: "submission", submission_deadline: null, voting_deadline: null, competition_participants: [{ role: "participant" }] }],
+  }));
+  let lookups = 0;
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => {
+    lookups++;
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(`/competition/${secondId}`);
+  await page.getByRole("textbox", { name: "Entry title" }).fill("Taken just now");
+  const gallery = page.locator('input[type="file"]:not([capture])');
+  await gallery.evaluate((input) => { (input as HTMLInputElement & { marked?: boolean }).marked = true; });
+  await gallery.scrollIntoViewIfNeeded();
+  const scrolled = await page.evaluate(() => window.scrollY);
+  // The page becomes visible again as the picker closes, and the app refreshes.
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => lookups).toBe(2);
+  // Nothing was torn down: same input (a photo still on its way lands), same place, same fields.
+  expect(await gallery.evaluate((input) => (input as HTMLInputElement & { marked?: boolean }).marked)).toBe(true);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await expect(page.getByRole("status").filter({ hasText: "Loading competition" })).toHaveCount(0);
+  await gallery.setInputFiles({ name: "late.png", mimeType: "image/png", buffer: png });
+  await expect(page.getByText("1 new image selected.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Entry title" })).toHaveValue("Taken just now");
 });
 
 test("off-screen private voting media is deferred until scrolling @mobile", async ({ page }) => {
@@ -3343,8 +3402,9 @@ test("a phone's first screen shows the competition and the member's own part; de
   const height = page.viewportSize()!.height;
   async function inFirstScreen(locator: ReturnType<Page["locator"]>) {
     await expect(locator).toBeVisible();
-    const box = (await locator.boundingBox())!;
-    expect(box.y + box.height, `${await locator.innerText()} ends within the first screen`).toBeLessThanOrEqual(height);
+    // Page coordinates: opening the instructions or a reload may leave the page scrolled.
+    const bottom = await locator.evaluate((element) => element.getBoundingClientRect().bottom + window.scrollY);
+    expect(bottom, `${await locator.innerText()} ends within the first screen`).toBeLessThanOrEqual(height);
   }
   const title = page.getByRole("heading", { level: 1, name: "Harbour lights after dark" });
   const info = page.getByRole("button", { name: "Instructions and details" });
@@ -3386,7 +3446,9 @@ test("a phone's first screen shows the competition and the member's own part; de
   await expect(ownEntry.getByText("Editable until entries close.")).toBeVisible();
   // The entry says it is in, so no separate step repeats it.
   await expect(page.getByTestId("next-step")).toHaveCount(0);
-  await expect(ownEntry.getByRole("link", { name: "Edit your submission" })).toHaveAttribute("href", "#your-entry");
+  // A labelled Edit button, and the old entry is not shown beside the form.
+  await inFirstScreen(ownEntry.getByRole("button", { name: "Edit", exact: true }));
+  await expect(page.getByRole("textbox", { name: "Entry title" })).toHaveCount(0);
 
   // Voting: the member's own progress and the one action.
   status = "voting";
