@@ -13,3 +13,15 @@ export function relativeTime(locale: string, until: number) {
   if (until >= HOUR) return format.format(Math.round(until / HOUR), "hour");
   return format.format(Math.max(1, Math.round(until / MINUTE)), "minute");
 }
+
+/**
+ * A past moment as "5 minutes ago", "3 hours ago", "yesterday" or "4 days
+ * ago", localized; null after `limitDays`, where a date reads better.
+ */
+export function timeAgo(locale: string, since: number, limitDays = 30) {
+  if (since >= limitDays * DAY) return null;
+  const format = new Intl.RelativeTimeFormat(locale === "fi" ? "fi-FI" : "en", { numeric: "auto" });
+  if (since >= DAY) return format.format(-Math.round(since / DAY), "day");
+  if (since >= HOUR) return format.format(-Math.round(since / HOUR), "hour");
+  return format.format(-Math.max(1, Math.round(since / MINUTE)), "minute");
+}

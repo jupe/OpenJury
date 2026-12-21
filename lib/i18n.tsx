@@ -97,6 +97,12 @@ export function useContextLocale(locale: string | null | undefined) {
 }
 
 const finnish: Record<string, string> = {
+  "Name / email": "Nimi / sähköposti",
+  "Name": "Nimi",
+  "Online": "Paikalla",
+  "Offline": "Ei paikalla",
+  "Last sign-in": "Kirjautunut",
+  "Never": "Ei koskaan",
   "No answer to the notification request. Please try again.": "Ilmoituslupaan ei saatu vastausta. Yritä uudelleen.",
   "This device could not register for notifications. Check that OpenJury may send notifications in Settings → Notifications, then try again.": "Laite ei voinut rekisteröityä ilmoituksiin. Tarkista kohdasta Asetukset → Ilmoitukset, että OpenJury saa lähettää ilmoituksia, ja yritä uudelleen.",
   "Notifications are blocked for OpenJury. Allow them in Settings → Notifications → OpenJury, then try again.": "Ilmoitukset on estetty OpenJurylta. Salli ne kohdasta Asetukset → Ilmoitukset → OpenJury ja yritä uudelleen.",
@@ -277,7 +283,6 @@ const finnish: Record<string, string> = {
   "Unable to link {provider}: {error}": "Palvelun {provider} yhdistäminen epäonnistui: {error}",
   "Your name": "Oma nimi",
   "Edit name": "Muokkaa nimeä",
-  "Name / email": "Nimi / sähköposti",
   "Optional. Shown in lists and published results. Only you can change it.": "Vapaaehtoinen. Näkyy listoissa ja julkaistuissa tuloksissa. Vain sinä voit muuttaa sitä.",
   "Save name": "Tallenna nimi",
   "Your name has been saved.": "Nimesi on tallennettu.",

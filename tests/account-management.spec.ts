@@ -2,6 +2,17 @@ import { expect, test, type Page } from "./fixtures";
 
 const supabaseURL = "https://foundation.supabase.co";
 const userId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+/** No sideways scrolling, and every visible control is a 44 px touch target. */
+async function expectFits(page: Page) {
+  const layout = await page.evaluate(() => ({
+    fits: document.documentElement.scrollWidth <= window.innerWidth,
+    small: Array.from(document.querySelectorAll("main button, main a"))
+      .map((element) => element.getBoundingClientRect())
+      .filter((box) => box.width > 0 && box.height > 0 && box.height < 44).length,
+  }));
+  expect(layout).toEqual({ fits: true, small: 0 });
+}
 const otherId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const groupId = "11111111-1111-4111-8111-111111111111";
 const createdAt = "2026-01-01T12:00:00Z";
@@ -103,8 +114,9 @@ test("failed deletion remains retryable and pending prevents cancellation @mobil
   await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
-test("platform users list shows group roles dates and refreshes after deletion @mobile", async ({ page }) => {
+test("platform users list is a compact table whose rows open to details, and refreshes after deletion @mobile", async ({ page }) => {
   await configure(page, true);
+  await page.clock.setFixedTime(new Date("2026-10-03T12:00:00Z"));
   let listRequests = 0;
   let removed = false;
   await page.route(`${supabaseURL}/rest/v1/rpc/get_platform_users`, (route) => {
@@ -112,8 +124,11 @@ test("platform users list shows group roles dates and refreshes after deletion @
     expect(route.request().postDataJSON()).toEqual({ p_offset: 0 });
     return route.fulfill({ json: removed ? [] : [{
       id: otherId, email: "robin@example.com", display_name: "Robin Park", created_at: createdAt,
-      last_active_at: "2026-10-01T12:00:00Z",
+      last_active_at: "2026-10-03T11:59:00Z", last_seen_at: "2026-10-03T11:59:00Z", last_sign_in_at: "2026-10-01T12:00:00Z",
       groups: [{ id: groupId, name: "Baking club", role: "admin" }, { id: otherId, name: "Music club", role: "member" }],
+    }, {
+      id: userId, email: "kai@example.com", display_name: null, created_at: createdAt,
+      last_active_at: null, last_seen_at: null, last_sign_in_at: null, groups: [],
     }] });
   });
   await page.route("**/api/account", (route) => {
@@ -123,16 +138,99 @@ test("platform users list shows group roles dates and refreshes after deletion @
   });
   await page.goto("/platform/users");
   const table = page.getByRole("table", { name: "All users (platform admin)" });
-  await expect(table).toContainText("robin@example.com");
-  await expect(table).toContainText("Baking club · Admin");
-  await expect(table).toContainText("Music club · Member");
-  await expect(table.locator("time")).toHaveCount(2);
+  // Only the essentials show: name, online, created, last sign-in.
+  // Phones under 380 px (the android and iphone projects) leave Created to the details.
+  const narrow = page.viewportSize()!.width < 380;
+  await expect(table.getByRole("columnheader")).toHaveText(narrow
+    ? ["Name", /Online|●/, "Last sign-in"] : ["Name", /Online|●/, "Created", "Last sign-in"]);
+  const robin = table.getByRole("row").filter({ has: page.getByRole("button", { name: "Robin Park", exact: true }) });
+  await expect(robin.getByRole("cell").nth(1)).toHaveText("Online");
+  await expect(robin.getByRole("cell").last()).toHaveText("2 days ago");
+  await expect(robin.getByRole("cell").last().locator("time")).toHaveAttribute("datetime", "2026-10-01T12:00:00Z");
+  const kai = table.getByRole("row").filter({ has: page.getByRole("button", { name: "kai@example.com", exact: true }) });
+  await expect(kai.getByRole("cell").nth(1)).toHaveText("Offline");
+  await expect(kai.getByRole("cell").last()).toHaveText("Never");
+  await expect(page.getByText("Baking club · Admin")).toBeHidden();
+  await expect(table.getByRole("button", { name: "Delete account for Robin Park" })).toBeHidden();
+  await expectFits(page);
+  // A row opens to its details and actions.
+  const open = table.getByRole("button", { name: "Robin Park", exact: true });
+  await expect(open).toHaveAttribute("aria-expanded", "false");
+  await open.click();
+  await expect(open).toHaveAttribute("aria-expanded", "true");
+  const details = page.locator(`[id="${await open.getAttribute("aria-controls")}"]`);
+  await expect(details).toContainText("robin@example.com");
+  await expect(details.getByRole("list", { name: "Group memberships" })).toContainText("Baking club · Admin");
+  await expect(details).toContainText("Music club · Member");
+  await expect(details.locator("time")).toHaveCount(2);
+  await expectFits(page);
+  // Opening another row closes the first.
+  await table.getByRole("button", { name: "kai@example.com", exact: true }).click();
+  await expect(open).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("No group memberships")).toBeVisible();
+  await open.click();
   await expect(page.getByRole("button", { name: "Previous users" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Next users" })).toBeDisabled();
   await table.getByRole("button", { name: "Delete account for Robin Park" }).click();
   await page.getByRole("button", { name: "Confirm permanent deletion" }).click();
   await expect(page.getByText("No users on this page.")).toBeVisible();
   expect(listRequests).toBe(2);
+});
+
+test("platform users stay readable at 320 px and their presence refreshes while the page is open @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.clock.install({ time: new Date("2026-10-03T12:00:00Z") });
+  let seen = "2026-10-03T11:59:30Z";
+  let requests = 0;
+  let hold: Promise<void> | null = null;
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_platform_users`, async (route) => {
+    requests++;
+    // A held response answers with the data as it was when it was asked.
+    const answer = seen;
+    if (hold) { const wait = hold; hold = null; await wait; }
+    return route.fulfill({ json: [{
+      id: otherId, email: "robin@example.com", display_name: "Robin Park", created_at: createdAt,
+      last_active_at: answer, last_seen_at: answer, last_sign_in_at: "2026-10-01T12:00:00Z", groups: [],
+    }] });
+  });
+  await page.goto("/platform/users");
+  const table = page.getByRole("table", { name: "All users (platform admin)" });
+  const name = table.getByRole("button", { name: "Robin Park", exact: true });
+  // The narrowest phones drop Created from the row (it is in the details) to keep names readable.
+  await expect(table.getByRole("columnheader")).toHaveText(["Name", /Online|●/, "Last sign-in"]);
+  const box = (await name.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(100);
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  await expect(name).toContainText("Robin Park");
+  expect(await name.locator("span.truncate").evaluate((label) => label.scrollWidth <= label.clientWidth)).toBe(true);
+  const status = table.getByRole("row").filter({ has: page.getByRole("button", { name: "Robin Park", exact: true }) }).getByRole("cell").nth(1);
+  await expect(status).toHaveText("Online");
+  await expectFits(page);
+  // Without activity the account goes offline; new activity brings it back, without a reload.
+  await page.clock.fastForward(4 * 60_000);
+  await expect(status).toHaveText("Offline");
+  seen = "2026-10-03T12:04:00Z";
+  await page.clock.fastForward(60_000);
+  await expect(status).toHaveText("Online");
+  expect(requests).toBeGreaterThan(1);
+
+  // A slow poll that answers after a newer one cannot bring back older data.
+  let release!: () => void;
+  hold = new Promise((resolve) => { release = resolve; });
+  seen = "2026-10-03T11:50:00Z";
+  const before = requests;
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => requests).toBe(before + 1);
+  seen = "2026-10-03T12:06:00Z";
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => requests).toBe(before + 2);
+  await expect(status).toHaveText("Online");
+  release();
+  await page.waitForTimeout(300);
+  await expect(status).toHaveText("Online");
+  await name.click();
+  await expect(page.locator(`[id="${await name.getAttribute("aria-controls")}"]`)).toContainText("Created");
 });
 
 test("platform admins add an existing account directly to a group it is not in @mobile", async ({ page }) => {
@@ -163,6 +261,7 @@ test("platform admins add an existing account directly to a group it is not in @
     return route.fulfill({ status: 204 });
   });
   await page.goto("/platform/users");
+  await page.getByRole("button", { name: "Robin Park", exact: true }).click();
   await page.getByRole("button", { name: "Add Robin Park to a group" }).click();
   const dialog = page.getByRole("dialog", { name: "Add to group" });
   const group = dialog.getByRole("combobox", { name: "Group" });

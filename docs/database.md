@@ -432,6 +432,12 @@ emails in that language; the payload is still frozen at the first claim. Invite
 emails read the column in `/api/groups/[groupId]/invite`. In the app a saved
 language choice always wins over the group's language (`lib/i18n.tsx`).
 
+Migration `50_platform_users_presence.sql` adds two trailing columns to
+`get_platform_users`: `last_sign_in_at` (from `auth.users`) and `last_seen_at`
+(the latest `record_my_activity`, which clients call every minute while a page
+is visible). `last_active_at` stays the later of the two. The platform users
+list shows an account as online when `last_seen_at` is under three minutes old.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is
