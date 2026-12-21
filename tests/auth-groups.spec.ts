@@ -4205,6 +4205,7 @@ test("the competition admin header is icon-first and fits a 320 px phone @mobile
   await page.setViewportSize({ width: 1024, height: 800 });
   const attendees = page.getByRole("tab", { name: "Attendees (1)" });
   await expect(attendees.locator(".tab-label")).toBeVisible();
+  await expect(attendees.locator(".tab-label")).toHaveCSS("clip-path", "none");
   await expect(attendees.locator(".tab-icon")).toHaveAttribute("data-count", "1");
   expect(await attendees.locator(".tab-count").evaluate((element) => element.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
 });
