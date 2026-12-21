@@ -1482,7 +1482,6 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const [detailsMessage, setDetailsMessage] = useState("");
   // The open tab lives in ?tab=, so links and reloads keep it; without one the status picks it.
   const searchParams = useSearchParams();
-  const [pickedTab, setPickedTab] = useState<AdminTab | null>(null);
   const refresh = useCallback(() => {
     setLoading(true);
     setError("");
@@ -1857,7 +1856,9 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
     attendees.find((attendee) => attendee.user_id === userId)?.display_name || t("Participant");
 
   const tabs = availableAdminTabs(competitionStatus);
-  const tab = resolveAdminTab(pickedTab ?? searchParams.get("tab"), competitionStatus);
+  // The URL alone decides the tab, so Back/Forward, links and same-page
+  // navigation all select what they show; no ?tab= means the status default.
+  const tab = resolveAdminTab(searchParams.get("tab"), competitionStatus);
   const tabLabels: Record<AdminTab, { label: string; count?: number }> = {
     overview: { label: t("Overview") },
     attendees: { label: t("Attendees"), count: attendees.length },
@@ -1866,11 +1867,12 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
     settings: { label: t("Settings") },
   };
   function selectTab(next: AdminTab) {
-    setPickedTab(next);
-    // Replace rather than push: switching tabs should not fill the Back button's history.
+    // Replace rather than push: switching tabs should not fill the Back button's
+    // history. A null state lets Next.js sync useSearchParams and keep its own
+    // routing data; passing history.state on would skip that sync.
     const params = new URLSearchParams(window.location.search);
     params.set("tab", next);
-    window.history.replaceState(window.history.state, "", `?${params}${window.location.hash}`);
+    window.history.replaceState(null, "", `?${params}${window.location.hash}`);
   }
   const panel = (id: AdminTab, children: ReactNode) => tabs.includes(id) && (
     <TabPanel idPrefix="competition-admin" id={id} selected={tab === id}>{children}</TabPanel>

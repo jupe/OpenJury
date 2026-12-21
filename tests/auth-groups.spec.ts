@@ -3822,6 +3822,16 @@ test("competition admin tabs follow the ARIA tabs pattern and keep the tab in th
   await expect(tablist.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: "Edit competition details" })).toBeVisible();
 
+  // The URL alone selects the tab, also for same-page navigation after a click:
+  // a pushed ?tab=, Back to the earlier one, and no ?tab= at all (the status default).
+  await openAdminTab(page, "Attendees");
+  await page.evaluate(() => window.history.pushState(null, "", "?tab=entries"));
+  await expect(tablist.getByRole("tab", { name: /^Entries/ })).toHaveAttribute("aria-selected", "true");
+  await page.goBack();
+  await expect(tablist.getByRole("tab", { name: /^Attendees/ })).toHaveAttribute("aria-selected", "true");
+  await page.evaluate(() => window.history.pushState(null, "", window.location.pathname));
+  await expect(overview).toHaveAttribute("aria-selected", "true");
+
   // During voting the Results tab appears; once voting closes it is where the page opens.
   status = "voting";
   await page.goto(`/competition/${competitionId}/admin`);
