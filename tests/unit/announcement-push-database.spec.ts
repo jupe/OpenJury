@@ -93,3 +93,19 @@ test("expired endpoints are pruned and invalid acknowledgments cannot finish a d
   await db.query("select public.finish_announcement_push($1,$2,'expired')", [row.id, row.claim_token]);
   expect((await db.query("select public.all_announcement_push_sent() ok")).rows[0].ok).toBe(true);
 });
+
+test("outbox indexes serve subscription cascades and the claim order without a sort", async ({ db }) => {
+  const indexes = await db.query<{ indexdef: string }>(`select indexdef from pg_indexes
+    where schemaname = 'public' and tablename = 'announcement_push_outbox' order by indexname`);
+  const defs = indexes.rows.map((row) => row.indexdef);
+  expect(defs).toContainEqual(expect.stringMatching(/\(subscription_id\)$/));
+  expect(defs).toContainEqual(expect.stringMatching(/announcement_push_pending_idx .*\(next_attempt_at, id\) WHERE \(finished_at IS NULL\)$/));
+  // On a tiny table the planner prefers a full scan, so rule those out.
+  await db.query("set local enable_seqscan = off; set local enable_bitmapscan = off");
+  const plan = (await db.query<{ "QUERY PLAN": string }>(`explain select id from public.announcement_push_outbox
+    where finished_at is null and next_attempt_at <= clock_timestamp()
+      and (claimed_until is null or claimed_until < clock_timestamp())
+    order by next_attempt_at, id limit 1`)).rows.map((row) => row["QUERY PLAN"]).join("\n");
+  expect(plan).toContain("announcement_push_pending_idx");
+  expect(plan).not.toMatch(/Sort/);
+});
