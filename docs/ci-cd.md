@@ -215,6 +215,21 @@ the cache key):
 - Pull requests whose changes are limited to `lib/` or migrations also skip the
   Android and iPhone projects.
 
+**Parallel browser tests** (PR #167, a full run with every project):
+
+- Before, one `Build and test` job took 6 min 43 s:
+  - CI images: 66 s;
+  - image build: 34 s;
+  - 392 browser tests: 285 s.
+- After, image build and browser tests took 4 min 26 s from start to finish:
+  - `Build the production image` took 131 s: CI images 73 s, build 35 s,
+    cache save 4 s and the preview image push 9 s.
+  - The four test jobs ran in parallel and took 101–133 s each: tools image
+    about 40 s, image restore and load about 10 s, then tests of 43–71 s
+    (chromium 67 s and 43 s; mobile 56 s and 71 s, 305 tests in all).
+  - The whole run, to a green `checks`, took 4 min 47 s.
+- Main pushes add the publish job after the tests.
+
 ## Prebuilt CI environment
 
 `Prebuild CI images` publishes two targets from `Dockerfile.ci` to
