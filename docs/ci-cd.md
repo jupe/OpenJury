@@ -58,7 +58,8 @@ everything, and so does any path that no rule recognizes.
 | Other `lib/`, `next.config.ts`, `tsconfig.json`, `Dockerfile`, `.dockerignore` | ✓ | ✓ | – | Chromium |
 | `supabase/migrations/`, `lib/demo/` | ✓ | ✓ | – | smoke |
 | Browser specs `tests/*.spec.ts` | ✓ | – | – | smoke + changed specs |
-| `playwright.config.ts`, other browser-test files | ✓ | – | – | all projects |
+| `playwright.config.ts` | ✓ | ✓ | – | all projects |
+| Other browser-test files | ✓ | – | – | all projects |
 | `tests/unit/`, `playwright.unit.config.ts`, other `.github/` | ✓ | ✓ | – | – |
 | `supabase/tests/` | – | ✓ | – | – |
 | `deploy/` | – | ✓ | ✓ | – |
@@ -71,7 +72,8 @@ changes. *Chromium* is the whole suite in Chromium. *All projects* adds Android
 and iPhone, so only UI and layout changes (and main) pay for mobile emulation.
 Spec paths reach Playwright only after matching a strict pattern.
 
-The required `checks` job needs every job. It passes only when the selection
+The required `checks` job needs every job except the PR preview image and
+deployment. It passes only when the selection
 succeeded, every selected job succeeded, and every unselected job was skipped.
 A failed, cancelled or missing selection, or a job that ran unselected, fails it.
 Workflows are never filtered with `paths`, so the check is never left pending,
@@ -83,22 +85,43 @@ To preview a branch's selection locally: `node .github/scripts/ci-select.mjs ori
 
 The image build and the browser tests are separate jobs:
 
-1. **Build the production image** builds the image once and saves it to the
-   Actions cache under a key for this run and attempt. It uses the cache rather
-   than artifact storage, so a full artifact quota cannot block tests or main.
-   On same-repository PRs it also pushes the preview image, and on fork PRs it
-   uploads the image archive. A preview deploys only after `checks` passes.
+1. **Build the production image** prepares only the dependencies image, builds
+   the image once and saves it to the Actions cache under a key for this run
+   and attempt. It uses the cache rather than artifact storage, so a full
+   artifact quota cannot block tests or main. `actions/cache/save` only warns
+   when its upload fails, so the job then looks the key up again and fails
+   unless that exact entry exists: "Re-run failed jobs" then retries this job
+   too, instead of every consumer missing the key.
 2. **Browser tests (…)** is a matrix with one job per shard, chosen by
-   `browserShards()` in `ci-select.mjs`. Each job pulls only the tools image,
+   `browserShards()` in `ci-select.mjs`. Each job pulls the tools image,
    restores and loads the image, checks that its image ID matches the build,
    starts it, waits for its health check and runs its share of the tests.
    Each job uploads its own Playwright report,
    `playwright-report-<run-id>-<shard>`, and prints the container logs.
    `fail-fast` is off, so one failure doesn't cancel the other shards, and a
    re-run repeats only the failed shards.
-3. **Publish tested main image** (main pushes only) needs the image and every
+3. **Publish the PR preview image** (pull requests only) runs alongside the
+   browser tests. It loads the same cached image and, on same-repository PRs,
+   pushes it to the preview package and uploads its digest reference. When
+   that push fails, or on fork PRs, it uploads the image archive instead. Every
+   step that touches the registry or artifact storage is best-effort, and the
+   job is not part of `checks`, so preview publication never delays, skips or
+   fails the tests. The `PR preview` deployment needs both this job and `checks`
+   to succeed (with an explicit `!cancelled()`, because `checks` needs the
+   skipped `publish` job), so it deploys only once every browser test passed.
+4. **Publish tested main image** (main pushes only) needs the image and every
    test job. It loads the same cached image, checks its ID and revision label,
    and pushes `ci-<run-id>` for Release.
+
+**Re-running after the cached image is gone.** Cache entries can be evicted
+(after seven days unused, or earlier when the repository's cache is full), so a
+"Re-run failed jobs" may find no image for the run. Pull request and merge
+queue test jobs then rebuild the image from the same commit and test that,
+with a warning; they publish nothing, so testing a rebuild is safe. On main
+pushes, the test jobs and `publish` fail closed instead, with an error telling
+you to use **Re-run all jobs**: main publishes only the exact image its tests
+ran against, and a rebuild is not byte-identical. "Re-run all jobs" builds,
+caches, tests and publishes a new image under the new attempt's key.
 
 | Selection | Parallel browser test jobs |
 | --- | --- |
@@ -153,8 +176,8 @@ runs every `@mobile` test.
   or mobile shard and 150 s for the smoke job. Going over it adds a warning to
   the run, not a failure.
 - **Jobs:** selection and `checks` 5 minutes; lint/type check, unit,
-  deployment and main image publication 10 minutes; image build 15 minutes;
-  each browser test job 20 minutes.
+  deployment, preview image and main image publication 10 minutes; image build
+  15 minutes; each browser test job 20 minutes.
 
 ### How unit tests stay fast
 
@@ -245,7 +268,9 @@ publishes the cache; PR jobs never publish CI images. The key covers `.nvmrc`,
 the lockfile, the installation-relevant `package.json` fields (dependencies,
 overrides, engines, package manager and install hooks, but not other scripts), the
 Ansible requirements, the image recipe and its dedicated
-Docker ignore file, and the preparation action. No application source or secrets
+Docker ignore file, and the preparation action. The action's `tools` and
+`dependencies` inputs choose which of the two images a job prepares; inputs
+are not part of the key. No application source or secrets
 are baked into these images.
 
 CI signs in to GHCR with its job token before pulling, into a job-local Docker
@@ -276,7 +301,9 @@ or release promotion of the tested image.
 Main CI publishes `ghcr.io/jupe/openjury:ci-<run-id>` from the `publish` job,
 which runs only after every browser test job passed, and pushes the very image
 they tested (its image ID is checked). The run tag remains usable when a
-partial CI retry reuses the successful image and test jobs.
+partial CI retry reuses the successful image and test jobs. If the cached image
+was evicted before such a retry, `publish` fails and asks for "Re-run all jobs"
+rather than publish an image the tests did not run against.
 Release accepts only a successful same-repository `main` push run, pulls that
 run's image, verifies its revision label, and tags its digest as
 `ghcr.io/jupe/openjury:sha-<commit>` without rebuilding. Deployments use

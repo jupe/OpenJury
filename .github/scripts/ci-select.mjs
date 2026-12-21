@@ -39,8 +39,10 @@ export const RULES = [
       jobs: { unit: true, static: true } },
   { name: "SQL tests", match: (f) => f.startsWith("supabase/tests/"), jobs: { unit: true } },
   { name: "browser spec", match: (f) => /^tests\/[^/]+\.spec\.[jt]s$/.test(f), jobs: { static: true, ui: "smoke" }, spec: true },
-  { name: "browser test setup", match: (f) => f.startsWith("tests/") || f === "playwright.config.ts",
-      jobs: { static: true, ui: "all" } },
+  // Unit tests too: they check that browserShards() names every project it lists.
+  { name: "browser test configuration", match: (f) => f === "playwright.config.ts",
+      jobs: { static: true, unit: true, ui: "all" } },
+  { name: "browser test setup", match: (f) => f.startsWith("tests/"), jobs: { static: true, ui: "all" } },
   { name: "database schema", match: (f) => f.startsWith("supabase/migrations/") || f.startsWith("lib/demo/"),
       jobs: { static: true, unit: true, ui: "smoke" } },
   { name: "user interface", match: (f) => /^(app|components)\//.test(f) || f.startsWith("public/")
