@@ -720,6 +720,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | LocalizedError>("");
   const [saveMessage, setSaveMessage] = useState("");
+  const [editingCompetition, setEditingCompetition] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const captureInput = useRef<HTMLInputElement>(null);
   // Instructions and details start closed; "Read the instructions" opens them.
@@ -903,6 +904,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   }, [competition, load]);
 
   const editable = competition?.status === "submission" && submissionOpen && role === "participant";
+  const editorOpen = editable && (!submission || editingCompetition === competitionId);
   const canVote = role === "audience" || (role === "participant" && competition?.allow_participant_voting);
   const activeMedia = (submission?.media_keys || []).filter((key) => !removedKeys.includes(key));
   const maxSubmissionImages = competition?.max_submission_images ?? MAX_MEDIA_FILES;
@@ -937,6 +939,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || !competition || !editable) return;
+    setEditingCompetition(competitionId);
     setSaving(true);
     setError("");
     setSaveMessage("");
@@ -1246,7 +1249,23 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           </details>
         )}
       </div>
-      {editable && <IconLink icon="edit" href="#your-entry" aria-label={t("Edit your submission")} />}
+      {editable && (
+        <IconButton
+          icon="edit"
+          aria-label={t("Edit your submission")}
+          aria-expanded={editorOpen}
+          aria-controls={editorOpen ? "your-entry" : undefined}
+          disabled={saving}
+          onClick={() => {
+            if (editorOpen) {
+              setEditingCompetition(null);
+            } else {
+              setEditingCompetition(competitionId);
+              requestAnimationFrame(() => document.getElementById("your-entry")?.scrollIntoView({ block: "start" }));
+            }
+          }}
+        />
+      )}
     </section>
   );
 
@@ -1360,7 +1379,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         />
       )}
 
-      {editable && (
+      {editorOpen && (
         <Card id="your-entry" title={t(submission ? "Edit your submission" : "Submit an entry")}>
           <form onSubmit={save} className="space-y-4" aria-busy={saving}>
             <label className="block">{t("Entry title")}
@@ -1656,7 +1675,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           )}
         </Card>
       )}
-      {error && !editable && <p role="alert"><ErrorText error={error} /></p>}
+      {error && !editorOpen && <p role="alert"><ErrorText error={error} /></p>}
     </div>
   );
 }

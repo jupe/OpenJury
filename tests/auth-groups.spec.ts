@@ -1417,6 +1417,7 @@ test("decorative entry thumbnails only download the first image @mobile", async 
   });
   await page.goto(`/competition/${secondId}`);
   await expect(page.getByRole("region", { name: "Your entry" }).locator('img[alt=""]')).toBeVisible();
+  await page.getByRole("button", { name: "Edit your submission" }).click();
   await page.getByRole("button", { name: "Save submission" }).scrollIntoViewIfNeeded();
   await expect(page.getByRole("img", { name: "Your submission image 3", exact: true })).toBeVisible();
   expect(downloads.filter((key) => key === "first.png")).toHaveLength(2);
@@ -1510,6 +1511,7 @@ test("existing submission images are deleted only after a successful save @mobil
     return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
   });
   await page.goto(`/competition/${secondId}`);
+  await page.getByRole("button", { name: "Edit your submission" }).click();
   // The gallery loads its images only once it nears the viewport, so scroll to the form first.
   await page.getByRole("button", { name: "Save submission" }).scrollIntoViewIfNeeded();
   await page.getByRole("img", { name: "Your submission image 1", exact: true }).scrollIntoViewIfNeeded();
@@ -1526,6 +1528,7 @@ test("existing submission images are deleted only after a successful save @mobil
   await expect.poll(() => deletions).toEqual([[key]]);
   await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   await page.reload();
+  await page.getByRole("button", { name: "Edit your submission" }).click();
   await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Your submission image 1", exact: true })).toHaveCount(0);
 });
@@ -3456,7 +3459,17 @@ test("a phone's first screen shows the competition and the member's own part; de
   await expect(ownEntry.getByText("Editable until entries close.")).toBeVisible();
   // The entry says it is in, so no separate step repeats it.
   await expect(page.getByTestId("next-step")).toHaveCount(0);
-  await expect(ownEntry.getByRole("link", { name: "Edit your submission" })).toHaveAttribute("href", "#your-entry");
+  const edit = ownEntry.getByRole("button", { name: "Edit your submission" });
+  await expect(edit).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("heading", { name: "Edit your submission" })).toHaveCount(0);
+  await edit.click();
+  await expect(edit).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Entry title" }).fill("Unsaved title");
+  await edit.click();
+  await expect(page.getByRole("heading", { name: "Edit your submission" })).toHaveCount(0);
+  await edit.click();
+  await expect(page.getByRole("textbox", { name: "Entry title" })).toHaveValue("Unsaved title");
 
   // Voting: the member's own progress and the one action.
   status = "voting";
