@@ -260,7 +260,7 @@ async function expectPhoneLayout(page: Page) {
 }
 
 for (const platform of ["ios", "android-app", "android-browser"] as const) {
-test(`${platform} notifications request permission only on opt-in and can be disabled @mobile`, async ({ page }) => {
+test(`${platform} notifications request permission only on opt-in and can be disabled @mobile${platform === "ios" ? "" : " @android"}`, async ({ page }) => {
   await configure(page, true);
   const endpoint = platform === "ios" ? "https://web.push.apple.com/test-device" : "https://fcm.googleapis.com/fcm/send/test-device";
   let saved = false;
@@ -354,7 +354,7 @@ test("iOS browser explains Home Screen installation without requesting permissio
 });
 
 for (const platform of ["ios", "android"] as const) {
-test(`${platform} notification denial does not register a subscription, with directions for that platform @mobile`, async ({ page }) => {
+test(`${platform} notification denial does not register a subscription, with directions for that platform @mobile${platform === "android" ? " @android" : ""}`, async ({ page }) => {
   await configure(page, true);
   let posts = 0;
   await page.route("**/api/push/subscriptions", (route) => {
@@ -384,7 +384,7 @@ test(`${platform} notification denial does not register a subscription, with dir
 });
 }
 
-test("enabling notifications answers instead of hanging when Android never replies @mobile", async ({ page }) => {
+test("enabling notifications answers instead of hanging when Android never replies @mobile @android", async ({ page }) => {
   await configure(page, true);
   await page.clock.install();
   let posts = 0;
@@ -617,7 +617,7 @@ test("a notification retry after navigating back adopts the earlier late registr
   expect(push.counts.posts).toBe(1);
 });
 
-test("Android without push APIs shows a supported-browser hint without requesting permission @mobile", async ({ page }) => {
+test("Android without push APIs shows a supported-browser hint without requesting permission @mobile @android", async ({ page }) => {
   await configure(page, true);
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "userAgent", { value: "Android" });
@@ -872,6 +872,7 @@ test("competition cards summarize each phase and show deadlines only when they a
 });
 
 test("the header shows whether the server answers, says when it does not, and reloads once it is back @mobile", async ({ page }) => {
+  await page.clock.install();
   await configure(page, true);
   let blocked = false;
   let competitionLoads = 0;
@@ -890,7 +891,8 @@ test("the header shows whether the server answers, says when it does not, and re
   // Two failed requests in a row mean offline; the banner waits a moment so blips stay quiet.
   await expect(page.getByRole("banner").getByRole("img", { name: "No connection to the server" })).toBeVisible();
   const banner = page.getByText("No connection to the server. Changes won't be saved");
-  await expect(banner).toBeVisible({ timeout: 10_000 });
+  await page.clock.runFor(3_000);
+  await expect(banner).toBeVisible();
   await expectPhoneLayout(page);
 
   blocked = false;
@@ -1206,7 +1208,7 @@ test("ordinary group members cannot manage group settings", async ({ page }) => 
   await expect(page.getByRole("button", { name: "Remove group" })).toHaveCount(0);
 });
 
-test("phone sign-in controls support zoom and comfortable touch targets @mobile", async ({ page }) => {
+test("phone sign-in controls support zoom and comfortable touch targets @mobile @android", async ({ page }) => {
   await configure(page);
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/");
@@ -1218,7 +1220,7 @@ test("phone sign-in controls support zoom and comfortable touch targets @mobile"
   expect(viewport).not.toMatch(/user-scalable=no|maximum-scale=1/);
 });
 
-test("phone image upload, uncropped preview and removal work @mobile", async ({ page }) => {
+test("phone image upload, uncropped preview and removal work @mobile @android", async ({ page }) => {
   await configure(page, true);
   await page.setViewportSize({ width: 320, height: 568 });
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
@@ -1585,6 +1587,30 @@ test("unconfigured deployments run the in-browser demo without network data", as
   expect(apiRequests).toEqual([]);
 });
 
+test("theme preference supports white, dark, and automatic system mode", async ({ page }) => {
+  // A mocked signed-in account: the in-browser demo would cost seconds to start.
+  await configure(page, true);
+  await page.goto("/");
+  const account = page.getByRole("button", { name: /^Account/ });
+  await account.click();
+  const theme = page.getByRole("combobox", { name: "Theme" });
+  await expect(theme.locator("option")).toHaveText(["White", "Dark", "Auto"]);
+  await theme.selectOption("dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(15, 18, 34)");
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await account.click();
+  await page.getByRole("combobox", { name: "Theme" }).selectOption("auto");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "white");
+  await page.getByRole("combobox", { name: "Theme" }).selectOption("white");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "white");
+});
+
 test("configured signed-out routes prompt login without group queries", async ({ page }) => {
   await configure(page);
   const groupRequests: string[] = [];
@@ -1646,7 +1672,7 @@ test("signed-in home shows totals and up to three competitions waiting for the u
   await expectPhoneLayout(page);
 });
 
-test("each main section highlights its tab, and four tabs fit small phones @mobile", async ({ page }) => {
+test("each main section highlights its tab, and four tabs fit small phones @mobile @android", async ({ page }) => {
   await configure(page, true);
   await page.setViewportSize({ width: 320, height: 700 });
   const tabs = page.getByRole("navigation", { name: "Mobile navigation" });
@@ -1992,7 +2018,7 @@ test("Auth email template points to app confirmation rather than a consuming ver
   expect(template).toContain("Enter this code in the OpenJury app, or sign in using the link below.");
 });
 
-test("one-time codes sign in inside the app during the email resend cooldown @mobile", async ({ page }) => {
+test("one-time codes sign in inside the app during the email resend cooldown @mobile @android", async ({ page }) => {
   await configure(page);
   await configureAppMode(page);
   const verifications: unknown[] = [];
@@ -2239,7 +2265,13 @@ test("sign-in links wait out the resend limit instead of failing repeatedly", as
   await page.getByRole("button", { name: "Send sign-in link" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("A sign-in link was sent recently.");
   await expect(page.getByRole("button", { name: "Send a new link in 5 s" })).toBeDisabled();
-  await page.clock.runFor(5000);
+  // The countdown schedules each second after rendering the last, so step it a
+  // second at a time; one long runFor would leave the rest to pass in real time.
+  for (const seconds of [4, 3, 2, 1]) {
+    await page.clock.runFor(1000);
+    await expect(page.getByRole("button", { name: `Send a new link in ${seconds} s` })).toBeDisabled();
+  }
+  await page.clock.runFor(1000);
   await expect(page.getByRole("button", { name: "Send sign-in link" })).toBeEnabled();
   expect(requests).toHaveLength(2);
 });
@@ -3262,7 +3294,7 @@ test("a realtime reload keeps a partial ballot only while the same ballot stays 
   await expect(page.getByRole("button", { pressed: true })).toHaveCount(0);
 });
 
-test("the competition page leads with the member's next step, and voting moves to the next entry @mobile", async ({ page }) => {
+test("the competition page leads with the member's next step, and voting moves to the next entry @mobile @android", async ({ page }) => {
   const competitionId = "33333333-3333-4333-8333-333333333333";
   const tasteId = "44444444-4444-4444-8444-444444444444";
   const lookId = "55555555-5555-4555-8555-555555555555";

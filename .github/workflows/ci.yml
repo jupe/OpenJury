@@ -24,7 +24,7 @@ jobs:
       unit: ${{ steps.select.outputs.unit }}
       deploy: ${{ steps.select.outputs.deploy }}
       ui: ${{ steps.select.outputs.ui }}
-      ui-args: ${{ steps.select.outputs.ui-args }}
+      ui-shards: ${{ steps.select.outputs.ui-shards }}
     steps:
       - name: Check out comparison history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,13 +41,14 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         with:
           script: |
-            const { changedFiles, playwrightArgs, selectJobs, summary } =
+            const { browserShards, changedFiles, selectJobs, summary } =
               await import(`${process.env.GITHUB_WORKSPACE}/.github/scripts/ci-select.mjs`);
             const files = context.eventName === 'pull_request'
               ? changedFiles({ baseSha: process.env.BASE_SHA, headSha: process.env.HEAD_SHA }) : [];
             const selection = selectJobs({ eventName: context.eventName, files });
             for (const job of ['static', 'unit', 'deploy', 'ui']) core.setOutput(job, String(selection[job]));
-            core.setOutput('ui-args', JSON.stringify(selection.ui === 'none' ? [] : playwrightArgs(selection)));
+            // One entry per parallel browser test job: its projects, specs and shard.
+            core.setOutput('ui-shards', JSON.stringify(selection.ui === 'none' ? [] : browserShards(selection)));
             await core.summary.addRaw(summary(selection)).write();
 
   static:
@@ -172,17 +173,21 @@ jobs:
           docker run --rm --volume "$PWD:/workspace" "$CI_TOOLS" ansible-playbook \
             -i deploy/proxmox/inventory.example.yml deploy/proxmox/guests.yml --syntax-check
 
-  build:
-    name: Build and test
+  # The production image is built once. Every browser test job tests this same
+  # image, and publish pushes it for release only after all of them passed.
+  image:
+    name: Build the production image
     needs: changes
     if: needs.changes.outputs.ui != 'none'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     outputs:
+      id: ${{ steps.save.outputs.id }}
+      cache-key: ${{ steps.save.outputs.cache-key }}
       preview-artifact: ${{ steps.upload_image_ref.outcome == 'success' && format('image-ref-{0}', github.run_id) || steps.upload_tested_image.outcome == 'success' && format('image-{0}', github.run_id) || '' }}
     permissions:
       contents: read
-      # Publish tested main images and separate same-repository PR preview images.
+      # Push same-repository PR preview images.
       packages: write
     steps:
       - name: Check out source
@@ -207,6 +212,7 @@ jobs:
           DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
         with:
           dependencies: 'true'
+          prepare-workspace: 'false'
 
       - name: Sign out of the image registry
         if: always()
@@ -222,6 +228,139 @@ jobs:
         run: |
           docker build --build-arg "DEPENDENCIES_IMAGE=$DEPENDENCIES_IMAGE" \
             --tag openjury:ci --label "org.opencontainers.image.revision=${{ github.sha }}" .
+
+      # The test jobs and publish load this archive from the Actions cache, not
+      # artifact storage, so a full artifact quota cannot block them or a release.
+      - name: Save image for the test jobs
+        id: save
+        run: |
+          mkdir -p "$RUNNER_TEMP/image"
+          docker save --output "$RUNNER_TEMP/image/image.tar" openjury:ci
+          id="$(docker image inspect openjury:ci --format '{{.Id}}')"
+          echo "$id" > "$RUNNER_TEMP/image/image.id"
+          cp -R supabase/migrations "$RUNNER_TEMP/image/migrations"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "cache-key=openjury-image-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Cache image for the test jobs
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/image
+          key: ${{ steps.save.outputs.cache-key }}
+
+      # Previews pull by digest, downloading only layers the dev VM lacks. Fork PRs
+      # get a read-only token, so they keep using the image archive below. The
+      # preview deploys only after `checks`, so only once every browser test passed.
+      - name: Publish PR image for the dev preview
+        id: preview-image
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DOCKER_CONFIG: ${{ runner.temp }}/registry-auth
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="ghcr.io/${GITHUB_REPOSITORY,,}-preview:pr-$PR_NUMBER-$HEAD_SHA"
+          trap 'docker logout ghcr.io; rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag openjury:ci "$tag"
+          docker push "$tag"
+          image="$(docker image inspect "$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' \
+            | grep "^ghcr.io/${GITHUB_REPOSITORY,,}-preview@sha256:")"
+          mkdir -p "$RUNNER_TEMP/image-ref"
+          echo "$image" > "$RUNNER_TEMP/image-ref/image.ref"
+          # The preview applies these to its own disposable Supabase backend.
+          cp -R supabase/migrations "$RUNNER_TEMP/image-ref/migrations"
+
+      - name: Upload PR image reference
+        id: upload_image_ref
+        if: steps.preview-image.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        with:
+          name: image-ref-${{ github.run_id }}
+          path: ${{ runner.temp }}/image-ref/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload tested image
+        id: upload_tested_image
+        if: github.event_name == 'pull_request' && steps.preview-image.outcome != 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        with:
+          name: image-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/image/image.tar
+            ${{ runner.temp }}/image/image.id
+            ${{ runner.temp }}/image/migrations/
+          archive: true
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  test:
+    name: Browser tests (${{ matrix.shard.name }})
+    needs: [changes, image]
+    if: needs.changes.outputs.ui != 'none'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      # Every shard reports its own failures; a re-run repeats only failed shards.
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.ui-shards) }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The prebuilt images are private: unauthenticated pulls fail, and both
+      # images would be rebuilt (~2 minutes). Credentials stay in a job-local file.
+      - name: Sign in to read prebuilt CI images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin \
+            || echo "::notice::Could not sign in to GHCR; CI images are built locally on a cache miss."
+
+      - name: Prepare prebuilt CI images
+        id: ci-images
+        uses: ./.github/actions/ci-images
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+
+      - name: Sign out of the image registry
+        if: always()
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/ci-images-auth
+        run: |
+          docker logout ghcr.io || true
+          rm -rf "$DOCKER_CONFIG"
+
+      - name: Restore the production image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/image
+          key: ${{ needs.image.outputs.cache-key }}
+          fail-on-cache-miss: true
+
+      - name: Load the production image
+        env:
+          IMAGE_ID: ${{ needs.image.outputs.id }}
+        run: |
+          docker load --input "$RUNNER_TEMP/image/image.tar"
+          [[ "$(docker image inspect openjury:ci --format '{{.Id}}')" == "$IMAGE_ID" ]]
+          rm -rf "$RUNNER_TEMP/image"
 
       - name: Start production image
         run: |
@@ -247,23 +386,68 @@ jobs:
       - name: Test production image
         shell: bash
         run: |
-          # Projects and specs chosen by the changes job; empty runs everything.
+          # This shard's projects, specs and share, chosen by the changes job.
           mapfile -t selected < <(jq -r '.[]' <<< "$UI_ARGS")
           started=$SECONDS
           docker run --rm --init --network host --ipc host \
             --volume "$PWD:/workspace" --env PLAYWRIGHT_BASE_URL \
             "$CI_TOOLS" npm run test:e2e -- "${selected[@]}"
           elapsed=$((SECONDS - started))
-          printf '### Browser tests\n`%s` took %ss (soft budget %ss)\n' \
-            "${selected[*]:-all projects}" "$elapsed" "$UI_BUDGET_SECONDS" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Browser tests (%s)\n`%s` took %ss (soft budget %ss)\n' \
+            "$SHARD" "${selected[*]}" "$elapsed" "$UI_BUDGET_SECONDS" >> "$GITHUB_STEP_SUMMARY"
           if (( elapsed > UI_BUDGET_SECONDS )); then
-            echo "::warning::Browser tests took ${elapsed}s, over the ${UI_BUDGET_SECONDS}s soft budget. See docs/ci-cd.md."
+            echo "::warning::Browser tests ($SHARD) took ${elapsed}s, over the ${UI_BUDGET_SECONDS}s soft budget. See docs/ci-cd.md."
           fi
         env:
           CI_TOOLS: ${{ steps.ci-images.outputs.tools }}
           PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
-          UI_ARGS: ${{ needs.changes.outputs.ui-args }}
-          UI_BUDGET_SECONDS: ${{ needs.changes.outputs.ui == 'all' && '240' || '150' }}
+          SHARD: ${{ matrix.shard.name }}
+          UI_ARGS: ${{ toJSON(matrix.shard.args) }}
+          UI_BUDGET_SECONDS: ${{ matrix.shard.budget }}
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: playwright-report-${{ github.run_id }}-${{ matrix.shard.id }}
+          overwrite: true
+          path: playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Show container logs
+        if: always()
+        run: docker logs openjury-ci || true
+
+      - name: Remove container
+        if: always()
+        run: docker rm --force openjury-ci || true
+
+  # Runs only after every browser test job passed (`needs` requires success).
+  publish:
+    name: Publish tested main image
+    needs: [image, test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Restore the tested image
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/image
+          key: ${{ needs.image.outputs.cache-key }}
+          fail-on-cache-miss: true
+
+      - name: Load the tested image
+        env:
+          IMAGE_ID: ${{ needs.image.outputs.id }}
+        run: |
+          docker load --input "$RUNNER_TEMP/image/image.tar"
+          [[ "$(docker image inspect openjury:ci --format '{{.Id}}')" == "$IMAGE_ID" ]]
 
       - name: Publish tested main image
         id: main-image
@@ -287,90 +471,9 @@ jobs:
           echo "digest=${image#*@}" >> "$GITHUB_OUTPUT"
           printf '### Tested main image\n`%s`\n' "$tag" >> "$GITHUB_STEP_SUMMARY"
 
-      # Previews pull by digest, downloading only layers the dev VM lacks. Fork PRs
-      # get a read-only token, so they keep using the image archive below.
-      - name: Publish tested PR image for the dev preview
-        id: preview-image
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          DOCKER_CONFIG: ${{ runner.temp }}/registry-auth
-        shell: bash
-        run: |
-          set -euo pipefail
-          tag="ghcr.io/${GITHUB_REPOSITORY,,}-preview:pr-$PR_NUMBER-$HEAD_SHA"
-          trap 'docker logout ghcr.io; rm -rf "$DOCKER_CONFIG"' EXIT
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker tag openjury:ci "$tag"
-          docker push "$tag"
-          image="$(docker image inspect "$tag" --format '{{range .RepoDigests}}{{println .}}{{end}}' \
-            | grep "^ghcr.io/${GITHUB_REPOSITORY,,}-preview@sha256:")"
-          mkdir -p "$RUNNER_TEMP/image-ref"
-          echo "$image" > "$RUNNER_TEMP/image-ref/image.ref"
-          # The preview applies these to its own disposable Supabase backend.
-          cp -R supabase/migrations "$RUNNER_TEMP/image-ref/migrations"
-
-      - name: Upload tested PR image reference
-        id: upload_image_ref
-        if: steps.preview-image.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        continue-on-error: ${{ github.event_name == 'pull_request' }}
-        with:
-          name: image-ref-${{ github.run_id }}
-          path: ${{ runner.temp }}/image-ref/
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Save tested image
-        if: github.event_name == 'pull_request' && steps.preview-image.outcome != 'success'
-        run: |
-          mkdir -p "$RUNNER_TEMP/image"
-          docker save --output "$RUNNER_TEMP/image/image.tar" openjury:ci
-          docker image inspect openjury:ci --format '{{.Id}}' > "$RUNNER_TEMP/image/image.id"
-          cp -R supabase/migrations "$RUNNER_TEMP/image/migrations"
-
-      - name: Upload tested image
-        id: upload_tested_image
-        if: github.event_name == 'pull_request' && steps.preview-image.outcome != 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        continue-on-error: ${{ github.event_name == 'pull_request' }}
-        with:
-          name: image-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/image/image.tar
-            ${{ runner.temp }}/image/image.id
-            ${{ runner.temp }}/image/migrations/
-          archive: true
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 3
-          compression-level: 0
-
-      - name: Upload Playwright report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        continue-on-error: true
-        with:
-          name: playwright-report-${{ github.run_id }}
-          overwrite: true
-          path: playwright-report/
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Show container logs
-        if: always()
-        run: docker logs openjury-ci || true
-
-      - name: Remove container
-        if: always()
-        run: docker rm --force openjury-ci || true
-
   checks:
     name: checks
-    needs: [changes, static, unit, deploy, build]
+    needs: [changes, static, unit, deploy, image, test, publish]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -385,7 +488,11 @@ jobs:
           DEPLOY_SELECTED: ${{ needs.changes.outputs.deploy }}
           DEPLOY_RESULT: ${{ needs.deploy.result }}
           UI_LEVEL: ${{ needs.changes.outputs.ui }}
-          BUILD_RESULT: ${{ needs.build.result }}
+          IMAGE_RESULT: ${{ needs.image.result }}
+          # One result for all browser test jobs: success only if every shard passed.
+          TEST_RESULT: ${{ needs.test.result }}
+          MAIN_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
         run: |
           require() {
             if [[ "$2" == true && "$3" == success ]] || [[ "$2" == false && "$3" == skipped ]]; then
@@ -404,16 +511,23 @@ jobs:
             smoke|chromium|all) build=true ;;
             *) build=invalid ;;
           esac
-          require "Build and test" "$build" "$BUILD_RESULT"
+          require "Build the production image" "$build" "$IMAGE_RESULT"
+          require "Browser tests" "$build" "$TEST_RESULT"
+          case "$MAIN_PUSH" in
+            true) publish=$build ;;
+            false) publish=false ;;
+            *) publish=invalid ;;
+          esac
+          require "Publish tested main image" "$publish" "$PUBLISH_RESULT"
 
   preview:
     name: PR preview
-    needs: [build, checks]
+    needs: [image, checks]
     if: >-
       github.event_name == 'pull_request' &&
       vars.PREVIEW_CD_ENABLED == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      needs.build.outputs.preview-artifact != ''
+      needs.image.outputs.preview-artifact != ''
     # Pin existing reusable orchestration; main may still have only workflow_run.
     uses: jupe/OpenJury/.github/workflows/preview.yml@50d123dcc5a2600c27fa91a540be7501ed46e252
     permissions:
@@ -425,4 +539,4 @@ jobs:
     with:
       pr: ${{ github.event.pull_request.number }}
       sha: ${{ github.event.pull_request.head.sha }}
-      artifact: ${{ needs.build.outputs.preview-artifact }}
+      artifact: ${{ needs.image.outputs.preview-artifact }}
