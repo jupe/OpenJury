@@ -1814,9 +1814,12 @@ test("an existing entry changes only in its final save, and a large photo must f
   await pickLarge();
   await expect(page.getByRole("button", { name: "Preparing photo…" })).toBeDisabled();
   await page.getByRole("button", { name: "Cancel" }).click();
-  await release();
+  // Reopened before the cancelled resize finishes: Save is not held up by it.
   await edit.click();
+  await expect(page.getByRole("button", { name: "Save submission" })).toBeEnabled();
+  await release();
   await expect(page.getByText("1 new image selected.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save submission" })).toBeEnabled();
 
   // Prepared: scaled under the limit and ready to save.
   await page.getByRole("textbox", { name: "Entry title" }).fill("New title");

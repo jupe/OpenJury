@@ -973,6 +973,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
 
   function cancelEditing() {
     selection.current++;
+    setPreparing(0);
     setTitle(loaded.current?.title ?? submission?.title ?? "");
     setSubmissionText(loaded.current?.text ?? submission?.submission_text ?? "");
     setNewFiles([]);
@@ -996,7 +997,8 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     try {
       selected = await Promise.all(picked.map(fitImage));
     } finally {
-      setPreparing((count) => Math.max(0, count - 1));
+      // A cancelled pick was already uncounted by Cancel.
+      if (generation === selection.current) setPreparing((count) => Math.max(0, count - 1));
     }
     if (generation !== selection.current) return;
     const existing = append ? newFiles : [];
