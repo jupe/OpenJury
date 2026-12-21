@@ -1563,7 +1563,7 @@ test("text competitions accept editable text submissions without uploading media
   }]);
   await expect(page.getByRole("status")).toContainText("Thanks for taking part! Your entry has been saved.");
   // The sent text stays readable from the summary.
-  await page.getByText("Show your text").click();
+  await page.getByText("Read your entry").click();
   await expect(page.getByText(/First line\s+Second line/)).toBeVisible();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("status")).toHaveCount(0);
@@ -1766,6 +1766,101 @@ test("coming back from the camera or photo picker keeps the entry form in place 
   await gallery.setInputFiles({ name: "late.png", mimeType: "image/png", buffer: png });
   await expect(page.getByText("1 new image selected.")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Entry title" })).toHaveValue("Taken just now");
+});
+
+test("an existing entry changes only in its final save, and a large photo must finish preparing @mobile", async ({ page }) => {
+  await configure(page, true);
+  const existing = { id: groupId, title: "Old title", media_keys: [`${secondId}/${groupId}/00000000-0000-4000-8000-000000000301.png`] };
+  const saves: Array<{ p_title: string }> = [];
+  let failUpload = true;
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{ id: secondId, group_id: groupId, name: "Phone photos", status: "submission", submission_deadline: null, voting_deadline: null, competition_participants: [{ role: "participant" }] }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [existing] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/save_submission`, (route) => {
+    saves.push(route.request().postDataJSON());
+    return route.fulfill({ json: groupId });
+  });
+  await page.route(`${supabaseURL}/storage/v1/object/**`, (route) => {
+    if (route.request().method() === "POST") {
+      return failUpload
+        ? route.fulfill({ status: 400, json: { statusCode: "403", error: "Forbidden", message: "Upload denied" } })
+        : route.fulfill({ json: { Key: "uploaded.png" } });
+    }
+    return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
+  });
+  // Resizing a large photo waits until the test lets it finish.
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap.bind(window);
+    const held: Array<() => void> = [];
+    Object.assign(window, { releasePhotos: () => held.splice(0).forEach((release) => release()) });
+    window.createImageBitmap = (() => new Promise((resolve) => {
+      held.push(() => void decode(new ImageData(4, 3)).then(resolve));
+    })) as typeof window.createImageBitmap;
+  });
+  const pickLarge = () => page.locator('input[type="file"]:not([capture])').evaluate((element) => {
+    const input = element as HTMLInputElement;
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(11 * 1024 * 1024)], "big.jpg", { type: "image/jpeg" }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const release = () => page.evaluate(() => (window as unknown as { releasePhotos: () => void }).releasePhotos());
+  await page.goto(`/competition/${secondId}`);
+  const edit = page.getByRole("button", { name: "Edit", exact: true });
+
+  // Cancelled while preparing: the late result does not come back.
+  await edit.click();
+  await pickLarge();
+  await expect(page.getByRole("button", { name: "Preparing photo…" })).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  // Reopened before the cancelled resize finishes: Save is not held up by it.
+  await edit.click();
+  await expect(page.getByRole("button", { name: "Save submission" })).toBeEnabled();
+  await release();
+  await expect(page.getByText("1 new image selected.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save submission" })).toBeEnabled();
+
+  // Prepared: scaled under the limit and ready to save.
+  await page.getByRole("textbox", { name: "Entry title" }).fill("New title");
+  await pickLarge();
+  await release();
+  await expect(page.getByText("1 new image selected.")).toBeVisible();
+  // A failed upload saves nothing: the entry keeps its old title.
+  await page.getByRole("button", { name: "Save submission" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Upload denied");
+  expect(saves).toEqual([]);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("region", { name: "Your entry" })).toContainText("Old title");
+  // Retried, it is one save with the new title and both photos.
+  failUpload = false;
+  await edit.click();
+  await page.getByRole("textbox", { name: "Entry title" }).fill("New title");
+  await pickLarge();
+  await release();
+  await page.getByRole("button", { name: "Save submission" }).click();
+  await expect(page.getByRole("status")).toContainText("Thanks for taking part! Your entry has been saved.");
+  expect(saves).toHaveLength(1);
+  expect(saves[0]).toMatchObject({ p_entry_id: groupId, p_title: "New title" });
+  expect((saves[0] as unknown as { p_media_keys: string[] }).p_media_keys).toHaveLength(2);
+});
+
+test("a competition that becomes unavailable is cleared on refresh", async ({ page }) => {
+  await configure(page, true);
+  let available = true;
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: available
+      ? [{ id: secondId, group_id: groupId, name: "Soon gone", status: "submission", submission_deadline: null, voting_deadline: null, competition_participants: [{ role: "participant" }] }]
+      : [],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [{ id: groupId, title: "My entry", media_keys: [] }] }));
+  await page.goto(`/competition/${secondId}`);
+  await expect(page.getByRole("region", { name: "Your entry" })).toContainText("My entry");
+  available = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Competition not found or access denied.");
+  await expect(page.getByText("My entry")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Soon gone" })).toHaveCount(0);
 });
 
 test("off-screen private voting media is deferred until scrolling @mobile", async ({ page }) => {

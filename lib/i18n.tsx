@@ -542,7 +542,7 @@ const finnish: Record<string, string> = {
   "Submit an entry": "Lähetä ehdotus",
   "Submit entry": "Lähetä ehdotus",
   "Edit": "Muokkaa",
-  "Show your text": "Näytä tekstisi",
+  "Preparing photo…": "Valmistellaan kuvaa…",
   "Choose from gallery": "Valitse galleriasta",
   "Add at least one photo: a photo entry cannot be saved without one.": "Lisää vähintään yksi kuva: kuvaehdotusta ei voi tallentaa ilman kuvaa.",
   "Add at least one photo to your entry.": "Lisää ehdotukseesi vähintään yksi kuva.",
