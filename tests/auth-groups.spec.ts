@@ -4151,6 +4151,64 @@ test("competition admin tabs follow the ARIA tabs pattern and keep the tab in th
   await expect(page.getByText("Lemon tart")).toBeVisible();
 });
 
+test("the competition admin header is icon-first and fits a 320 px phone @mobile", async ({ page }) => {
+  const competitionId = "33333333-3333-4333-8333-333333333333";
+  let status = "submission";
+  await configure(page, true);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{ id: competitionId, group_id: groupId, name: "Autumn bake-off", status, submission_deadline: null, voting_deadline: null }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_submissions`, (route) =>
+    route.fulfill({ json: [{ id: secondId, creator_id: userId, title: "Lemon tart", media_keys: [] }] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_review_results`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_review_category_results`, (route) => route.fulfill({ json: [] }));
+
+  for (const [phase, names, action, label, hint] of [
+    ["submission", ["Overview", "Attendees (1)", "Entries (1)", "Settings"], "Close submissions and start voting", "Start voting",
+      "Entries are numbered for blind voting and can no longer be changed."],
+    ["voting", ["Overview", "Attendees (1)", "Entries (1)", "Results", "Settings"], "Close voting", "Close voting",
+      "Ballots can no longer be changed, and you can review results before publishing them."],
+  ] as const) {
+    status = phase;
+    await page.goto(`/competition/${competitionId}/admin`);
+    const tabs = page.getByRole("tablist", { name: "Competition admin sections" }).getByRole("tab");
+    await expect(tabs).toHaveCount(names.length);
+    // Icon-only tabs keep their label and count as their name and tooltip.
+    for (const [index, name] of names.entries()) {
+      await expect(tabs.nth(index)).toHaveAccessibleName(name);
+      await expect(tabs.nth(index)).toHaveAttribute("title", name);
+    }
+    const boxes = await tabs.evaluateAll((elements) => elements.map((element) => {
+      const box = element.getBoundingClientRect();
+      const label = element.querySelector(".tab-label")!.getBoundingClientRect();
+      return { top: box.top, height: box.height, labelWidth: label.width };
+    }));
+    // Every tab shares one row, at least 44 px tall, with its label visually hidden.
+    expect(new Set(boxes.map((box) => box.top)).size).toBe(1);
+    for (const box of boxes) {
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.labelWidth).toBeLessThanOrEqual(1);
+    }
+    await expect(page.getByText(`Status: ${phase === "voting" ? "Voting" : "Open for entries"}`)).toBeVisible();
+    // The next phase is one short button on a single line; the whole action is its name.
+    const next = page.getByRole("button", { name: action, exact: true });
+    await expect(next).toHaveText(label);
+    await expect(next).toHaveAccessibleDescription(hint);
+    await expect(next).toHaveAttribute("title", `${action}. ${hint}`);
+    const height = await next.evaluate((element) => element.getBoundingClientRect().height);
+    expect(height).toBeLessThan(56);
+    await expectPhoneLayout(page);
+  }
+
+  // From 768 px the labels show beside the icons, and the counts stay a badge.
+  await page.setViewportSize({ width: 1024, height: 800 });
+  const attendees = page.getByRole("tab", { name: "Attendees (1)" });
+  await expect(attendees.locator(".tab-label")).toBeVisible();
+  await expect(attendees.locator(".tab-icon")).toHaveAttribute("data-count", "1");
+  expect(await attendees.locator(".tab-count").evaluate((element) => element.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
+});
+
 test("admins move a competition through its lifecycle after confirming", async ({ page }) => {
   const competitionId = "33333333-3333-4333-8333-333333333333";
   let status = "draft";

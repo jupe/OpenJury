@@ -1,5 +1,6 @@
 "use client";
 
+import { Icon, type IconName } from "@/components/IconButton";
 import { useLocale } from "@/lib/i18n";
 
 const labels: Record<string, string> = {
@@ -18,6 +19,15 @@ const styles: Record<string, string> = {
   results_published: "bg-golden text-charcoal",
 };
 
+// Each phase also has a symbol, so it can be told apart at a glance; the word stays beside it.
+const icons: Record<string, IconName> = {
+  draft: "edit",
+  submission: "addImage",
+  voting: "ballot",
+  review_pending: "view",
+  results_published: "trophy",
+};
+
 export function statusLabel(status: string) {
   return labels[status] ?? status;
 }
@@ -26,7 +36,8 @@ export function statusLabel(status: string) {
 export function StatusBadge({ status, compact = false }: { status: string; compact?: boolean }) {
   const { t } = useLocale();
   return (
-    <span className={`inline-flex rounded-full text-xs font-semibold ${compact ? "shrink-0 whitespace-nowrap px-2 py-0.5" : "px-3 py-1"} ${styles[status] ?? styles.draft}`}>
+    <span className={`status-badge inline-flex items-center gap-1 rounded-full text-xs font-semibold ${compact ? "shrink-0 whitespace-nowrap px-2 py-0.5" : "px-2.5 py-1"} ${styles[status] ?? styles.draft}`}>
+      <Icon name={icons[status] ?? "edit"} className="size-3.5 shrink-0" />
       {t(statusLabel(status))}
     </span>
   );
@@ -36,22 +47,32 @@ export function StatusBadge({ status, compact = false }: { status: string; compa
  * The admin's next manual step in the lifecycle enforced by
  * transition_competition. Review is finished by publishing results instead.
  */
-export const nextTransition: Record<string, { target: string; action: string; confirm: string; error: string }> = {
+export const nextTransition: Record<string, { target: string; action: string; label: string; icon: IconName; hint: string; confirm: string; error: string }> = {
   draft: {
     target: "submission",
     action: "Open submissions",
+    label: "Open submissions",
+    icon: "play",
+    hint: "Members can then submit entries, and the draft can no longer be edited.",
     error: "Unable to open submissions: {error}",
     confirm: "Open submissions? Members can then submit entries, and the draft can no longer be edited.",
   },
   submission: {
     target: "voting",
     action: "Close submissions and start voting",
+    // The visible label is the end of the action, so the button's name still contains it.
+    label: "Start voting",
+    icon: "play",
+    hint: "Entries are numbered for blind voting and can no longer be changed.",
     error: "Unable to close submissions and start voting: {error}",
     confirm: "Close submissions and start voting? Entries are numbered for blind voting and can no longer be changed.",
   },
   voting: {
     target: "review_pending",
     action: "Close voting",
+    label: "Close voting",
+    icon: "lock",
+    hint: "Ballots can no longer be changed, and you can review results before publishing them.",
     error: "Unable to close voting: {error}",
     confirm: "Close voting? Ballots can no longer be changed, and you can review results before publishing them.",
   },
