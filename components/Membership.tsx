@@ -6,6 +6,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
+import { noteInstallTrigger } from "@/lib/install-timing";
 import { useContextLocale, useLocale, useTranslateRef } from "@/lib/i18n";
 import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
@@ -120,6 +121,7 @@ export function InviteAcceptance({ token }: { token: string }) {
         setJoining(false);
         return;
       }
+      noteInstallTrigger("joined-group");
       router.push(`/group/${encodeURIComponent(result.group_id)}`);
     } catch (failure) {
       setError(t("Unable to join the group: {error}", { error: t(failureMessage(failure)) }));

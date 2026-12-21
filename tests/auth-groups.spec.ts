@@ -334,21 +334,128 @@ test(`${platform} notifications request permission only on opt-in and can be dis
 });
 }
 
+/** A visitor who was here earlier, long enough ago to count as coming back. */
+async function returningVisitor(page: Page) {
+  await page.addInitScript(() => localStorage.setItem("openjury:install-offer",
+    JSON.stringify({ visits: 1, lastVisit: Date.now() - 24 * 60 * 60 * 1000, engaged: [], dismissedAt: null })));
+}
+
+async function withUserAgent(page: Page, userAgent: string) {
+  await page.addInitScript((userAgent) => {
+    Object.defineProperty(navigator, "userAgent", { value: userAgent });
+    Object.defineProperty(navigator, "platform", { value: /iPhone/.test(userAgent) ? "iPhone" : "Linux armv8l" });
+    Object.defineProperty(navigator, "maxTouchPoints", { value: 5 });
+  }, userAgent);
+}
+
+/** Fires the browser's own install offer, as Chrome and Samsung Internet do, and records its use. */
+async function offerBrowserInstall(page: Page) {
+  await page.evaluate(() => {
+    const event = new Event("beforeinstallprompt", { cancelable: true }) as Event & Record<string, unknown>;
+    event.prompt = async () => { document.documentElement.dataset.installPrompted = "true"; };
+    event.userChoice = Promise.resolve({ outcome: "accepted" });
+    window.dispatchEvent(event);
+  });
+}
+
+test("a first visit to the welcome page links to the install steps instead of showing them @mobile", async ({ page }) => {
+  await configure(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Competitions for every community" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Add OpenJury to your Home Screen" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Install the app" }).click();
+  await expect(page).toHaveURL(/\/install$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Add OpenJury to your Home Screen" })).toBeVisible();
+});
+
 for (const locale of ["en", "fi"] as const) {
-  test(`welcome page explains both Home Screen installations (${locale}) @mobile`, async ({ page }) => {
+  test(`a returning visitor's welcome page shows the install steps for this device (${locale}) @mobile`, async ({ page, isMobile }) => {
     await configure(page);
+    await returningVisitor(page);
     await page.addInitScript((locale) => localStorage.setItem("openjury:locale", locale), locale);
     await page.goto("/");
     const guide = page.getByRole("region", { name: locale === "en" ? "Add OpenJury to your Home Screen" : "Lisää OpenJury aloitusnäyttöön" });
     await expect(guide).toBeVisible();
-    await expect(guide.getByRole("heading", { name: "iPhone / iPad" })).toBeVisible();
-    await expect(guide.getByRole("heading", { name: "Android" })).toBeVisible();
-    await expect(guide.getByRole("list")).toHaveCount(2);
-    await expect(guide.getByRole("listitem")).toHaveCount(8);
+    // The iPhone project runs Safari; the desktop project runs Chrome.
+    const own = isMobile
+      ? (locale === "en" ? "Safari on iPhone / iPad" : "Safari iPhonessa / iPadissa")
+      : (locale === "en" ? "This computer" : "Tämä tietokone");
+    await expect(guide.getByRole("heading", { name: own })).toBeVisible();
+    await expect(guide.getByText(locale === "en" ? "Other devices" : "Muut laitteet")).toBeVisible();
     await expect(guide).toContainText(locale === "en" ? "Allow notifications" : "Salli ilmoitukset");
-    await expectPhoneLayout(page);
+    if (isMobile) await expectPhoneLayout(page);
   });
 }
+
+const devices = [
+  { name: "Samsung Internet", ua: "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36", heading: "Samsung Internet", step: "Add page to → Home screen", button: true },
+  { name: "Chrome on a Pixel", ua: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36", heading: "Chrome on Android", step: "Install app", button: true },
+  { name: "Firefox on Android", ua: "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0", heading: "This browser on Android", step: "Open this site in Chrome or Samsung Internet", button: false },
+  { name: "Chrome on iPhone", ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1", heading: "This browser on iPhone / iPad", step: "Tap Share in the address bar", button: false },
+  { name: "an in-app browser", ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/470.0]", heading: "In-app browser", step: "choose Open in browser", button: false },
+];
+for (const device of devices) {
+  test(`the install page gives ${device.name} its own steps @android`, async ({ page }) => {
+    await configure(page);
+    await withUserAgent(page, device.ua);
+    await page.goto("/install");
+    const guide = page.getByRole("region", { name: "Add OpenJury to your Home Screen" });
+    await expect(guide.getByRole("heading", { name: device.heading, exact: true })).toBeVisible();
+    await expect(guide.getByRole("listitem").first()).toContainText(device.step);
+    await offerBrowserInstall(page);
+    const install = guide.getByRole("button", { name: "Install OpenJury" });
+    if (!device.button) {
+      await expect(install).toHaveCount(0);
+      return;
+    }
+    await install.click();
+    await expect(page.locator("html")).toHaveAttribute("data-install-prompted", "true");
+    // Installed: the steps step aside.
+    await expect(guide).toHaveCount(0);
+  });
+}
+
+test("the install page shows nothing to install inside the installed app @mobile", async ({ page }) => {
+  await configureAppMode(page);
+  await configure(page);
+  await page.goto("/install");
+  await expect(page.locator("main")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Add OpenJury to your Home Screen" })).toHaveCount(0);
+});
+
+test("the home install offer waits for engagement, installs in one tap and respects dismissal @mobile", async ({ page, isMobile }) => {
+  await configure(page, true);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Welcome back");
+  const offer = page.getByRole("heading", { name: "Install OpenJury" });
+  await expect(offer).toHaveCount(0);
+  // Joining a group, voting or creating an account earns the offer.
+  await page.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem("openjury:install-offer")!);
+    localStorage.setItem("openjury:install-offer", JSON.stringify({ ...state, engaged: ["voted"] }));
+  });
+  await page.reload();
+  await expect(offer).toBeVisible();
+  await expect(page.getByRole("link", { name: "Show me how" })).toHaveAttribute("href", "/install");
+  // Safari has no install prompt of its own; Chrome's makes it one tap.
+  if (!isMobile) {
+    await offerBrowserInstall(page);
+    await expect(page.getByRole("button", { name: "Install", exact: true })).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Not now" }).click();
+  await expect(offer).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Welcome back");
+  await expect(offer).toHaveCount(0);
+  const dismissedAt = await page.evaluate(() => JSON.parse(localStorage.getItem("openjury:install-offer")!).dismissedAt);
+  expect(typeof dismissedAt).toBe("number");
+});
+
+test("profile always links to the install steps @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.goto("/profile");
+  await expect(page.getByRole("link", { name: "Install the app" })).toHaveAttribute("href", "/install");
+});
 
 test("iOS browser explains Home Screen installation without requesting permission @mobile", async ({ page }) => {
   await configure(page, true);
