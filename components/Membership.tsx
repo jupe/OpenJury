@@ -754,6 +754,34 @@ const roleCopy: Record<CompetitionRoleName, { join: string; summary: string }> =
   audience: { join: "Join as audience", summary: "Vote on the entries. The audience does not submit entries." },
 };
 
+/** Roles this member can still switch to; none once fixed. */
+function availableRoles(status: string, role: CompetitionRoleName | null, hasEntry: boolean): CompetitionRoleName[] {
+  const beforeVoting = status === "draft" || status === "submission";
+  return role
+    ? (beforeVoting && !(role === "participant" && hasEntry) ? [role === "participant" ? "audience" : "participant"] : [])
+    : beforeVoting ? ["participant", "audience"] : status === "voting" ? ["audience"] : [];
+}
+
+/**
+ * What a role means, and why it can no longer change: the help text that the
+ * competition page keeps behind its "Instructions and details" disclosure.
+ */
+export function competitionRoleHelp({ status, role, hasEntry, allowParticipantVoting = false }: {
+  status: string;
+  role: CompetitionRoleName;
+  hasEntry: boolean;
+  allowParticipantVoting?: boolean;
+}) {
+  const beforeVoting = status === "draft" || status === "submission";
+  const summary = role === "participant" && allowParticipantVoting
+    ? "Submit your own entry and vote on other entries. You cannot vote on your own entry."
+    : roleCopy[role].summary;
+  const fixedReason = !availableRoles(status, role, hasEntry).length
+    ? (!beforeVoting ? "Roles are fixed once voting starts." : hasEntry ? "You have submitted an entry, so you stay a participant." : null)
+    : null;
+  return { summary, fixedReason };
+}
+
 /** Lets a member choose, or change while allowed, how they take part. */
 export function CompetitionRole({
   competitionId,
@@ -769,7 +797,10 @@ export function CompetitionRole({
   role: CompetitionRoleName | null;
   hasEntry: boolean;
   allowParticipantVoting?: boolean;
-  /** Inside the competition's own card: a chosen role takes one row, not a card. */
+  /**
+   * Inside the competition's own card: a chosen role takes one short row, not
+   * a card. Its help text is left to the page (see competitionRoleHelp).
+   */
   inline?: boolean;
   onChanged: () => void;
 }) {
@@ -778,13 +809,8 @@ export function CompetitionRole({
   const headingId = useId();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
-  const beforeVoting = status === "draft" || status === "submission";
-  const summary = (next: CompetitionRoleName) => next === "participant" && allowParticipantVoting
-    ? "Submit your own entry and vote on other entries. You cannot vote on your own entry."
-    : roleCopy[next].summary;
-  const available: CompetitionRoleName[] = role
-    ? (beforeVoting && !(role === "participant" && hasEntry) ? [role === "participant" ? "audience" : "participant"] : [])
-    : beforeVoting ? ["participant", "audience"] : status === "voting" ? ["audience"] : [];
+  const summary = (next: CompetitionRoleName) => competitionRoleHelp({ status, role: next, hasEntry, allowParticipantVoting }).summary;
+  const available = availableRoles(status, role, hasEntry);
 
   async function choose(next: CompetitionRoleName) {
     if (working) return;
@@ -801,22 +827,16 @@ export function CompetitionRole({
     }
   }
 
-  const fixedReason = role && !available.length
-    ? (!beforeVoting ? "Roles are fixed once voting starts." : hasEntry ? "You have submitted an entry, so you stay a participant." : null)
-    : null;
+  const fixedReason = role ? competitionRoleHelp({ status, role, hasEntry, allowParticipantVoting }).fixedReason : null;
   const roleStyle = (name: CompetitionRoleName) => name === "participant" ? "bg-indigo-50 text-indigo-700" : "bg-amber-50 text-amber-700";
 
   if (inline && role) {
     return (
-      <section aria-labelledby={headingId} className="border-t border-slate-100 pt-4">
-        <h2 id={headingId} className="sr-only">{t("How you take part")}</h2>
-        <div className="flex items-center gap-3">
-          <span aria-hidden className={`flex size-10 shrink-0 items-center justify-center rounded-full ${roleStyle(role)}`}><Icon name={role} /></span>
-          <div className="min-w-0 flex-1">
-            <p className="font-semibold text-slate-900">{t(role === "participant" ? "You are taking part as a participant." : "You are taking part as audience.")}</p>
-            <p className="text-sm">{t(summary(role))}</p>
-            {fixedReason && <p className="mt-1 text-sm text-slate-500">{t(fixedReason)}</p>}
-          </div>
+      <section aria-labelledby={headingId}>
+        <h3 id={headingId} className="sr-only">{t("How you take part")}</h3>
+        <div className="flex min-h-11 items-center gap-2">
+          <span aria-hidden className={`flex size-8 shrink-0 items-center justify-center rounded-full ${roleStyle(role)}`}><Icon name={role} className="size-4" /></span>
+          <p className="min-w-0 flex-1 text-sm font-medium text-slate-700">{t(role === "participant" ? "You are taking part as a participant." : "You are taking part as audience.")}</p>
           {available.map((next) => (
             <IconButton key={next} icon="swap" disabled={working} aria-label={t(next === "participant" ? "Switch to participant" : "Switch to audience")} onClick={() => void choose(next)} />
           ))}

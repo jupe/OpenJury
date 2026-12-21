@@ -514,6 +514,18 @@ html[data-theme="dark"] .platform-table .presence-offline {
   line-height: 1.2;
 }
 
+/* The competition page's topic strip: a short accent, so the name and the
+   member's own part fit the first screen. */
+.topic-banner.topic-banner-slim {
+  height: 2.5rem;
+}
+
+@media (min-width: 640px) {
+  .topic-banner.topic-banner-slim {
+    height: 3.5rem;
+  }
+}
+
 /* The member's one next step on a competition, under its title. */
 .next-step {
   display: flex;
