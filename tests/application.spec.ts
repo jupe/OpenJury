@@ -110,6 +110,52 @@ test("configured signed-out smoke navigation @mobile", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sign in to OpenJury" })).toBeVisible();
 });
 
+test("About dialog is accessible and localized @mobile", async ({ page }) => {
+  await page.route("**/runtime-config.js", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: 'window.__OPENJURY_CONFIG__ = {SUPABASE_URL: "https://foundation.supabase.co", SUPABASE_ANON_KEY: "public-test-anon"};',
+  }));
+  await page.route("https://foundation.supabase.co/**", (route) => route.abort());
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "About OpenJury" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "About OpenJury" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("Competitions and blind voting for communities.")).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "View project on GitHub" }))
+    .toHaveAttribute("href", "https://github.com/jupe/OpenJury");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await page.evaluate(() => localStorage.setItem("openjury:locale", "fi"));
+  await page.goto("/dashboard");
+  await page.getByRole("button", { name: "Tietoa OpenJurysta" }).click();
+  const finnishDialog = page.getByRole("dialog", { name: "Tietoa OpenJurysta" });
+  await expect(finnishDialog.getByText("Kilpailuja ja sokkoäänestyksiä yhteisöille.")).toBeVisible();
+  await expect(finnishDialog.getByRole("link", { name: "Tutustu projektiin GitHubissa" })).toBeVisible();
+  await finnishDialog.getByRole("button", { name: "Sulje" }).click();
+  await expect(finnishDialog).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("About dialog is available in demo mode @mobile", async ({ page }) => {
+  await page.route("**/runtime-config.js", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: "window.__OPENJURY_CONFIG__ = {};",
+  }));
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /^Account/ })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: "About OpenJury" }).click();
+  await expect(page.getByRole("dialog", { name: "About OpenJury" })).toBeVisible();
+  const account = await page.getByRole("button", { name: /^Account/ }).boundingBox();
+  expect(account).not.toBeNull();
+  expect(account!.x + account!.width).toBeLessThanOrEqual(320);
+});
+
 test("shared theme is present on public and sign-in screens @mobile", async ({ page, isMobile }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.route("**/runtime-config.js", (route) => route.fulfill({
