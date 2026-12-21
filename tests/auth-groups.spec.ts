@@ -5251,7 +5251,9 @@ for (const locale of ["en", "fi"] as const) {
     await expect(row.getByRole("cell").nth(2)).toHaveText("2");
     if (page.viewportSize()!.width >= 380) {
       await expect(row.getByRole("cell").nth(3).locator("time")).toHaveAttribute("datetime", "2026-01-02T03:04:00Z");
-      await expect(row.getByRole("cell").nth(3)).toHaveText(fi ? "2.1.26" : "1/2/26");
+      await expect(row.getByRole("cell").nth(3)).toHaveText(await page.evaluate((tag) => new Intl.DateTimeFormat(tag, {
+        day: "numeric", month: "numeric", year: "2-digit",
+      }).format(new Date("2026-01-02T03:04:00Z")), fi ? "fi-FI" : "en"));
     }
     await toggle("Summary club").click();
     const summary = page.locator(`[id="${await toggle("Summary club").getAttribute("aria-controls")}"]`);

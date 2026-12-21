@@ -683,7 +683,7 @@ export function PlatformGroups() {
                           <span aria-hidden="true" className="presence-online inline-block size-2 rounded-full bg-emerald-600" />
                           {active}
                         </span>
-                      ) : <span className="text-slate-400">0</span>}
+                      ) : <span className="text-slate-500">0</span>}
                     </td>
                     <td className="whitespace-nowrap pl-3 tabular-nums text-slate-600 overflow-hidden max-[379px]:invisible max-[379px]:p-0">
                       {group.created_at && <time dateTime={group.created_at} title={formatDateTime(group.created_at)}>{shortDate(group.created_at)}</time>}
@@ -692,6 +692,8 @@ export function PlatformGroups() {
                   <tr id={detailsId} hidden={!open} className={detailsRowClass}>
                     <td colSpan={4} className="px-2 pb-3">
                       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                        <dt className="font-medium">{t("Group name")}</dt>
+                        <dd className="break-words">{group.name}</dd>
                         <dt className="font-medium">{t("Members")}</dt>
                         <dd>
                           {t(group.member_count === 1 ? "{count} member" : "{count} members", { count: group.member_count })} · {t(group.admin_count === 1 ? "{count} admin" : "{count} admins", { count: group.admin_count })}
