@@ -19,7 +19,9 @@ const paths = {
   copy: "M9 9h11v11H9ZM15 9V4H4v11h5",
   manage: "M4 6h9m4 0h3M15 4a2 2 0 1 1 0 4 2 2 0 0 1 0-4ZM4 12h3m4 0h9M9 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4ZM4 18h11m4 0h1M17 16a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z",
   trophy: "M8 4h8v5a4 4 0 0 1-8 0V4ZM8 6H5v1a3 3 0 0 0 3 3m8-4h3v1a3 3 0 0 1-3 3m-4 3v4m-4 3h8",
-  participant: "M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16v4ZM13.5 6.5l4 4",
+  // An entry in a frame: participants take part with an entry. Not a pencil,
+  // which reads as "edit".
+  participant: "M4 5h16v14H4ZM4 16l4.5-4.5 4 4 2-2L20 19M15.5 9.5h.01",
   audience: "m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8L12 3Z",
   swap: "M4 7h16l-4-4M20 17H4l4 4",
   camera: "M4 8h3l2-3h6l2 3h3v11H4ZM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",

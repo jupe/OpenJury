@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { ButtonHTMLAttributes, ComponentProps } from "react";
+import type { ComponentProps } from "react";
 
 const baseClass = "app-button inline-flex min-h-12 max-w-full cursor-pointer items-center justify-center rounded-xl px-4 py-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-600 disabled:cursor-not-allowed disabled:opacity-50";
 const buttonClass = `${baseClass} bg-ribbon text-white shadow-sm hover:bg-ribbon-hover active:bg-ribbon-active`;
@@ -10,7 +10,7 @@ export default function Button({
   type = "button",
   variant = "primary",
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" }) {
+}: ComponentProps<"button"> & { variant?: "primary" | "secondary" }) {
   return <button type={type} className={`${variant === "secondary" ? secondaryClass : buttonClass} ${className}`} {...props} />;
 }
 
