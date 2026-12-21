@@ -74,6 +74,34 @@ function mediaType(file: File) {
   return EXTENSION_TYPES[file.name.split(".").pop()?.toLowerCase() ?? ""] ?? file.type;
 }
 
+/**
+ * A photo over the size limit, scaled down to fit when the browser can decode
+ * it (phone cameras save 50 MB+ shots). Anything else is returned unchanged
+ * and checked by the caller.
+ */
+async function fitImage(file: File): Promise<File> {
+  if (file.size <= MAX_MEDIA_SIZE || !MEDIA_TYPES.has(mediaType(file)) || !("createImageBitmap" in window)) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    for (const longest of [4096, 3072, 2048]) {
+      const scale = Math.min(1, longest / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+      if (blob && blob.size <= MAX_MEDIA_SIZE) {
+        bitmap.close();
+        return new File([blob], file.name.replace(/\.[^.]*$/, "") + ".jpg", { type: "image/jpeg" });
+      }
+    }
+    bitmap.close();
+  } catch {
+    // HEIC and the like do not decode in most browsers: the size check explains.
+  }
+  return file;
+}
+
 type Competition = {
   id: string;
   name: string;
@@ -204,7 +232,7 @@ function CompetitionInfo({ competition, categories, roleHelp, open, onToggle, bu
         aria-expanded={open}
         aria-controls={panelId}
         onClick={onToggle}
-        className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-lg py-2 text-left font-semibold text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+        className="flex min-h-11 w-full scroll-mt-24 cursor-pointer items-center gap-2 rounded-lg py-2 text-left font-semibold text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
       >
         <Icon name="info" className="size-5 shrink-0 text-indigo-700" />
         <span className="flex-1">{t("Instructions and details")}</span>
@@ -720,9 +748,15 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | LocalizedError>("");
   const [saveMessage, setSaveMessage] = useState("");
-  const [editingCompetition, setEditingCompetition] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const captureInput = useRef<HTMLInputElement>(null);
+  // A sent entry shows as a summary; Edit swaps it for the form until the
+  // member saves or cancels, so the old entry and the form never show together.
+  // Keyed by competition, so moving to another competition starts closed.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = editingId === competitionId;
+  const setEditing = (open: boolean) => setEditingId(open ? competitionId : null);
+  const editButton = useRef<HTMLButtonElement>(null);
   // Instructions and details start closed; "Read the instructions" opens them.
   const [infoOpen, setInfoOpen] = useState(false);
   const infoButton = useRef<HTMLButtonElement>(null);
@@ -731,17 +765,22 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
 
   const load = useCallback(async () => {
     const previous = loaded.current?.id === competitionId ? loaded.current : null;
-    setLoading(true);
     setError("");
-    setCompetition(null);
-    setGroupRole(null);
-    setSubmission(null);
-    setBlindEntries([]);
-    setCategories([]);
-    if (!previous) setBallotScores({});
-    setSavedBallots({});
-    setPublishedResults([]);
-    setPublishedCategoryResults([]);
+    // A refresh (back from the camera or photo picker, realtime, reconnect)
+    // keeps the page in place: tearing it down would scroll to the top and
+    // remove the file inputs while the picker may still be handing over a photo.
+    if (!previous) {
+      setLoading(true);
+      setCompetition(null);
+      setGroupRole(null);
+      setSubmission(null);
+      setBlindEntries([]);
+      setCategories([]);
+      setBallotScores({});
+      setSavedBallots({});
+      setPublishedResults([]);
+      setPublishedCategoryResults([]);
+    }
     try {
       const result = await client.from("competitions")
         .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name,default_locale),competition_participants(role)")
@@ -904,13 +943,35 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   }, [competition, load]);
 
   const editable = competition?.status === "submission" && submissionOpen && role === "participant";
-  const editorOpen = editable && (!submission || editingCompetition === competitionId);
+  // A first entry needs the form straight away; a sent one opens it with Edit.
+  const showForm = editable && (!submission || editing);
+
+  function startEditing() {
+    setSaveMessage("");
+    setEditing(true);
+    requestAnimationFrame(() => {
+      const heading = document.querySelector<HTMLElement>("#your-entry h2");
+      heading?.setAttribute("tabindex", "-1");
+      heading?.focus({ preventScroll: true });
+      document.getElementById("your-entry")?.scrollIntoView({ block: "start" });
+    });
+  }
+
+  function cancelEditing() {
+    setTitle(loaded.current?.title ?? submission?.title ?? "");
+    setSubmissionText(loaded.current?.text ?? submission?.submission_text ?? "");
+    setNewFiles([]);
+    setRemovedKeys([]);
+    setError("");
+    setEditing(false);
+    requestAnimationFrame(() => editButton.current?.focus());
+  }
   const canVote = role === "audience" || (role === "participant" && competition?.allow_participant_voting);
   const activeMedia = (submission?.media_keys || []).filter((key) => !removedKeys.includes(key));
   const maxSubmissionImages = competition?.max_submission_images ?? MAX_MEDIA_FILES;
 
-  function selectFiles(files: FileList | null, append = false) {
-    const selected = Array.from(files || []);
+  async function selectFiles(files: FileList | null, append = false) {
+    const selected = await Promise.all(Array.from(files || []).map(fitImage));
     const existing = append ? newFiles : [];
     const available = maxSubmissionImages - activeMedia.length - existing.length;
     if (selected.length > available) {
@@ -939,7 +1000,13 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving || !competition || !editable) return;
-    setEditingCompetition(competitionId);
+    if (competition.submission_type !== "text" && activeMedia.length + newFiles.length === 0) {
+      setError(t("Add at least one photo: a photo entry cannot be saved without one."));
+      setSaveMessage("");
+      return;
+    }
+    // A first save creates the entry; keep its form open until the save succeeds.
+    setEditing(true);
     setSaving(true);
     setError("");
     setSaveMessage("");
@@ -966,6 +1033,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           submission_text: submissionText.trim(),
         });
         acknowledge();
+        setEditing(false);
         setSaveMessage(t("Thanks for taking part! Your entry has been saved."));
         return;
       }
@@ -1012,6 +1080,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       acknowledge();
       setRemovedKeys([]);
       setNewFiles([]);
+      setEditing(false);
       if (fileInput.current) fileInput.current.value = "";
       const pendingCleanup = await cleanup([
         ...initialKeys.filter((key) => !desiredKeys.includes(key)),
@@ -1224,7 +1293,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     || (role && ["draft", "submission", "voting"].includes(competition.status)));
 
   // The member's own entry, as the first thing they look for once it is in.
-  const ownEntry = submission && role === "participant" && ["submission", "voting"].includes(competition.status) && (
+  const ownEntry = submission && role === "participant" && ["submission", "voting"].includes(competition.status) && !showForm && (
     <section aria-labelledby="own-entry-heading" className="own-entry flex items-center gap-3 rounded-xl border border-slate-200 p-2">
       {competition.submission_type === "text" ? (
         <span aria-hidden className="flex size-14 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500"><Icon name="text" className="size-6" /></span>
@@ -1250,23 +1319,21 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         )}
       </div>
       {editable && (
-        <IconButton
-          icon="edit"
-          aria-label={t("Edit your submission")}
-          aria-expanded={editorOpen}
-          aria-controls={editorOpen ? "your-entry" : undefined}
-          disabled={saving}
-          onClick={() => {
-            if (editorOpen) {
-              setEditingCompetition(null);
-            } else {
-              setEditingCompetition(competitionId);
-              requestAnimationFrame(() => document.getElementById("your-entry")?.scrollIntoView({ block: "start" }));
-            }
-          }}
-        />
+        <Button ref={editButton} variant="secondary" className="min-h-11 shrink-0 gap-1.5 px-3 py-2" onClick={startEditing}>
+          <Icon name="edit" className="size-4" />{t("Edit")}
+        </Button>
       )}
     </section>
+  );
+  // A sent text entry stays readable, a tap away.
+  const ownText = ownEntry && competition.submission_type === "text" && submission?.submission_text && (
+    <details className="own-entry-text rounded-xl border border-slate-200 px-3">
+      <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-semibold text-slate-900">{t("Show your text")}</summary>
+      <p className="whitespace-pre-wrap break-words pb-3 text-sm">{submission.submission_text}</p>
+    </details>
+  );
+  const savedNotice = saveMessage && !showForm && (
+    <p role="status" className="rounded-lg bg-emerald-50 p-3 font-medium text-emerald-800">{saveMessage}</p>
   );
 
   return (
@@ -1296,7 +1363,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         <section aria-labelledby="participation-heading" className="participation space-y-3">
           <h2 id="participation-heading" className="sr-only">{t("Your participation")}</h2>
           {/* While entries are open the entry is the member's part; while voting, the ballot comes first. */}
-          {competition.status !== "voting" && ownEntry}
+          {competition.status !== "voting" && <>{ownEntry}{ownText}{savedNotice}</>}
           {competition.status === "results_published" && myPlace && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-amber-50 p-3">
               <p className="my-result flex min-w-0 items-center gap-3 font-semibold text-slate-900" data-testid="my-result">
@@ -1341,7 +1408,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
               )}
             </div>
           )}
-          {competition.status === "voting" && ownEntry}
+          {competition.status === "voting" && <>{ownEntry}{ownText}</>}
           {role && ["draft", "submission", "voting"].includes(competition.status) && (
             <CompetitionRole
               inline
@@ -1379,7 +1446,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         />
       )}
 
-      {editorOpen && (
+      {showForm && (
         <Card id="your-entry" title={t(submission ? "Edit your submission" : "Submit an entry")}>
           <form onSubmit={save} className="space-y-4" aria-busy={saving}>
             <label className="block">{t("Entry title")}
@@ -1426,47 +1493,67 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
                     setNewFiles((current) => current.filter((_, fileIndex) => fileIndex !== index));
                   }}
                 />
-                <div className="flex items-center gap-1">
-                  <IconButton icon="camera" aria-label={t("Take a photo")} onClick={() => captureInput.current?.click()} />
-                  <IconButton icon="addImage" aria-label={t("Add images")} onClick={() => fileInput.current?.click()} />
-                  <p className="ml-2 text-xs text-slate-500">{t("JPEG, PNG, WebP, HEIC, or HEIF · up to {count} images, 10 MB each", { count: maxSubmissionImages })}</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <Button variant="secondary" className="gap-2 px-3" onClick={() => captureInput.current?.click()}>
+                    <Icon name="camera" className="size-5 shrink-0" />{t("Take a photo")}
+                  </Button>
+                  <Button variant="secondary" className="gap-2 px-3" onClick={() => fileInput.current?.click()}>
+                    <Icon name="addImage" className="size-5 shrink-0" />{t("Choose from gallery")}
+                  </Button>
                 </div>
+                <p className="text-xs text-slate-500">{t("JPEG, PNG, WebP, HEIC, or HEIF · up to {count} images, 10 MB each", { count: maxSubmissionImages })}</p>
                 {/* image/* rather than a list of types: Android only opens its
                     photo picker (the gallery) for image/*. With a list it shows
                     a generic chooser of camera, camcorder and files instead.
                     The types are checked on selection. */}
+                {/* One photo per pick: with multiple, the picker waits for a
+                    separate Done tap that members miss. Pick again for more. */}
                 <input
                   ref={fileInput}
                   type="file"
                   accept="image/*"
-                  multiple
-                  aria-label={t("Add images")}
+                  aria-hidden="true"
+                  tabIndex={-1}
                   onChange={(event) => {
-                    selectFiles(event.target.files, true);
+                    const { files } = event.currentTarget;
+                    void selectFiles(files, true);
                     event.currentTarget.value = "";
                   }}
-                  className="hidden"
+                  className="sr-only"
                 />
                 <input
                   ref={captureInput}
                   type="file"
                   accept="image/*"
                   capture="environment"
-                  aria-label={t("Take a photo")}
+                  aria-hidden="true"
+                  tabIndex={-1}
                   onChange={(event) => {
-                    selectFiles(event.target.files, true);
+                    const { files } = event.currentTarget;
+                    void selectFiles(files, true);
                     event.currentTarget.value = "";
                   }}
-                  className="hidden"
+                  className="sr-only"
                 />
+                {activeMedia.length + newFiles.length === 0 && (
+                  <p className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-sm font-medium text-amber-800">
+                    <Icon name="addImage" className="size-5 shrink-0" />{t("Add at least one photo to your entry.")}
+                  </p>
+                )}
                 {newFiles.length > 0 && <p>{t(newFiles.length === 1 ? "1 new image selected." : "{count} new images selected.", { count: newFiles.length })}</p>}
                 {removedKeys.length > 0 && <p role="status">{t("Save submission to delete the removed images.")}</p>}
               </>
             )}
             {saveMessage && <p role="status" className="rounded-lg bg-emerald-50 p-3 font-medium text-emerald-800">{saveMessage}</p>}
             {error && <p role="alert"><ErrorText error={error} /></p>}
-            <div className="flex justify-end">
-              <IconButton type="submit" icon={saving ? "pending" : "save"} tone="primary" disabled={saving} aria-label={t(saving ? "Saving…" : "Save submission")} />
+            <div className="flex flex-wrap justify-end gap-2">
+              {submission && (
+                <Button variant="secondary" disabled={saving} onClick={cancelEditing}>{t("Cancel")}</Button>
+              )}
+              <Button type="submit" disabled={saving} className="gap-2">
+                <Icon name={saving ? "pending" : "save"} className="size-5" />
+                {t(saving ? "Saving…" : submission ? "Save submission" : "Submit entry")}
+              </Button>
             </div>
           </form>
         </Card>
@@ -1675,7 +1762,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           )}
         </Card>
       )}
-      {error && !editorOpen && <p role="alert"><ErrorText error={error} /></p>}
+      {error && !showForm && <p role="alert"><ErrorText error={error} /></p>}
     </div>
   );
 }
