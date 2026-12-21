@@ -44,7 +44,7 @@ export function DesktopSections() {
         return (
           <li key={section.href}>
             <Link href={section.href} aria-current={active ? "page" : undefined}
-              className="desktop-section flex min-h-12 items-center rounded-full px-4 text-sm font-semibold text-slate-700 hover:bg-slate-100">
+              className="desktop-section flex min-h-12 items-center rounded-full px-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 lg:px-4">
               {t(section.label)}
             </Link>
           </li>

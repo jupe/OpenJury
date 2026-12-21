@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useSyncExternalStore } from "react";
+import { Icon } from "@/components/IconButton";
 import LanguageSelect from "@/components/LanguageSelect";
 import { useLocale } from "@/lib/i18n";
 import { hasUnreadUpdates, updateNotes } from "@/lib/whats-new";
@@ -39,8 +40,10 @@ export function WhatsNewLink() {
   const unread = useSyncExternalStore(subscribe, () => hasUnreadUpdates(readSeen()), () => false);
   return (
     <Link href="/whats-new" aria-label={t(unread ? "What's new — unread updates" : "What's new")}
-      className="relative flex min-h-11 items-center rounded-xl px-2 text-sm font-semibold hover:bg-slate-100">
-      {t("What's new")}
+      title={t("What's new")}
+      className="relative flex min-h-11 min-w-11 items-center justify-center rounded-xl px-2 text-sm font-semibold hover:bg-slate-100">
+      <Icon name="text" className="size-5 lg:hidden" />
+      <span className="hidden lg:inline">{t("What's new")}</span>
       {unread && <span aria-hidden className="absolute top-1 right-0 size-2 rounded-full bg-indigo-600" />}
     </Link>
   );

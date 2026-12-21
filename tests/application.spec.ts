@@ -149,6 +149,21 @@ test("About dialog is available in demo mode @mobile", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto("/");
   await expect(page.getByRole("button", { name: /^Account/ })).toBeVisible({ timeout: 60_000 });
+  const updates = page.getByRole("link", { name: "What's new — unread updates" });
+  await expect(updates).toBeVisible();
+  for (const width of [320, 360, 375, 414, 480, 640, 768, 1024]) {
+    await page.setViewportSize({ width, height: 700 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `width ${width}`).toBe(true);
+    for (const control of [updates, page.getByRole("button", { name: /^Account/ })]) {
+      const box = await control.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 700 });
   await page.getByRole("button", { name: "About OpenJury" }).click();
   await expect(page.getByRole("dialog", { name: "About OpenJury" })).toBeVisible();
   const account = await page.getByRole("button", { name: /^Account/ }).boundingBox();
