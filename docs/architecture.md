@@ -83,7 +83,9 @@ The app has three main sections, defined once in `lib/navigation.ts`:
 
 Phones show the sections as a bottom tab bar, plus a fourth **Profile** tab.
 Wider screens show them as links in the header and reach Profile through the
-account menu. A page highlights the section its path belongs to, so a
+account menu. The header's information icon opens an About dialog with a link
+to the project on GitHub, whether or not a user is signed in. A page highlights
+the section its path belongs to, so a
 competition opened from a group page still highlights Competitions; its
 breadcrumb (Groups › group › competition) leads back to the group. New
 competitions are created from their group's page.
