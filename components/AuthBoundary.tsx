@@ -13,7 +13,7 @@ import { PlatformAdminMenu, PlatformAdminProvider } from "@/components/PlatformA
 import DemoToolbar from "@/components/DemoToolbar";
 import SocialProviderIcon from "@/components/SocialProviderIcon";
 import { useLocale } from "@/lib/i18n";
-import { removeDevicePush } from "@/lib/push-client";
+import { removePush } from "@/lib/push-coordinator";
 import { accountLabel, isValidUsername, normalizeUsername } from "@/lib/usernames";
 import { readLastSignIn, rememberSignIn, type LastSignIn } from "@/lib/sign-in-memory";
 import { signInWithUsername as requestUsernameSession } from "@/lib/username-sign-in";
@@ -61,7 +61,9 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [demo, setDemo] = useState(false);
-  const [sessionError, setSessionError] = useState("");
+  // The failure, translated when shown, so the message follows a language change.
+  // A null message means no detail: the configuration is the likely cause.
+  const [sessionError, setSessionError] = useState<{ message: string | null } | null>(null);
   const [linkError, setLinkError] = useState("");
   const [linkToken, setLinkToken] = useState("");
   const [actionError, setActionError] = useState("");
@@ -175,7 +177,7 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
           revision.current++;
           currentSession.current = nextSession;
           setSession(nextSession);
-          setSessionError("");
+          setSessionError(null);
           setActionError("");
           setMessage("");
           setLoading(false);
@@ -187,7 +189,7 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
         if (active && revision.current === initialRevision) {
           if (result.error) {
             setSession(null);
-            setSessionError(translate.current("Unable to load your session: {error}", { error: translate.current(result.error.message) }));
+            setSessionError({ message: result.error.message });
           } else {
             currentSession.current = result.data.session;
             setSession(result.data.session);
@@ -196,9 +198,7 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
         }
       } catch (error) {
         if (!active || revision.current !== initialRevision) return;
-        setSessionError(translate.current("Unable to load your session: {error}", {
-          error: error instanceof Error ? translate.current(error.message) : translate.current("Check the public Supabase configuration."),
-        }));
+        setSessionError({ message: error instanceof Error ? error.message : null });
         setLoading(false);
       }
     })();
@@ -360,7 +360,7 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
     setActionError("");
     try {
       if (currentSession.current && !currentSession.current.access_token.startsWith("demo-")) {
-        await removeDevicePush(currentSession.current.access_token).catch(() => {});
+        await removePush(currentSession.current.access_token).catch(() => {});
       }
       const { error } = await client.auth.signOut();
       if (!mounted.current) return;
@@ -380,14 +380,18 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
   // The account menu lives in the site header; a session only exists after hydration, so the slot is in the DOM.
   const accountSlot = (session || !loading) && typeof document !== "undefined" ? document.getElementById("account-menu-slot") : null;
   const banner = demo && <DemoToolbar userId={session?.user.id ?? null} />;
-  // Signed-out visitors choose their language where the account menu would be.
-  const languageSelect = !session && accountSlot && createPortal(<LanguageSelect compact />, accountSlot);
+  // Visitors choose their language where the account menu would be: when signed
+  // out, and on the screens below that show no account menu, even if signed in.
+  const languageChoice = accountSlot && createPortal(<LanguageSelect compact />, accountSlot);
+  const languageSelect = !session && languageChoice;
   if (loading) return <>{banner}<p role="status">{t(demo ? "Preparing the demo database…" : "Loading your session…")}</p></>;
   if (sessionError) {
-    return <>{banner}{languageSelect}<Card title={t("Session unavailable")}><p role="alert">{sessionError}</p><Button onClick={() => window.location.reload()}>{t("Retry session")}</Button></Card></>;
+    return <>{banner}{languageChoice}<Card title={t("Session unavailable")}><p role="alert">
+      {t("Unable to load your session: {error}", { error: t(sessionError.message ?? "Check the public Supabase configuration.") })}
+    </p><Button onClick={() => window.location.reload()}>{t("Retry session")}</Button></Card></>;
   }
   if (linkToken) {
-    return <>{languageSelect}<Card title={t("Confirm sign-in")}>
+    return <>{languageChoice}<Card title={t("Confirm sign-in")}>
       <p>{t("Continue to sign in to OpenJury. Email previews do not use your sign-in link.")}</p>
       <Button onClick={confirmLink} disabled={pending}>{t(pending ? "Signing in…" : "Continue to OpenJury")}</Button>
       {pending && <p role="status">{t("Signing in…")}</p>}

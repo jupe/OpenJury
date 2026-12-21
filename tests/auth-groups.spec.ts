@@ -499,7 +499,9 @@ test("enabling notifications answers instead of hanging when Android never repli
 
 type PushState = {
   permissionDelay: number; lookupDelay: number; lookupFails: boolean; subscribeDelay: number; unsubscribeDelay: number;
-  subscribed: boolean; subscribeCalls: number; unsubscribed: number;
+  unsubscribeFails: boolean; subscribed: boolean; subscribeCalls: number; unsubscribed: number; lookups: number;
+  // Runs once, after the code awaiting the next lookup has continued.
+  afterLookup: (() => void) | null;
 };
 
 /** Android push whose registration and removal take as long as the test sets. */
@@ -523,7 +525,8 @@ async function configureSlowPush(page: Page) {
     Object.defineProperty(navigator, "platform", { value: "Linux armv8l" });
     const state = {
       permissionDelay: 0, lookupDelay: 0, lookupFails: false, subscribeDelay: 25_000, unsubscribeDelay: 0,
-      subscribed: false, subscribeCalls: 0, unsubscribed: 0,
+      unsubscribeFails: false, subscribed: false, subscribeCalls: 0, unsubscribed: 0, lookups: 0,
+      afterLookup: null as (() => void) | null,
     };
     // No timer for no delay, so when each step runs does not depend on the fake clock.
     const later = async (ms: number) => { if (ms) await new Promise<void>((resolve) => setTimeout(resolve, ms)); };
@@ -532,6 +535,7 @@ async function configureSlowPush(page: Page) {
       toJSON() { return { endpoint: this.endpoint, keys: {} }; },
       unsubscribe: async () => {
         await later(state.unsubscribeDelay);
+        if (state.unsubscribeFails) return false;
         state.unsubscribed++;
         state.subscribed = false;
         return true;
@@ -539,8 +543,13 @@ async function configureSlowPush(page: Page) {
     };
     const worker = { pushManager: {
       getSubscription: async () => {
+        state.lookups++;
         await later(state.lookupDelay);
         if (state.lookupFails) throw new Error("Lookup failed");
+        const hook = state.afterLookup;
+        state.afterLookup = null;
+        // The caller continues one turn after this returns; the hook two turns later.
+        if (hook) void Promise.resolve().then(() => {}).then(() => {}).then(hook);
         return state.subscribed ? subscription : null;
       },
       subscribe: async () => {
@@ -551,7 +560,7 @@ async function configureSlowPush(page: Page) {
       },
     } };
     Object.defineProperty(navigator, "serviceWorker", {
-      value: { register: async () => worker, ready: Promise.resolve(worker) },
+      value: { register: async () => worker, ready: Promise.resolve(worker), getRegistration: async () => worker },
     });
     Object.defineProperty(window, "PushManager", { value: class {} });
     Object.defineProperty(window, "Notification", { value: { permission: "granted", requestPermission: async () => {
@@ -715,9 +724,21 @@ test("an older notification attempt's failed save keeps what a newer attempt sav
   await push.enable.click();
   await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
   // Then the older attempt adopts the same subscription, and its save fails.
+  const failed = page.waitForResponse((response) => response.url().endsWith("/api/push/subscriptions")
+    && response.request().method() === "POST" && response.status() === 500);
+  const lookups = (await push.state()).lookups;
   await page.clock.fastForward(20_000);
-  await expect.poll(() => push.counts.posts).toBe(2);
-  await page.waitForTimeout(200);
+  await failed;
+  // The attempt looks up once before saving. Its failure handler has run once
+  // the shown card looks too, as told when an attempt ends; a turn later, any
+  // removal it started has begun.
+  await expect.poll(async () => (await push.state()).lookups).toBeGreaterThanOrEqual(lookups + 2);
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(null);
+  }));
+  expect(push.counts.posts).toBe(2);
   const state = await push.state();
   expect(state.unsubscribed).toBe(0);
   expect(state.subscribed).toBe(true);
@@ -756,6 +777,108 @@ test("a card shown again while an earlier attempt saves shows its success @mobil
   // The card is shown again before the save answers: not enabled yet.
   await push.remount();
   release();
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Disable notifications", exact: true })).toBeVisible();
+  expect((await push.state()).unsubscribed).toBe(0);
+});
+
+test("a notification retry never adopts a late registration removed while it waited @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  // Attempts on two cards register; both give up before either answers.
+  await push.set({ subscribeDelay: 30_000, unsubscribeDelay: 10_000 });
+  await push.enable.click();
+  await expect(page.getByRole("button", { name: "Updating…" })).toBeDisabled();
+  await push.remount();
+  await push.set({ subscribeDelay: 35_000 });
+  await push.giveUp();
+  // The first registration arrives, unclaimed, and its slow removal starts.
+  await page.clock.fastForward(11_000);
+  await expect.poll(async () => (await push.state()).subscribed).toBe(true);
+  // A retry waits for that removal. Meanwhile the second registration answers
+  // with the same endpoint, which the removal then takes away: the retry
+  // registers anew instead of saving that one.
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await page.clock.fastForward(5_000);
+  await page.clock.fastForward(10_000);
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  const state = await push.state();
+  expect(state.subscribed).toBe(true);
+  expect(state.unsubscribed).toBe(1);
+  expect(state.subscribeCalls).toBe(3);
+  expect(push.counts.posts).toBe(1);
+});
+
+test("a card shows notifications off once a failed save's slow removal finishes @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await page.goto("/profile");
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  // The subscription expires, leaving its owner marker behind; on a fresh
+  // page, a replacement's save fails and its removal takes a while.
+  await page.reload();
+  await expect(push.enable).toBeEnabled();
+  await push.set({ subscribeDelay: 0, unsubscribeDelay: 10_000 });
+  push.counts.failing.add(2);
+  await push.enable.click();
+  await expect(push.alert).toContainText("Unable to enable notifications. Please try again.");
+  await page.clock.fastForward(15_000);
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(1);
+  await expect(page.getByText("Receive notifications when submissions open")).toBeVisible();
+  await expect(push.enable).toBeEnabled();
+});
+
+test("disabling notifications forgets the saved subscription, so a failed re-enable removes it @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await page.goto("/profile");
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  // The server deletes it, but the browser keeps the subscription.
+  await push.set({ unsubscribeFails: true });
+  await page.getByRole("button", { name: "Disable notifications", exact: true }).click();
+  await expect(push.enable).toBeEnabled();
+  expect((await push.state()).subscribed).toBe(true);
+  // Enabling again adopts it; its save fails, so it is removed, not kept as saved.
+  await push.set({ unsubscribeFails: false });
+  push.counts.failing.add(2);
+  await push.enable.click();
+  await expect(push.alert).toContainText("Unable to enable notifications. Please try again.");
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(1);
+  expect((await push.state()).subscribed).toBe(false);
+  expect(push.counts.posts).toBe(2);
+});
+
+test("a card shown again sees a save that finished before it began listening @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  // The save answers only when the test lets it, from inside the page.
+  await page.addInitScript(() => {
+    const hooks = { saving: false, release: () => {} };
+    const fetch = window.fetch;
+    window.fetch = (input, init) => {
+      if (init?.method !== "POST" || !String(input).endsWith("/api/push/subscriptions")) return fetch(input, init);
+      hooks.saving = true;
+      return new Promise((resolve) => { hooks.release = () => resolve(Response.json({ saved: true })); });
+    };
+    Object.assign(window, { saveHooks: hooks });
+  });
+  await push.openProfile();
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { saveHooks: { saving: boolean } }).saveHooks.saving)).toBe(true);
+  // The card shown again reads the device first; the save finishes right
+  // after, before the card has begun listening for it.
+  await page.evaluate(() => {
+    const { notificationState, saveHooks } = window as unknown as { notificationState: PushState; saveHooks: { release: () => void } };
+    notificationState.afterLookup = () => saveHooks.release();
+  });
+  await page.goBack();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/\/profile$/);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { notificationState: PushState }).notificationState.afterLookup === null)).toBe(true);
   await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Disable notifications", exact: true })).toBeVisible();
   expect((await push.state()).unsubscribed).toBe(0);
@@ -1235,9 +1358,24 @@ test.describe("without a saved language choice", () => {
     });
     await page.goto("/dashboard");
     await expect(page.getByRole("button", { name: "Retry session" })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "Session storage unavailable" }))
+      .toHaveText("Unable to load your session: Session storage unavailable");
     await page.getByRole("banner").getByRole("combobox", { name: "Language", exact: true }).selectOption("fi");
     await expect(page.locator("html")).toHaveAttribute("lang", "fi");
     await expect(page.getByRole("banner").getByRole("combobox", { name: "Kieli", exact: true })).toHaveValue("fi");
+    // The alert follows the language chosen after the failure, too.
+    await expect(page.getByRole("alert").filter({ hasText: "Session storage unavailable" }))
+      .toHaveText("Istunnon lataaminen epäonnistui: Session storage unavailable");
+  });
+
+  test("a sign-in link opened while signed in still offers the language choice @mobile", async ({ page }) => {
+    await configure(page, true);
+    await page.goto("/dashboard#token_hash=language-test-token");
+    await expect(page.getByRole("button", { name: "Jatka OpenJuryyn" })).toBeVisible();
+    await page.getByRole("banner").getByRole("combobox", { name: "Kieli", exact: true }).selectOption("en");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("button", { name: "Continue to OpenJury" })).toBeVisible();
+    await expectPhoneLayout(page);
   });
 
   test("saving the language already shown does not load the page again @mobile", async ({ page }) => {

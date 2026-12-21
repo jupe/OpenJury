@@ -5,9 +5,9 @@ import { useAuth } from "@/components/AuthBoundary";
 import Button from "@/components/Button";
 import Card from "@/components/Card";
 import { useLocale } from "@/lib/i18n";
-import { isHomeScreen, isIOS, PUSH_OWNER_KEY, removeDevicePush } from "@/lib/push-client";
+import { isHomeScreen, isIOS, PUSH_OWNER_KEY } from "@/lib/push-client";
 import {
-  beginAttempt, endAttempt, obtainSubscription, onAttemptEnded, pushBusy, saveFailed, saveSucceeded, within,
+  beginAttempt, endAttempt, obtainSubscription, onPushChanged, pushBusy, removePush, saveFailed, saveSucceeded, within,
 } from "@/lib/push-coordinator";
 
 type Availability = "loading" | "demo" | "install" | "unsupported" | "unconfigured" | "ready";
@@ -69,15 +69,24 @@ export default function PushNotifications() {
   }, [session.user.id, session.access_token]);
 
   // An attempt started on an earlier card, e.g. before navigating back here,
-  // can finish while this one is shown: show what it left on the device.
+  // can finish while this one is shown, and so can a removal: show what they
+  // left on the device.
   useEffect(() => {
     if (!registration) return;
     let active = true;
-    const stop = onAttemptEnded(() => {
+    let latest = 0;
+    const refresh = () => {
+      const look = ++latest;
       void registration.pushManager.getSubscription().then((subscription) => {
-        if (active) setEnabled(Boolean(subscription && localStorage.getItem(PUSH_OWNER_KEY) === session.user.id));
+        // Only the latest look counts: an earlier one may have seen what a removal took away.
+        if (active && look === latest) {
+          setEnabled(Boolean(subscription && localStorage.getItem(PUSH_OWNER_KEY) === session.user.id));
+        }
       }, () => {});
-    });
+    };
+    const stop = onPushChanged(refresh);
+    // Something may have finished after the first look and before listening began.
+    refresh();
     return () => {
       active = false;
       stop();
@@ -153,7 +162,7 @@ export default function PushNotifications() {
     try {
       const { data, error } = await client.auth.getSession();
       if (error || !data.session) throw new Error("Authentication required");
-      await removeDevicePush(data.session.access_token);
+      await removePush(data.session.access_token);
       setEnabled(false);
     } catch {
       setEnabled(Boolean(await registration?.pushManager.getSubscription()));
