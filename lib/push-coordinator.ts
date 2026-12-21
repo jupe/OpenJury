@@ -29,9 +29,16 @@
  *    adopt them: an attempt that starts meanwhile adopts the latest orphan.
  * 6. An attempt waits for removals in progress before it looks up, so it never
  *    adopts a subscription that is being removed.
- * 7. Mounted cards are told whenever an attempt ends, so each shows the
- *    device's state, whichever card started the attempt.
+ * 7. No attempt adopts a subscription whose endpoint was removed after the
+ *    registration that brought it, or the attempt that gave it up, started: it
+ *    may be gone. It becomes an orphan instead, removed under the rules above.
+ * 8. Removing push from the device (disabling, signing out) forgets the saved
+ *    endpoint, so a later failed save of it is cleaned up; holders keep theirs.
+ * 9. Mounted cards are told whenever an attempt ends or a removal finishes, so
+ *    each shows the device's state, whichever card started the attempt.
  */
+
+import { removeDevicePush } from "@/lib/push-client";
 
 /** Waits at most `ms` for a browser step that can hang without an answer. */
 export function within<T>(step: Promise<T>, ms: number, reason: string) {
@@ -45,18 +52,24 @@ export function within<T>(step: Promise<T>, ms: number, reason: string) {
 export const SUBSCRIBE_WAIT = 20_000;
 
 type Waiter = (subscription: PushSubscription | null) => void;
+// `since` is the removal count when the registration that brought it started (7).
+type Orphan = { subscription: PushSubscription; since: number };
 
 const push = {
   inFlight: 0,
   registrations: new Set<Promise<unknown>>(),
   waiting: new Set<Waiter>(),
-  orphans: [] as PushSubscription[],
-  // Endpoint → attempts that adopted it and are still saving.
-  holders: new Map<string, number>(),
-  // The endpoint an attempt saved last.
+  orphans: [] as Orphan[],
+  // Endpoint → attempts that adopted it and are still saving, and the removal
+  // count when the first of them adopted it.
+  holders: new Map<string, { count: number; since: number }>(),
+  // The endpoint an attempt saved last, until push is removed from the device.
   saved: null as string | null,
   // Removals of orphans, while they run.
   cleanup: null as Promise<unknown> | null,
+  // How many removals have started, and the count when each endpoint was last removed.
+  removals: 0,
+  removedAt: new Map<string, number>(),
   cards: new Set<() => void>(),
 };
 
@@ -72,64 +85,94 @@ export function beginAttempt() {
 export function endAttempt() {
   push.inFlight--;
   removeOrphans();
-  for (const refresh of [...push.cards]) refresh();
+  notifyCards();
 }
 
-/** Calls `refresh` whenever an attempt ends, until the returned function is called. */
-export function onAttemptEnded(refresh: () => void) {
+/** Calls `refresh` whenever an attempt ends or a removal finishes, until the returned function is called. */
+export function onPushChanged(refresh: () => void) {
   push.cards.add(refresh);
   return () => { push.cards.delete(refresh); };
 }
 
+function notifyCards() {
+  for (const refresh of [...push.cards]) refresh();
+}
+
+function forget(endpoint: string) {
+  push.removedAt.set(endpoint, ++push.removals);
+  if (push.saved === endpoint) push.saved = null;
+}
+
+/** It was removed after the registration that brought it started (7). */
+function removedSince({ subscription, since }: Orphan) {
+  return (push.removedAt.get(subscription.endpoint) ?? 0) > since;
+}
+
 function removeOrphans() {
   if (push.inFlight > 0 || !push.orphans.length) return;
-  // A copy of the subscription an attempt saved is kept.
-  const removing = push.orphans.filter((orphan) => orphan.endpoint !== push.saved);
+  // A copy of the subscription an attempt saved is kept, and each endpoint is removed once.
+  const removing = new Map<string, PushSubscription>();
+  for (const { subscription } of push.orphans) {
+    if (subscription.endpoint !== push.saved) removing.set(subscription.endpoint, subscription);
+  }
   push.orphans = [];
-  if (!removing.length) return;
+  if (!removing.size) return;
+  for (const endpoint of removing.keys()) forget(endpoint);
   const cleanup: Promise<unknown> = Promise.all([
     push.cleanup,
-    ...removing.map((orphan) => orphan.unsubscribe().catch(() => false)),
+    ...[...removing.values()].map((orphan) => orphan.unsubscribe().catch(() => false)),
   ]).finally(() => {
     if (push.cleanup === cleanup) push.cleanup = null;
+    // A card may have looked while the removal ran (9).
+    notifyCards();
   });
   push.cleanup = cleanup;
 }
 
-function arrive(subscription: PushSubscription) {
-  if (push.waiting.size) {
-    for (const waiter of [...push.waiting]) waiter(subscription);
+function arrive(orphan: Orphan) {
+  if (removedSince(orphan)) {
+    // Never adopted (7): waiting attempts keep waiting for their own registration.
+    for (const waiter of [...push.waiting]) waiter(null);
+  } else if (push.waiting.size) {
+    for (const waiter of [...push.waiting]) waiter(orphan.subscription);
     return;
   }
-  push.orphans.push(subscription);
+  push.orphans.push(orphan);
   removeOrphans();
 }
 
 function track(registration: Promise<PushSubscription | null>) {
+  const since = push.removals;
   push.registrations.add(registration);
   void registration.catch(() => null).then((subscription) => {
     push.registrations.delete(registration);
-    if (subscription) arrive(subscription);
+    if (subscription) arrive({ subscription, since });
     else for (const waiter of [...push.waiting]) waiter(null);
   });
 }
 
 function hold(subscription: PushSubscription) {
-  push.holders.set(subscription.endpoint, (push.holders.get(subscription.endpoint) ?? 0) + 1);
+  const held = push.holders.get(subscription.endpoint);
+  push.holders.set(subscription.endpoint, held
+    ? { count: held.count + 1, since: held.since }
+    : { count: 1, since: push.removals });
   return subscription;
 }
 
+/** Gives up one hold, returning the removal count when the endpoint was adopted. */
 function release(subscription: PushSubscription) {
-  const count = (push.holders.get(subscription.endpoint) ?? 1) - 1;
-  if (count > 0) push.holders.set(subscription.endpoint, count);
+  const held = push.holders.get(subscription.endpoint) ?? { count: 1, since: push.removals };
+  if (held.count > 1) push.holders.set(subscription.endpoint, { count: held.count - 1, since: held.since });
   else push.holders.delete(subscription.endpoint);
+  return held.since;
 }
 
 /** Adopts the browser's subscription for an attempt in flight, registering one if needed. */
 export async function obtainSubscription(registration: ServiceWorkerRegistration, key: Uint8Array<ArrayBuffer>) {
   if (push.cleanup) await within(push.cleanup, SUBSCRIBE_WAIT, "subscribe");
-  const orphan = push.orphans.pop();
-  if (orphan) return hold(orphan);
+  // The latest orphan that may still exist (7); the rest stay to be removed.
+  const index = push.orphans.findLastIndex((orphan) => !removedSince(orphan));
+  if (index >= 0) return hold(push.orphans.splice(index, 1)[0].subscription);
   let retired = false;
   const arrival = new Promise<PushSubscription>((resolve, reject) => {
     // Adopting and giving up both retire the attempt at once, in the same
@@ -169,7 +212,15 @@ export function saveSucceeded(subscription: PushSubscription) {
 
 /** The attempt could not save the subscription it adopted. */
 export function saveFailed(subscription: PushSubscription) {
-  release(subscription);
+  const since = release(subscription);
   if (push.holders.has(subscription.endpoint) || push.saved === subscription.endpoint) return;
-  arrive(subscription);
+  arrive({ subscription, since });
+}
+
+/** Removes push from this device and the server, e.g. on disabling or signing out. */
+export async function removePush(token: string) {
+  const endpoint = await removeDevicePush(token);
+  // The server no longer has it, or the browser does not (8).
+  if (endpoint) forget(endpoint);
+  notifyCards();
 }
