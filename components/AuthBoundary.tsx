@@ -380,16 +380,18 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
   // The account menu lives in the site header; a session only exists after hydration, so the slot is in the DOM.
   const accountSlot = (session || !loading) && typeof document !== "undefined" ? document.getElementById("account-menu-slot") : null;
   const banner = demo && <DemoToolbar userId={session?.user.id ?? null} />;
+  // Signed-out visitors choose their language where the account menu would be.
+  const languageSelect = !session && accountSlot && createPortal(<LanguageSelect compact />, accountSlot);
   if (loading) return <>{banner}<p role="status">{t(demo ? "Preparing the demo database…" : "Loading your session…")}</p></>;
   if (sessionError) {
-    return <>{banner}<Card title={t("Session unavailable")}><p role="alert">{sessionError}</p><Button onClick={() => window.location.reload()}>{t("Retry session")}</Button></Card></>;
+    return <>{banner}{languageSelect}<Card title={t("Session unavailable")}><p role="alert">{sessionError}</p><Button onClick={() => window.location.reload()}>{t("Retry session")}</Button></Card></>;
   }
   if (linkToken) {
-    return <Card title={t("Confirm sign-in")}>
+    return <>{languageSelect}<Card title={t("Confirm sign-in")}>
       <p>{t("Continue to sign in to OpenJury. Email previews do not use your sign-in link.")}</p>
       <Button onClick={confirmLink} disabled={pending}>{t(pending ? "Signing in…" : "Continue to OpenJury")}</Button>
       {pending && <p role="status">{t("Signing in…")}</p>}
-    </Card>;
+    </Card></>;
   }
   return (
     <>
@@ -418,8 +420,7 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
         </AuthContext.Provider>
       ) : (
         <>
-        {/* Signed-out visitors choose their language where the account menu would be. */}
-        {accountSlot && createPortal(<LanguageSelect compact />, accountSlot)}
+        {languageSelect}
         {(!appMode || signedOutInApp) && client && (typeof signedOut === "function" ? signedOut({ client, demo }) : signedOut)}
         <Card title={t("Sign in to OpenJury")}>
           {!appMode && <p>{t("Sign in with your email to view your groups. New accounts are welcome.")}</p>}

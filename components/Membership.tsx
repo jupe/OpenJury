@@ -71,6 +71,9 @@ export function InviteAcceptance({ token }: { token: string }) {
   const refresh = useCallback(() => setAttempt((value) => value + 1), []);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
+  // Loading the invite and joining fail separately: a later load that works
+  // clears only its own error.
+  const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   // Visitors without their own language choice see the group's.
   useContextLocale(invite?.default_locale);
@@ -89,10 +92,13 @@ export function InviteAcceptance({ token }: { token: string }) {
         if (!INVITE_TOKEN.test(token)) return;
         const { data, error: inviteError } = await client.rpc("get_group_invite", { p_token: token });
         if (!active) return;
-        if (inviteError) setError(t("Unable to open this invite: {error}", { error: t(inviteError.message) }));
-        else setInvite(((data || []) as InviteDetails[])[0] || null);
+        if (inviteError) setLoadError(t("Unable to open this invite: {error}", { error: t(inviteError.message) }));
+        else {
+          setLoadError("");
+          setInvite(((data || []) as InviteDetails[])[0] || null);
+        }
       } catch {
-        if (active) setError(t("Unable to open this invite. Please try again."));
+        if (active) setLoadError(t("Unable to open this invite. Please try again."));
       } finally {
         if (active) setLoading(false);
       }
@@ -125,7 +131,7 @@ export function InviteAcceptance({ token }: { token: string }) {
   if (!invite) {
     return (
       <Card title={t("Invite unavailable")}>
-        {error ? <p role="alert">{error}</p> : <p>{t("This invite link is invalid or has expired. Ask a group admin for a new one.")}</p>}
+        {loadError ? <p role="alert">{loadError}</p> : <p>{t("This invite link is invalid or has expired. Ask a group admin for a new one.")}</p>}
         <ButtonLink href="/dashboard">{t("Go to your groups")}</ButtonLink>
       </Card>
     );
@@ -150,6 +156,7 @@ export function InviteAcceptance({ token }: { token: string }) {
     <Card title={t("Join {group}", { group: invite.group_name })}>
       <p>{t("You have been invited to this group. After joining, you can take part in its competitions as a participant or as audience.")}</p>
       {invite.requires_approval && <p>{t("A group admin approves new members before they join.")}</p>}
+      {loadError && <p role="alert">{loadError}</p>}
       {error && <p role="alert">{error}</p>}
       <Button disabled={joining} onClick={() => void join()}>{t(joining ? "Joining…" : invite.requires_approval ? "Request to join" : "Join group")}</Button>
     </Card>

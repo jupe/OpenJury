@@ -452,7 +452,10 @@ test("enabling notifications answers instead of hanging when Android never repli
   const state = () => page.evaluate(() => (window as unknown as { notificationState: State }).notificationState);
   await page.evaluate(() => { (window as unknown as { notificationState: State }).notificationState.subscribeDelay = 25_000; });
   await enable.click();
-  await page.clock.fastForward(20_000);
+  // The lookup answers first: timers that one jump runs share it, without the
+  // promises in between, so the registration it starts needs a step of its own.
+  await page.clock.fastForward(1_000);
+  await page.clock.fastForward(19_000);
   await expect(alert).toContainText("This device could not register for notifications.");
   // fastForward jumps first and then runs due timers, so the late registration
   // (scheduled when the lookup finished) needs a jump past its full delay.
@@ -487,7 +490,7 @@ test("enabling notifications answers instead of hanging when Android never repli
 });
 
 type PushState = {
-  lookupDelay: number; lookupFails: boolean; subscribeDelay: number; unsubscribeDelay: number;
+  permissionDelay: number; lookupDelay: number; lookupFails: boolean; subscribeDelay: number; unsubscribeDelay: number;
   subscribed: boolean; subscribeCalls: number; unsubscribed: number;
 };
 
@@ -495,16 +498,23 @@ type PushState = {
 async function configureSlowPush(page: Page) {
   await configure(page, true);
   await page.clock.install();
-  const counts = { posts: 0 };
-  await page.route("**/api/push/subscriptions", (route) => {
-    if (route.request().method() === "POST") counts.posts++;
-    return route.fulfill({ json: { publicKey: Buffer.alloc(65, 1).toString("base64url") } });
+  // Saves, counted from 1: those in `failing` fail, those in `held` wait for their promise.
+  const counts = { posts: 0, failing: new Set<number>(), held: new Map<number, Promise<void>>() };
+  await page.route("**/api/push/subscriptions", async (route) => {
+    if (route.request().method() !== "POST") {
+      return route.fulfill({ json: { publicKey: Buffer.alloc(65, 1).toString("base64url") } });
+    }
+    const post = ++counts.posts;
+    await counts.held.get(post);
+    return counts.failing.has(post)
+      ? route.fulfill({ status: 500, json: { error: "Unable to save" } })
+      : route.fulfill({ json: { saved: true } });
   });
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 14; SM-S918B) Chrome/131.0 Mobile" });
     Object.defineProperty(navigator, "platform", { value: "Linux armv8l" });
     const state = {
-      lookupDelay: 0, lookupFails: false, subscribeDelay: 25_000, unsubscribeDelay: 0,
+      permissionDelay: 0, lookupDelay: 0, lookupFails: false, subscribeDelay: 25_000, unsubscribeDelay: 0,
       subscribed: false, subscribeCalls: 0, unsubscribed: 0,
     };
     // No timer for no delay, so when each step runs does not depend on the fake clock.
@@ -536,14 +546,18 @@ async function configureSlowPush(page: Page) {
       value: { register: async () => worker, ready: Promise.resolve(worker) },
     });
     Object.defineProperty(window, "PushManager", { value: class {} });
-    Object.defineProperty(window, "Notification", { value: { permission: "granted", requestPermission: async () => "granted" } });
+    Object.defineProperty(window, "Notification", { value: { permission: "granted", requestPermission: async () => {
+      await later(state.permissionDelay);
+      return "granted";
+    } } });
     Object.assign(window, { notificationState: state });
   });
   const state = () => page.evaluate(() => (window as unknown as { notificationState: PushState }).notificationState);
   const set = (values: Partial<PushState>) => page.evaluate((values) => {
     Object.assign((window as unknown as { notificationState: PushState }).notificationState, values);
   }, values);
-  const alert = page.getByRole("alert").filter({ hasNotText: /^$/ }).filter({ hasText: /notification|OpenJury/i });
+  // Not Next.js's route announcer, which reads "OpenJury" after navigating.
+  const alert = page.getByRole("alert").filter({ hasText: /notification/i });
   const enable = page.getByRole("button", { name: "Enable notifications", exact: true });
   // The first attempt gives up while its registration is still on its way.
   const giveUp = async () => {
@@ -552,7 +566,21 @@ async function configureSlowPush(page: Page) {
     await expect(alert).toContainText("This device could not register for notifications.");
     await expect(enable).toBeEnabled();
   };
-  return { counts, state, set, alert, enable, giveUp };
+  // Opened from the dashboard, so going back and forward mounts the card again.
+  const openProfile = async () => {
+    await page.goto("/dashboard");
+    await page.getByRole("button", { name: /^Account \(/ }).click();
+    await page.locator("#account-menu-slot").getByRole("link", { name: "Profile" }).click();
+    await expect(page).toHaveURL(/\/profile$/);
+  };
+  const remount = async () => {
+    await page.goBack();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.goForward();
+    await expect(page).toHaveURL(/\/profile$/);
+    await expect(enable).toBeEnabled();
+  };
+  return { counts, state, set, alert, enable, giveUp, openProfile, remount };
 }
 
 test("a failed notification retry still removes the late registration it adopted @mobile", async ({ page }) => {
@@ -615,6 +643,114 @@ test("a notification retry after navigating back adopts the earlier late registr
   // The retry also looked up and registered itself: the browser answers both with its one subscription.
   expect(state.subscribeCalls).toBe(2);
   expect(push.counts.posts).toBe(1);
+});
+
+test("overlapping notification attempts that both give up remove every late registration @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  await push.set({ subscribeDelay: 60_000 });
+  await push.enable.click();
+  await expect(page.getByRole("button", { name: "Updating…" })).toBeDisabled();
+  // A second card's attempt starts before the first gives up; it registers
+  // later, but its registration answers sooner.
+  await push.remount();
+  await push.set({ lookupDelay: 15_000, subscribeDelay: 10_000 });
+  await push.enable.click();
+  // Its lookup answers before it gives up, in a jump of its own (see above).
+  await page.clock.fastForward(16_000);
+  await page.clock.fastForward(4_000);
+  await expect(push.alert).toContainText("This device could not register for notifications.");
+  await page.clock.fastForward(15_000);
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(1);
+  // The first attempt's registration arrives last and is removed too.
+  await page.clock.fastForward(30_000);
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(2);
+  const state = await push.state();
+  expect(state.subscribed).toBe(false);
+  expect(state.subscribeCalls).toBe(2);
+  expect(push.counts.posts).toBe(0);
+});
+
+test("a notification retry that adopted an earlier registration starts none after its save fails @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  await push.giveUp();
+  await push.remount();
+  // The retry's own lookup is slow; the earlier registration answers first,
+  // is adopted, and its save fails.
+  await push.set({ lookupDelay: 30_000, subscribeDelay: 0 });
+  push.counts.failing.add(1);
+  await push.enable.click();
+  await page.clock.fastForward(10_000);
+  await expect(push.alert).toContainText("Unable to enable notifications. Please try again.");
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(1);
+  // The retry's lookup answers later, finds nothing, and registers nothing.
+  await page.clock.fastForward(60_000);
+  await page.waitForTimeout(100);
+  const state = await push.state();
+  expect(state.subscribed).toBe(false);
+  expect(state.subscribeCalls).toBe(1);
+  expect(push.counts.posts).toBe(1);
+});
+
+test("an older notification attempt's failed save keeps what a newer attempt saved @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  // The first attempt waits for an answer to its permission request.
+  await push.set({ permissionDelay: 15_000, subscribeDelay: 0 });
+  push.counts.failing.add(2);
+  await push.enable.click();
+  await expect(page.getByRole("button", { name: "Updating…" })).toBeDisabled();
+  // A newer attempt on a card shown again saves the subscription first.
+  await push.remount();
+  await push.set({ permissionDelay: 0 });
+  await push.enable.click();
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  // Then the older attempt adopts the same subscription, and its save fails.
+  await page.clock.fastForward(20_000);
+  await expect.poll(() => push.counts.posts).toBe(2);
+  await page.waitForTimeout(200);
+  const state = await push.state();
+  expect(state.unsubscribed).toBe(0);
+  expect(state.subscribed).toBe(true);
+  await expect(page.getByRole("button", { name: "Disable notifications", exact: true })).toBeVisible();
+});
+
+test("a notification retry waits for the removal a failed save started @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  await push.set({ subscribeDelay: 0, unsubscribeDelay: 10_000 });
+  push.counts.failing.add(1);
+  await push.enable.click();
+  await expect(push.alert).toContainText("Unable to enable notifications. Please try again.");
+  // The failed save's subscription is still being removed when a card shown
+  // again retries: the retry waits, then registers anew and saves that.
+  await push.remount();
+  expect((await push.state()).subscribed).toBe(true);
+  await push.enable.click();
+  await page.clock.fastForward(15_000);
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  const state = await push.state();
+  expect(state.unsubscribed).toBe(1);
+  expect(state.subscribed).toBe(true);
+  expect(state.subscribeCalls).toBe(2);
+  expect(push.counts.posts).toBe(2);
+});
+
+test("a card shown again while an earlier attempt saves shows its success @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  let release!: () => void;
+  push.counts.held.set(1, new Promise<void>((resolve) => { release = resolve; }));
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await expect.poll(() => push.counts.posts).toBe(1);
+  // The card is shown again before the save answers: not enabled yet.
+  await push.remount();
+  release();
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Disable notifications", exact: true })).toBeVisible();
+  expect((await push.state()).unsubscribed).toBe(0);
 });
 
 test("Android without push APIs shows a supported-browser hint without requesting permission @mobile @android", async ({ page }) => {
@@ -1072,6 +1208,48 @@ test.describe("without a saved language choice", () => {
     await menuLanguage.selectOption("auto");
     expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBeNull();
     await expect(menuLanguage).toHaveValue("auto");
+  });
+
+  test("sign-in link and session error screens offer the language choice @mobile", async ({ page }) => {
+    await configure(page);
+    await page.goto("/dashboard#email=member%40example.com&token_hash=language-test-token");
+    await page.getByRole("banner").getByRole("combobox", { name: "Kieli", exact: true }).selectOption("en");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("button", { name: "Continue to OpenJury" })).toBeVisible();
+    await expectPhoneLayout(page);
+
+    await page.addInitScript(() => {
+      const getItem = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        if (key === "sb-foundation-auth-token") throw new Error("Session storage unavailable");
+        return getItem.call(this, key);
+      };
+    });
+    await page.goto("/dashboard");
+    await expect(page.getByRole("button", { name: "Retry session" })).toBeVisible();
+    await page.getByRole("banner").getByRole("combobox", { name: "Language", exact: true }).selectOption("fi");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fi");
+    await expect(page.getByRole("banner").getByRole("combobox", { name: "Kieli", exact: true })).toHaveValue("fi");
+  });
+
+  test("saving the language already shown does not load the page again @mobile", async ({ page }) => {
+    await configure(page, true);
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.startsWith("/rest/v1/")) requests.push(request.url());
+    });
+    await page.goto("/dashboard");
+    await expect(page.getByRole("link", { name: "Baking club" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    const loaded = requests.length;
+    expect(loaded).toBeGreaterThan(0);
+    // Finnish is shown automatically; saving it explicitly changes nothing shown.
+    await page.getByRole("button", { name: /^Tili \(/ }).click();
+    await page.locator("#account-menu-slot").getByRole("combobox", { name: "Kieli", exact: true }).selectOption("fi");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("openjury:locale"))).toBe("fi");
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(200);
+    expect(requests.slice(loaded)).toEqual([]);
   });
 
   test("an English group's pages and invite links are in English @mobile", async ({ page }) => {
@@ -4662,6 +4840,28 @@ test("invite links survive sign-in and let members join the group", async ({ pag
   expect(await page.evaluate(() => localStorage.getItem("openjury:pending-invite"))).toBeNull();
   await page.getByRole("button", { name: "Join group" }).click();
   await expect(page).toHaveURL(new RegExp(`/group/${groupId}$`));
+});
+
+test("an invite that loads again after a failure clears the failure @mobile", async ({ page }) => {
+  await configure(page, true);
+  let failing = false;
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => failing
+    ? route.fulfill({ status: 500, json: { message: "Server unavailable" } })
+    : route.fulfill({ json: [{ group_id: secondId, group_name: "Music club", is_member: false }] }));
+  await page.goto(`/invite/${"f".repeat(64)}`);
+  const join = page.getByRole("button", { name: "Join group" });
+  await expect(join).toBeVisible();
+  const failure = page.getByRole("alert").filter({ hasText: "Unable to open this invite" });
+  // Back online, the invite loads again: first in vain, then successfully.
+  failing = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(failure).toBeVisible();
+  await expect(join).toBeVisible();
+  failing = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(failure).toHaveCount(0);
+  await expect(join).toBeVisible();
+  await expectPhoneLayout(page);
 });
 
 test("people without an account create a username account from an invite link and land in the group @mobile", async ({ page }) => {
