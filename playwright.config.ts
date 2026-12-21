@@ -21,9 +21,11 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
     },
     {
+      // Android runs Chromium, like the desktop project, so only the deployment
+      // smoke tests and a few Android-specific checks (@android) run here.
       name: "android",
       use: { ...devices["Galaxy S9+"] },
-      grep: /@smoke|@mobile/,
+      grep: /@smoke|@android/,
     },
     {
       name: "iphone",

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { changedFiles, playwrightArgs, selectJobs, summary } from "../../.github/scripts/ci-select.mjs";
+import { browserShards, changedFiles, MOBILE_PROJECTS, playwrightArgs, selectJobs, summary } from "../../.github/scripts/ci-select.mjs";
+import browserConfig from "../../playwright.config";
 
 const sha = "a".repeat(40);
 const exists = () => true;
@@ -84,11 +85,40 @@ test("Playwright arguments use project and spec selection, never raw paths", () 
   expect(() => playwrightArgs({ ui: "none", specs: [] })).toThrow();
 });
 
+test("browser tests split into parallel jobs that together run the whole selection once", () => {
+  const shards = (selection) => browserShards(selection).map(({ id, name, args, budget }) => [id, name, args.join(" "), budget]);
+  expect(shards({ ui: "all", specs: [] })).toEqual([
+    ["chromium-1", "chromium 1/2", "--project=chromium --shard=1/2", 90],
+    ["chromium-2", "chromium 2/2", "--project=chromium --shard=2/2", 90],
+    ["mobile-1", "mobile 1/2", "--project=android --project=iphone --shard=1/2", 90],
+    ["mobile-2", "mobile 2/2", "--project=android --project=iphone --shard=2/2", 90],
+  ]);
+  expect(shards({ ui: "chromium", specs: [] })).toEqual([
+    ["chromium-1", "chromium 1/2", "--project=chromium --shard=1/2", 90],
+    ["chromium-2", "chromium 2/2", "--project=chromium --shard=2/2", 90],
+  ]);
+  expect(shards({ ui: "smoke", specs: [] })).toEqual([["smoke", "smoke", "--project=chromium tests/application.spec.ts", 150]]);
+  expect(shards({ ui: "smoke", specs: ["tests/auth-groups.spec.ts"] })).toEqual([1, 2].map((index) => [
+    `smoke-${index}`, `smoke ${index}/2`, `--project=chromium tests/application.spec.ts tests/auth-groups.spec.ts --shard=${index}/2`, 150,
+  ]));
+  expect(() => browserShards({ ui: "none", specs: [] })).toThrow();
+  // "all" names its projects, so a project added to playwright.config.ts must be added here too.
+  expect(browserConfig.projects.map((project) => project.name).sort()).toEqual(["chromium", ...MOBILE_PROJECTS].sort());
+  // Shard ids name each job's report artifact, so they must be unique and plain.
+  for (const ui of ["smoke", "chromium", "all"]) {
+    const ids = browserShards({ ui, specs: ["tests/a.spec.ts"] }).map((shard) => shard.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.every((id) => /^[a-z0-9-]+$/.test(id))).toBe(true);
+  }
+});
+
 test("the job summary lists every job and why, escaping path names", () => {
   const text = summary(selectJobs({ eventName: "pull_request", files: ["docs/a.md", "lib/a|b`.ts"] }, exists));
   expect(text).toContain("| Lint and type check | ✅ run |");
   expect(text).toContain("| Deployment configuration | ⏭️ skip |");
-  expect(text).toContain("| Image build and browser tests | ✅ chromium |");
+  expect(text).toContain("| Image build and browser tests | ✅ chromium, 2 parallel jobs |");
+  expect(summary(selectJobs({ eventName: "pull_request", files: ["supabase/migrations/1.sql"] }, exists)))
+    .toContain("| Image build and browser tests | ✅ smoke (tests/application.spec.ts) |");
   expect(text).toContain("| server and shared code | `lib/a?b?.ts` |");
   expect(summary(selectJobs({ eventName: "pull_request", files: Array.from({ length: 7 }, (_, i) => `docs/${i}.md`) })))
     .toContain("… 2 more");

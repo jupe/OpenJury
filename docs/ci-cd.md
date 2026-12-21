@@ -7,7 +7,7 @@
 ```text
 PR                    → select jobs from the changed paths, then in parallel:
                         lint + typecheck | unit tests | deployment checks |
-                        Docker build + browser E2E — each only if needed
+                        Docker build, then parallel browser E2E jobs — each only if needed
                        → optional clean dev preview in the same CI run
 merge queue           → every job
 PR closed or merged   → delete its dev preview, including volumes
@@ -25,7 +25,9 @@ Docker image, not the Next.js development server. The stable required check is
 reports after seven. Actions are commit-pinned and Dependabot proposes updates.
 Browserless unit tests (`tests/unit/`) run in their own job without building the
 app. Browser tests run against the production image: the full suite in Chromium,
-and `@smoke` and `@mobile` tests on Android and iPhone, with four CI workers.
+`@smoke` and `@mobile` tests on iPhone, and `@smoke` and `@android` tests on
+Android, in parallel jobs with four Playwright workers each (see
+[Parallel browser tests](#parallel-browser-tests)).
 Production builds use Webpack because Turbopack currently breaks PGlite's WASM
 initializer in the demo. On PRs, artifact uploads are best-effort when the
 repository reaches GitHub's storage quota; this skips the optional preview if
@@ -77,6 +79,54 @@ and no job uses `continue-on-error` to pass.
 
 To preview a branch's selection locally: `node .github/scripts/ci-select.mjs origin/main`.
 
+### Parallel browser tests
+
+The image build and the browser tests are separate jobs:
+
+1. **Build the production image** builds the image once and saves it to the
+   Actions cache under a key for this run and attempt. It uses the cache rather
+   than artifact storage, so a full artifact quota cannot block tests or main.
+   On same-repository PRs it also pushes the preview image, and on fork PRs it
+   uploads the image archive. A preview deploys only after `checks` passes.
+2. **Browser tests (…)** is a matrix with one job per shard, chosen by
+   `browserShards()` in `ci-select.mjs`. Each job pulls only the tools image,
+   restores and loads the image, checks that its image ID matches the build,
+   starts it, waits for its health check and runs its share of the tests.
+   Each job uploads its own Playwright report,
+   `playwright-report-<run-id>-<shard>`, and prints the container logs.
+   `fail-fast` is off, so one failure doesn't cancel the other shards, and a
+   re-run repeats only the failed shards.
+3. **Publish tested main image** (main pushes only) needs the image and every
+   test job. It loads the same cached image, checks its ID and revision label,
+   and pushes `ci-<run-id>` for Release.
+
+| Selection | Parallel browser test jobs |
+| --- | --- |
+| all | `chromium 1/2`, `chromium 2/2`, `mobile 1/2`, `mobile 2/2` (Android and iPhone) |
+| chromium | `chromium 1/2`, `chromium 2/2` |
+| smoke | `smoke`, or `smoke 1/2` and `smoke 2/2` when the PR changes browser specs |
+
+Chromium runs about twice as many tests as the two phones together, and
+iPhone's WebKit takes about twice as long per test, so both halves are about
+equally long. Splitting is done with Playwright's `--shard`, which divides the
+tests evenly by count. Only one job builds the image (about 35 s), and every
+test job tests exactly that image. The cost is a cache save and restore of
+about 15 s.
+
+`checks` treats the matrix as one job (`needs.test.result`), which is
+`success` only when every shard passed. It requires the image and test jobs
+exactly when browser tests are selected, and `publish` exactly on main pushes.
+
+The Android project runs Chromium, like the desktop project. So it runs only the
+deployment smoke tests (`@smoke`) and a few Android-specific checks tagged
+`@android`: notification opt-in, denial and the unanswered-permission case,
+the missing-push-API hint, phone sign-in controls, the in-app code sign-in,
+photo upload from the camera or gallery, the four-tab phone navigation, and
+voting from the competition page. These are Android checks that are not
+`@smoke`, because deployment smoke tests run `--grep @smoke` against staging
+and production, and they must stay safe to run there. iPhone (WebKit) still
+runs every `@mobile` test.
+
 ### Time budgets
 
 - **Unit tests: 10 ms each.** `tests/unit/support/duration-budget.ts` warns
@@ -99,10 +149,12 @@ To preview a branch's selection locally: `node .github/scripts/ci-select.mjs ori
     10–60 ms locally; `participant_voting`, `competition_setup`,
     `admin_review_and_publication` and `transactional_lifecycle` are the
     slowest.
-- **Browser tests:** a soft budget of 240 s for all projects and 150 s otherwise.
-  Going over it adds a warning to the run, not a failure.
-- **Jobs:** selection and `checks` 5 minutes; lint/type check, unit and
-  deployment 10 minutes; image build and browser tests 30 minutes.
+- **Browser tests:** a soft budget per parallel job of 90 s for each Chromium
+  or mobile shard and 150 s for the smoke job. Going over it adds a warning to
+  the run, not a failure.
+- **Jobs:** selection and `checks` 5 minutes; lint/type check, unit,
+  deployment and main image publication 10 minutes; image build 15 minutes;
+  each browser test job 20 minutes.
 
 ### How unit tests stay fast
 
@@ -206,8 +258,10 @@ or release promotion of the tested image.
 
 ## Image promotion and previews
 
-Main CI publishes `ghcr.io/jupe/openjury:ci-<run-id>` after tests pass. The run
-tag remains usable when a partial CI retry reuses the successful build job.
+Main CI publishes `ghcr.io/jupe/openjury:ci-<run-id>` from the `publish` job,
+which runs only after every browser test job passed, and pushes the very image
+they tested (its image ID is checked). The run tag remains usable when a
+partial CI retry reuses the successful image and test jobs.
 Release accepts only a successful same-repository `main` push run, pulls that
 run's image, verifies its revision label, and tags its digest as
 `ghcr.io/jupe/openjury:sha-<commit>` without rebuilding. Deployments use
