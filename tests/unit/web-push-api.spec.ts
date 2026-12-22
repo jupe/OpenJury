@@ -3,6 +3,8 @@ import { GET, POST as subscribe, DELETE } from "../../app/api/push/subscriptions
 import { POST as drain } from "../../app/api/competitions/[competitionId]/push/route";
 import { POST as remind } from "../../app/api/competitions/[competitionId]/remind/route";
 import { POST as dispatch } from "../../app/api/push/dispatch/route";
+import { POST as publishUpdates } from "../../app/api/announcements/publish/route";
+import { updateNotes } from "../../lib/whats-new";
 import { membershipNotification, notification, pushSender, validEndpoint, validSubscription } from "../../lib/web-push";
 
 test.describe.configure({ mode: "serial" });
@@ -42,6 +44,9 @@ let membershipQueued: number;
 let membershipActive: boolean;
 let membershipFinished: string[];
 let membershipRow: Record<string, unknown>;
+let announcementQueued: boolean;
+let announcementFinished: string[];
+let publicationFails: boolean;
 
 function mock() {
   previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
@@ -52,6 +57,7 @@ function mock() {
   scheduled = false; dispatcherListCalls = 0;
   reminder = false; nextAllowedAt = new Date(Date.now() + 3600_000).toISOString();
   membershipQueued = 0; membershipActive = true; membershipFinished = []; membershipRow = {};
+  announcementQueued = false; announcementFinished = []; publicationFails = false;
   originalSend = pushSender.sendNotification;
   pushSender.sendNotification = async (sub, body, options) => {
     deliveries++;
@@ -104,6 +110,22 @@ function mock() {
       return Response.json(true);
     }
     if (rpc === "all_membership_push_sent") return Response.json(membershipQueued === 0);
+    if (rpc === "publish_app_announcement") {
+      expect(call.headers.get("apikey")).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
+      return publicationFails ? Response.json({ code: "XX000", message: "Private detail" }, { status: 500 }) : Response.json(true);
+    }
+    if (rpc === "claim_announcement_push") {
+      if (!announcementQueued) return Response.json([]);
+      announcementQueued = false;
+      return Response.json([{ id, claim_token: id, announcement_id: "2026-12-20-test", title: "Uusi toiminto",
+        locale: "fi", subscription }]);
+    }
+    if (rpc === "announcement_push_claim_active") return Response.json(active);
+    if (rpc === "finish_announcement_push") {
+      announcementFinished.push(String(call.body.p_outcome));
+      return Response.json(ack);
+    }
+    if (rpc === "all_announcement_push_sent") return Response.json(true);
     expect(scheduled || calls.some((item) => item.path.endsWith("/authorize_competition_push")
       || item.path.endsWith("/queue_competition_reminder"))).toBe(true);
     expect(call.headers.get("apikey")).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
@@ -220,6 +242,53 @@ test("state-specific reminders localize submission, voting and results messages"
     expect(fi.tag).toBe(en.tag);
     expect(en.body).not.toBe(notification(competitionId, id, phase, "en", "Contest").body);
   }
+});
+
+test("update publication rejects ordinary sessions and ignores request-supplied content", async () => {
+  expect((await publishUpdates(request())).status).toBe(401);
+  expect(calls).toEqual([]);
+  const response = await publishUpdates(request({ notify: true, title: "Untrusted" }, env.WEB_PUSH_DISPATCH_SECRET));
+  expect(await response.json()).toEqual({ published: true });
+  expect(calls.map((call) => call.body)).toEqual(updateNotes.map((note) => ({
+    p_id: note.id, p_notify: note.notify, p_title_en: note.en.title, p_title_fi: note.fi.title,
+  })));
+});
+
+test("publication reports backend failure without leaking private details", async () => {
+  publicationFails = true;
+  const response = await publishUpdates(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({ error: "Unable to publish updates" });
+});
+
+test("dispatcher delivers localized app announcements that open What's new", async () => {
+  claimed = true;
+  announcementQueued = true;
+  const response = await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  expect(await response.json()).toEqual({ notificationsSent: true });
+  expect(payload).toEqual({ title: "OpenJury", body: "Uutta: Uusi toiminto", url: "/whats-new",
+    tag: "openjury-announcement-2026-12-20-test" });
+  expect(announcementFinished).toEqual(["sent"]);
+});
+
+test("transient announcement delivery failures remain pending", async () => {
+  claimed = true; announcementQueued = true; providerStatus = 503;
+  const response = await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  expect(await response.json()).toEqual({ notificationsSent: false });
+  expect(announcementFinished).toEqual(["retry"]);
+});
+
+test("announcement delivery prunes expired subscriptions", async () => {
+  claimed = true; announcementQueued = true; providerStatus = 410;
+  await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  expect(announcementFinished).toEqual(["expired"]);
+});
+
+test("announcement delivery does not send a stale claim", async () => {
+  claimed = true; announcementQueued = true; active = false;
+  await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  expect(deliveries).toBe(0);
+  expect(announcementFinished).toEqual(["skipped"]);
 });
 
 test("public key response is no-store and never exposes private configuration", async () => {
@@ -382,14 +451,17 @@ test("notification names are concise single-line text with safe legacy fallbacks
   expect(() => notification(competitionId, id, "draft", "en", "Contest")).toThrow("Invalid notification");
 });
 
-test("expired devices prune, transient provider failures retry, and revoked membership skips delivery", async () => {
-  for (const status of [404, 410, 429, 500]) {
-    claimed = false; calls = []; providerStatus = status;
+for (const status of [404, 410, 429, 500]) {
+  test(`provider status ${status} ${status === 404 || status === 410 ? "prunes the expired device" : "retries delivery"}`, async () => {
+    providerStatus = status;
     expect(await (await send()).json()).toEqual({ notificationsSent: status === 404 || status === 410 });
     expect(calls.find((call) => call.path.endsWith("/finish_competition_push"))?.body.p_outcome)
       .toBe(status === 404 || status === 410 ? "expired" : "retry");
-  }
-  claimed = false; active = false; deliveries = 0;
+  });
+}
+
+test("revoked membership skips delivery", async () => {
+  active = false;
   expect(await (await send()).json()).toEqual({ notificationsSent: true });
   expect(deliveries).toBe(0);
   expect(calls.filter((call) => call.path.endsWith("/finish_competition_push")).at(-1)?.body.p_outcome).toBe("skipped");
@@ -436,7 +508,7 @@ test("scheduled dispatcher advances due phases and publications then delivers wi
   expect(deliveries).toBe(1);
 });
 
-test("scheduled dispatcher also delivers membership notifications and skips stale ones", async () => {
+test("scheduled dispatcher also delivers membership notifications", async () => {
   membershipQueued = 1;
   expect(await (await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET))).json()).toEqual({ notificationsSent: true });
   expect(deliveries).toBe(2);
@@ -445,9 +517,10 @@ test("scheduled dispatcher also delivers membership notifications and skips stal
     url: "/dashboard", tag: `openjury-membership-${id}`,
   });
   expect(membershipFinished).toEqual(["sent"]);
+});
 
+test("scheduled dispatcher skips stale membership notifications", async () => {
   // An invitation answered or withdrawn meanwhile is skipped, not delivered.
-  calls = []; claimed = false; dispatcherListCalls = 0; deliveries = 0; membershipFinished = [];
   membershipQueued = 1; membershipActive = false;
   await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
   expect(deliveries).toBe(1);

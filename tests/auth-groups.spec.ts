@@ -229,6 +229,14 @@ async function openAdminTab(page: Page, name: string) {
   await expect(tab).toHaveAttribute("aria-selected", "true");
 }
 
+/** Opens the competition page's "Instructions and details" disclosure, closed by default. */
+async function openCompetitionInfo(page: Page) {
+  const toggle = page.getByRole("button", { name: /^(Instructions and details|Ohjeet ja tiedot)$/ });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+}
+
 async function expectPhoneLayout(page: Page) {
   const layout = await page.evaluate(() => ({
     fits: document.documentElement.scrollWidth <= window.innerWidth,
@@ -260,7 +268,7 @@ async function expectPhoneLayout(page: Page) {
 }
 
 for (const platform of ["ios", "android-app", "android-browser"] as const) {
-test(`${platform} notifications request permission only on opt-in and can be disabled @mobile`, async ({ page }) => {
+test(`${platform} notifications request permission only on opt-in and can be disabled @mobile${platform === "ios" ? "" : " @android"}`, async ({ page }) => {
   await configure(page, true);
   const endpoint = platform === "ios" ? "https://web.push.apple.com/test-device" : "https://fcm.googleapis.com/fcm/send/test-device";
   let saved = false;
@@ -326,21 +334,128 @@ test(`${platform} notifications request permission only on opt-in and can be dis
 });
 }
 
+/** A visitor who was here earlier, long enough ago to count as coming back. */
+async function returningVisitor(page: Page) {
+  await page.addInitScript(() => localStorage.setItem("openjury:install-offer",
+    JSON.stringify({ visits: 1, lastVisit: Date.now() - 24 * 60 * 60 * 1000, engaged: [], dismissedAt: null })));
+}
+
+async function withUserAgent(page: Page, userAgent: string) {
+  await page.addInitScript((userAgent) => {
+    Object.defineProperty(navigator, "userAgent", { value: userAgent });
+    Object.defineProperty(navigator, "platform", { value: /iPhone/.test(userAgent) ? "iPhone" : "Linux armv8l" });
+    Object.defineProperty(navigator, "maxTouchPoints", { value: 5 });
+  }, userAgent);
+}
+
+/** Fires the browser's own install offer, as Chrome and Samsung Internet do, and records its use. */
+async function offerBrowserInstall(page: Page) {
+  await page.evaluate(() => {
+    const event = new Event("beforeinstallprompt", { cancelable: true }) as Event & Record<string, unknown>;
+    event.prompt = async () => { document.documentElement.dataset.installPrompted = "true"; };
+    event.userChoice = Promise.resolve({ outcome: "accepted" });
+    window.dispatchEvent(event);
+  });
+}
+
+test("a first visit to the welcome page links to the install steps instead of showing them @mobile", async ({ page }) => {
+  await configure(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Competitions for every community" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Add OpenJury to your Home Screen" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Install the app" }).click();
+  await expect(page).toHaveURL(/\/install$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Add OpenJury to your Home Screen" })).toBeVisible();
+});
+
 for (const locale of ["en", "fi"] as const) {
-  test(`welcome page explains both Home Screen installations (${locale}) @mobile`, async ({ page }) => {
+  test(`a returning visitor's welcome page shows the install steps for this device (${locale}) @mobile`, async ({ page, isMobile }) => {
     await configure(page);
+    await returningVisitor(page);
     await page.addInitScript((locale) => localStorage.setItem("openjury:locale", locale), locale);
     await page.goto("/");
     const guide = page.getByRole("region", { name: locale === "en" ? "Add OpenJury to your Home Screen" : "Lisää OpenJury aloitusnäyttöön" });
     await expect(guide).toBeVisible();
-    await expect(guide.getByRole("heading", { name: "iPhone / iPad" })).toBeVisible();
-    await expect(guide.getByRole("heading", { name: "Android" })).toBeVisible();
-    await expect(guide.getByRole("list")).toHaveCount(2);
-    await expect(guide.getByRole("listitem")).toHaveCount(8);
+    // The iPhone project runs Safari; the desktop project runs Chrome.
+    const own = isMobile
+      ? (locale === "en" ? "Safari on iPhone / iPad" : "Safari iPhonessa / iPadissa")
+      : (locale === "en" ? "This computer" : "Tämä tietokone");
+    await expect(guide.getByRole("heading", { name: own })).toBeVisible();
+    await expect(guide.getByText(locale === "en" ? "Other devices" : "Muut laitteet")).toBeVisible();
     await expect(guide).toContainText(locale === "en" ? "Allow notifications" : "Salli ilmoitukset");
-    await expectPhoneLayout(page);
+    if (isMobile) await expectPhoneLayout(page);
   });
 }
+
+const devices = [
+  { name: "Samsung Internet", ua: "Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/26.0 Chrome/122.0.0.0 Mobile Safari/537.36", heading: "Samsung Internet", step: "Add page to → Home screen", button: true },
+  { name: "Chrome on a Pixel", ua: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36", heading: "Chrome on Android", step: "Install app", button: true },
+  { name: "Firefox on Android", ua: "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0", heading: "This browser on Android", step: "Open this site in Chrome or Samsung Internet", button: false },
+  { name: "Chrome on iPhone", ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1", heading: "This browser on iPhone / iPad", step: "Tap Share in the address bar", button: false },
+  { name: "an in-app browser", ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/470.0]", heading: "In-app browser", step: "choose Open in browser", button: false },
+];
+for (const device of devices) {
+  test(`the install page gives ${device.name} its own steps @android`, async ({ page }) => {
+    await configure(page);
+    await withUserAgent(page, device.ua);
+    await page.goto("/install");
+    const guide = page.getByRole("region", { name: "Add OpenJury to your Home Screen" });
+    await expect(guide.getByRole("heading", { name: device.heading, exact: true })).toBeVisible();
+    await expect(guide.getByRole("listitem").first()).toContainText(device.step);
+    await offerBrowserInstall(page);
+    const install = guide.getByRole("button", { name: "Install OpenJury" });
+    if (!device.button) {
+      await expect(install).toHaveCount(0);
+      return;
+    }
+    await install.click();
+    await expect(page.locator("html")).toHaveAttribute("data-install-prompted", "true");
+    // Installed: the steps step aside.
+    await expect(guide).toHaveCount(0);
+  });
+}
+
+test("the install page shows nothing to install inside the installed app @mobile", async ({ page }) => {
+  await configureAppMode(page);
+  await configure(page);
+  await page.goto("/install");
+  await expect(page.locator("main")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Add OpenJury to your Home Screen" })).toHaveCount(0);
+});
+
+test("the home install offer waits for engagement, installs in one tap and respects dismissal @mobile", async ({ page, isMobile }) => {
+  await configure(page, true);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Welcome back");
+  const offer = page.getByRole("heading", { name: "Install OpenJury" });
+  await expect(offer).toHaveCount(0);
+  // Joining a group, voting or creating an account earns the offer.
+  await page.evaluate(() => {
+    const state = JSON.parse(localStorage.getItem("openjury:install-offer")!);
+    localStorage.setItem("openjury:install-offer", JSON.stringify({ ...state, engaged: ["voted"] }));
+  });
+  await page.reload();
+  await expect(offer).toBeVisible();
+  await expect(page.getByRole("link", { name: "Show me how" })).toHaveAttribute("href", "/install");
+  // Safari has no install prompt of its own; Chrome's makes it one tap.
+  if (!isMobile) {
+    await offerBrowserInstall(page);
+    await expect(page.getByRole("button", { name: "Install", exact: true })).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Not now" }).click();
+  await expect(offer).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Welcome back");
+  await expect(offer).toHaveCount(0);
+  const dismissedAt = await page.evaluate(() => JSON.parse(localStorage.getItem("openjury:install-offer")!).dismissedAt);
+  expect(typeof dismissedAt).toBe("number");
+});
+
+test("profile always links to the install steps @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.goto("/profile");
+  await expect(page.getByRole("link", { name: "Install the app" })).toHaveAttribute("href", "/install");
+});
 
 test("iOS browser explains Home Screen installation without requesting permission @mobile", async ({ page }) => {
   await configure(page, true);
@@ -354,7 +469,7 @@ test("iOS browser explains Home Screen installation without requesting permissio
 });
 
 for (const platform of ["ios", "android"] as const) {
-test(`${platform} notification denial does not register a subscription, with directions for that platform @mobile`, async ({ page }) => {
+test(`${platform} notification denial does not register a subscription, with directions for that platform @mobile${platform === "android" ? " @android" : ""}`, async ({ page }) => {
   await configure(page, true);
   let posts = 0;
   await page.route("**/api/push/subscriptions", (route) => {
@@ -384,7 +499,7 @@ test(`${platform} notification denial does not register a subscription, with dir
 });
 }
 
-test("enabling notifications answers instead of hanging when Android never replies @mobile", async ({ page }) => {
+test("enabling notifications answers instead of hanging when Android never replies @mobile @android", async ({ page }) => {
   await configure(page, true);
   await page.clock.install();
   let posts = 0;
@@ -452,7 +567,10 @@ test("enabling notifications answers instead of hanging when Android never repli
   const state = () => page.evaluate(() => (window as unknown as { notificationState: State }).notificationState);
   await page.evaluate(() => { (window as unknown as { notificationState: State }).notificationState.subscribeDelay = 25_000; });
   await enable.click();
-  await page.clock.fastForward(20_000);
+  // The lookup answers first: timers that one jump runs share it, without the
+  // promises in between, so the registration it starts needs a step of its own.
+  await page.clock.fastForward(1_000);
+  await page.clock.fastForward(19_000);
   await expect(alert).toContainText("This device could not register for notifications.");
   // fastForward jumps first and then runs due timers, so the late registration
   // (scheduled when the lookup finished) needs a jump past its full delay.
@@ -486,7 +604,394 @@ test("enabling notifications answers instead of hanging when Android never repli
   await expectPhoneLayout(page);
 });
 
-test("Android without push APIs shows a supported-browser hint without requesting permission @mobile", async ({ page }) => {
+type PushState = {
+  permissionDelay: number; lookupDelay: number; lookupFails: boolean; subscribeDelay: number; unsubscribeDelay: number;
+  unsubscribeFails: boolean; subscribed: boolean; subscribeCalls: number; unsubscribed: number; lookups: number;
+  // Runs once, after the code awaiting the next lookup has continued.
+  afterLookup: (() => void) | null;
+};
+
+/** Android push whose registration and removal take as long as the test sets. */
+async function configureSlowPush(page: Page) {
+  await configure(page, true);
+  await page.clock.install();
+  // Saves, counted from 1: those in `failing` fail, those in `held` wait for their promise.
+  const counts = { posts: 0, failing: new Set<number>(), held: new Map<number, Promise<void>>() };
+  await page.route("**/api/push/subscriptions", async (route) => {
+    if (route.request().method() !== "POST") {
+      return route.fulfill({ json: { publicKey: Buffer.alloc(65, 1).toString("base64url") } });
+    }
+    const post = ++counts.posts;
+    await counts.held.get(post);
+    return counts.failing.has(post)
+      ? route.fulfill({ status: 500, json: { error: "Unable to save" } })
+      : route.fulfill({ json: { saved: true } });
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 14; SM-S918B) Chrome/131.0 Mobile" });
+    Object.defineProperty(navigator, "platform", { value: "Linux armv8l" });
+    const state = {
+      permissionDelay: 0, lookupDelay: 0, lookupFails: false, subscribeDelay: 25_000, unsubscribeDelay: 0,
+      unsubscribeFails: false, subscribed: false, subscribeCalls: 0, unsubscribed: 0, lookups: 0,
+      afterLookup: null as (() => void) | null,
+    };
+    // No timer for no delay, so when each step runs does not depend on the fake clock.
+    const later = async (ms: number) => { if (ms) await new Promise<void>((resolve) => setTimeout(resolve, ms)); };
+    const subscription = {
+      endpoint: "https://fcm.googleapis.com/fcm/send/slow-device",
+      toJSON() { return { endpoint: this.endpoint, keys: {} }; },
+      unsubscribe: async () => {
+        await later(state.unsubscribeDelay);
+        if (state.unsubscribeFails) return false;
+        state.unsubscribed++;
+        state.subscribed = false;
+        return true;
+      },
+    };
+    const worker = { pushManager: {
+      getSubscription: async () => {
+        state.lookups++;
+        await later(state.lookupDelay);
+        if (state.lookupFails) throw new Error("Lookup failed");
+        const hook = state.afterLookup;
+        state.afterLookup = null;
+        // The caller continues one turn after this returns; the hook two turns later.
+        if (hook) void Promise.resolve().then(() => {}).then(() => {}).then(hook);
+        return state.subscribed ? subscription : null;
+      },
+      subscribe: async () => {
+        state.subscribeCalls++;
+        await later(state.subscribeDelay);
+        state.subscribed = true;
+        return subscription;
+      },
+    } };
+    Object.defineProperty(navigator, "serviceWorker", {
+      value: { register: async () => worker, ready: Promise.resolve(worker), getRegistration: async () => worker },
+    });
+    Object.defineProperty(window, "PushManager", { value: class {} });
+    Object.defineProperty(window, "Notification", { value: { permission: "granted", requestPermission: async () => {
+      await later(state.permissionDelay);
+      return "granted";
+    } } });
+    Object.assign(window, { notificationState: state });
+  });
+  const state = () => page.evaluate(() => (window as unknown as { notificationState: PushState }).notificationState);
+  const set = (values: Partial<PushState>) => page.evaluate((values) => {
+    Object.assign((window as unknown as { notificationState: PushState }).notificationState, values);
+  }, values);
+  // Not Next.js's route announcer, which reads "OpenJury" after navigating.
+  const alert = page.getByRole("alert").filter({ hasText: /notification/i });
+  const enable = page.getByRole("button", { name: "Enable notifications", exact: true });
+  // The first attempt gives up while its registration is still on its way.
+  const giveUp = async () => {
+    await enable.click();
+    await page.clock.fastForward(20_000);
+    await expect(alert).toContainText("This device could not register for notifications.");
+    await expect(enable).toBeEnabled();
+  };
+  // Opened from the dashboard, so going back and forward mounts the card again.
+  const openProfile = async () => {
+    await page.goto("/dashboard");
+    await page.getByRole("button", { name: /^Account \(/ }).click();
+    await page.locator("#account-menu-slot").getByRole("link", { name: "Profile" }).click();
+    await expect(page).toHaveURL(/\/profile$/);
+  };
+  const remount = async () => {
+    await page.goBack();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await page.goForward();
+    await expect(page).toHaveURL(/\/profile$/);
+    await expect(enable).toBeEnabled();
+  };
+  return { counts, state, set, alert, enable, giveUp, openProfile, remount };
+}
+
+test("a failed notification retry still removes the late registration it adopted @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await page.goto("/profile");
+  await push.set({ subscribeDelay: 60_000 });
+  await push.giveUp();
+  // The retry's own lookup would fail, and the late registration has not come yet.
+  await push.set({ lookupFails: true });
+  await push.giveUp();
+  // It arrives with no attempt left to save it, so it is removed, not left unsaved.
+  await page.clock.fastForward(60_000);
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(1);
+  expect((await push.state()).subscribed).toBe(false);
+  expect(push.counts.posts).toBe(0);
+  expect((await push.state()).subscribeCalls).toBe(1);
+});
+
+test("a notification retry waits for a late registration's removal before saving @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await page.goto("/profile");
+  await push.set({ unsubscribeDelay: 10_000 });
+  await push.giveUp();
+  // The late registration arrives and its slow removal starts.
+  await page.clock.fastForward(6_000);
+  await expect.poll(async () => (await push.state()).subscribed).toBe(true);
+  // A retry now waits for that removal, then registers again and saves that.
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await page.clock.fastForward(15_000);
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  const state = await push.state();
+  expect(state.unsubscribed).toBe(1);
+  expect(state.subscribed).toBe(true);
+  expect(state.subscribeCalls).toBe(2);
+  expect(push.counts.posts).toBe(1);
+});
+
+test("a notification retry after navigating back adopts the earlier late registration @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await page.goto("/dashboard");
+  await page.getByRole("button", { name: /^Account \(/ }).click();
+  await page.locator("#account-menu-slot").getByRole("link", { name: "Profile" }).click();
+  await push.giveUp();
+  // Leaving the page and coming back mounts the card again.
+  await page.goBack();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/\/profile$/);
+  await expect(push.enable).toBeEnabled();
+  // The retry adopts the registration still on its way and saves it; the
+  // earlier attempt does not remove it once it arrives.
+  await push.enable.click();
+  await page.clock.fastForward(20_000);
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  await page.clock.fastForward(60_000);
+  const state = await push.state();
+  expect(state.subscribed).toBe(true);
+  expect(state.unsubscribed).toBe(0);
+  // The retry also looked up and registered itself: the browser answers both with its one subscription.
+  expect(state.subscribeCalls).toBe(2);
+  expect(push.counts.posts).toBe(1);
+});
+
+test("overlapping notification attempts that both give up remove every late registration @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  await push.set({ subscribeDelay: 60_000 });
+  await push.enable.click();
+  await expect(page.getByRole("button", { name: "Updating…" })).toBeDisabled();
+  // A second card's attempt starts before the first gives up; it registers
+  // later, but its registration answers sooner.
+  await push.remount();
+  await push.set({ lookupDelay: 15_000, subscribeDelay: 10_000 });
+  await push.enable.click();
+  // Its lookup answers before it gives up, in a jump of its own (see above).
+  await page.clock.fastForward(16_000);
+  await page.clock.fastForward(4_000);
+  await expect(push.alert).toContainText("This device could not register for notifications.");
+  await page.clock.fastForward(15_000);
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(1);
+  // The first attempt's registration arrives last and is removed too.
+  await page.clock.fastForward(30_000);
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(2);
+  const state = await push.state();
+  expect(state.subscribed).toBe(false);
+  expect(state.subscribeCalls).toBe(2);
+  expect(push.counts.posts).toBe(0);
+});
+
+test("a notification retry that adopted an earlier registration starts none after its save fails @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  await push.giveUp();
+  await push.remount();
+  // The retry's own lookup is slow; the earlier registration answers first,
+  // is adopted, and its save fails.
+  await push.set({ lookupDelay: 30_000, subscribeDelay: 0 });
+  push.counts.failing.add(1);
+  await push.enable.click();
+  await page.clock.fastForward(10_000);
+  await expect(push.alert).toContainText("Unable to enable notifications. Please try again.");
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(1);
+  // The retry's lookup answers later, finds nothing, and registers nothing.
+  await page.clock.fastForward(60_000);
+  await page.waitForTimeout(100);
+  const state = await push.state();
+  expect(state.subscribed).toBe(false);
+  expect(state.subscribeCalls).toBe(1);
+  expect(push.counts.posts).toBe(1);
+});
+
+test("an older notification attempt's failed save keeps what a newer attempt saved @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  // The first attempt waits for an answer to its permission request.
+  await push.set({ permissionDelay: 15_000, subscribeDelay: 0 });
+  push.counts.failing.add(2);
+  await push.enable.click();
+  await expect(page.getByRole("button", { name: "Updating…" })).toBeDisabled();
+  // A newer attempt on a card shown again saves the subscription first.
+  await push.remount();
+  await push.set({ permissionDelay: 0 });
+  await push.enable.click();
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  // Then the older attempt adopts the same subscription, and its save fails.
+  const failed = page.waitForResponse((response) => response.url().endsWith("/api/push/subscriptions")
+    && response.request().method() === "POST" && response.status() === 500);
+  const lookups = (await push.state()).lookups;
+  await page.clock.fastForward(20_000);
+  await failed;
+  // The attempt looks up once before saving. Its failure handler has run once
+  // the shown card looks too, as told when an attempt ends; a turn later, any
+  // removal it started has begun.
+  await expect.poll(async () => (await push.state()).lookups).toBeGreaterThanOrEqual(lookups + 2);
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => resolve();
+    channel.port2.postMessage(null);
+  }));
+  expect(push.counts.posts).toBe(2);
+  const state = await push.state();
+  expect(state.unsubscribed).toBe(0);
+  expect(state.subscribed).toBe(true);
+  await expect(page.getByRole("button", { name: "Disable notifications", exact: true })).toBeVisible();
+});
+
+test("a notification retry waits for the removal a failed save started @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  await push.set({ subscribeDelay: 0, unsubscribeDelay: 10_000 });
+  push.counts.failing.add(1);
+  await push.enable.click();
+  await expect(push.alert).toContainText("Unable to enable notifications. Please try again.");
+  // The failed save's subscription is still being removed when a card shown
+  // again retries: the retry waits, then registers anew and saves that.
+  await push.remount();
+  expect((await push.state()).subscribed).toBe(true);
+  await push.enable.click();
+  await page.clock.fastForward(15_000);
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  const state = await push.state();
+  expect(state.unsubscribed).toBe(1);
+  expect(state.subscribed).toBe(true);
+  expect(state.subscribeCalls).toBe(2);
+  expect(push.counts.posts).toBe(2);
+});
+
+test("a card shown again while an earlier attempt saves shows its success @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  let release!: () => void;
+  push.counts.held.set(1, new Promise<void>((resolve) => { release = resolve; }));
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await expect.poll(() => push.counts.posts).toBe(1);
+  // The card is shown again before the save answers: not enabled yet.
+  await push.remount();
+  release();
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Disable notifications", exact: true })).toBeVisible();
+  expect((await push.state()).unsubscribed).toBe(0);
+});
+
+test("a notification retry never adopts a late registration removed while it waited @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await push.openProfile();
+  // Attempts on two cards register; both give up before either answers.
+  await push.set({ subscribeDelay: 30_000, unsubscribeDelay: 10_000 });
+  await push.enable.click();
+  await expect(page.getByRole("button", { name: "Updating…" })).toBeDisabled();
+  await push.remount();
+  await push.set({ subscribeDelay: 35_000 });
+  await push.giveUp();
+  // The first registration arrives, unclaimed, and its slow removal starts.
+  await page.clock.fastForward(11_000);
+  await expect.poll(async () => (await push.state()).subscribed).toBe(true);
+  // A retry waits for that removal. Meanwhile the second registration answers
+  // with the same endpoint, which the removal then takes away: the retry
+  // registers anew instead of saving that one.
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await page.clock.fastForward(5_000);
+  await page.clock.fastForward(10_000);
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  const state = await push.state();
+  expect(state.subscribed).toBe(true);
+  expect(state.unsubscribed).toBe(1);
+  expect(state.subscribeCalls).toBe(3);
+  expect(push.counts.posts).toBe(1);
+});
+
+test("a card shows notifications off once a failed save's slow removal finishes @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await page.goto("/profile");
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  // The subscription expires, leaving its owner marker behind; on a fresh
+  // page, a replacement's save fails and its removal takes a while.
+  await page.reload();
+  await expect(push.enable).toBeEnabled();
+  await push.set({ subscribeDelay: 0, unsubscribeDelay: 10_000 });
+  push.counts.failing.add(2);
+  await push.enable.click();
+  await expect(push.alert).toContainText("Unable to enable notifications. Please try again.");
+  await page.clock.fastForward(15_000);
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(1);
+  await expect(page.getByText("Receive notifications when submissions open")).toBeVisible();
+  await expect(push.enable).toBeEnabled();
+});
+
+test("disabling notifications forgets the saved subscription, so a failed re-enable removes it @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  await page.goto("/profile");
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  // The server deletes it, but the browser keeps the subscription.
+  await push.set({ unsubscribeFails: true });
+  await page.getByRole("button", { name: "Disable notifications", exact: true }).click();
+  await expect(push.enable).toBeEnabled();
+  expect((await push.state()).subscribed).toBe(true);
+  // Enabling again adopts it; its save fails, so it is removed, not kept as saved.
+  await push.set({ unsubscribeFails: false });
+  push.counts.failing.add(2);
+  await push.enable.click();
+  await expect(push.alert).toContainText("Unable to enable notifications. Please try again.");
+  await expect.poll(async () => (await push.state()).unsubscribed).toBe(1);
+  expect((await push.state()).subscribed).toBe(false);
+  expect(push.counts.posts).toBe(2);
+});
+
+test("a card shown again sees a save that finished before it began listening @mobile", async ({ page }) => {
+  const push = await configureSlowPush(page);
+  // The save answers only when the test lets it, from inside the page.
+  await page.addInitScript(() => {
+    const hooks = { saving: false, release: () => {} };
+    const fetch = window.fetch;
+    window.fetch = (input, init) => {
+      if (init?.method !== "POST" || !String(input).endsWith("/api/push/subscriptions")) return fetch(input, init);
+      hooks.saving = true;
+      return new Promise((resolve) => { hooks.release = () => resolve(Response.json({ saved: true })); });
+    };
+    Object.assign(window, { saveHooks: hooks });
+  });
+  await push.openProfile();
+  await push.set({ subscribeDelay: 0 });
+  await push.enable.click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { saveHooks: { saving: boolean } }).saveHooks.saving)).toBe(true);
+  // The card shown again reads the device first; the save finishes right
+  // after, before the card has begun listening for it.
+  await page.evaluate(() => {
+    const { notificationState, saveHooks } = window as unknown as { notificationState: PushState; saveHooks: { release: () => void } };
+    notificationState.afterLookup = () => saveHooks.release();
+  });
+  await page.goBack();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.goForward();
+  await expect(page).toHaveURL(/\/profile$/);
+  await expect.poll(() => page.evaluate(() => (window as unknown as { notificationState: PushState }).notificationState.afterLookup === null)).toBe(true);
+  await expect(page.getByText("Notifications are enabled on this device.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Disable notifications", exact: true })).toBeVisible();
+  expect((await push.state()).unsubscribed).toBe(0);
+});
+
+test("Android without push APIs shows a supported-browser hint without requesting permission @mobile @android", async ({ page }) => {
   await configure(page, true);
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "userAgent", { value: "Android" });
@@ -741,6 +1246,7 @@ test("competition cards summarize each phase and show deadlines only when they a
 });
 
 test("the header shows whether the server answers, says when it does not, and reloads once it is back @mobile", async ({ page }) => {
+  await page.clock.install();
   await configure(page, true);
   let blocked = false;
   let competitionLoads = 0;
@@ -759,7 +1265,8 @@ test("the header shows whether the server answers, says when it does not, and re
   // Two failed requests in a row mean offline; the banner waits a moment so blips stay quiet.
   await expect(page.getByRole("banner").getByRole("img", { name: "No connection to the server" })).toBeVisible();
   const banner = page.getByText("No connection to the server. Changes won't be saved");
-  await expect(banner).toBeVisible({ timeout: 10_000 });
+  await page.clock.runFor(3_000);
+  await expect(banner).toBeVisible();
   await expectPhoneLayout(page);
 
   blocked = false;
@@ -900,6 +1407,104 @@ test.describe("without a saved language choice", () => {
     await expect(page.getByRole("button", { name: /^Account \(/ })).toBeVisible();
   });
 
+  test("signed-out visitors choose their language, and either language can be saved @mobile", async ({ page }) => {
+    await configure(page);
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Kilpailuja jokaiselle yhteisölle");
+    // Where the account menu goes once signed in: automatic until chosen.
+    const language = page.getByRole("banner").getByRole("combobox", { name: "Kieli", exact: true });
+    await expect(language).toHaveValue("auto");
+    await expect(language.getByRole("option")).toHaveText(["Automaattinen (ryhmän kieli)", "Suomi", "English"]);
+    const box = (await language.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(box.width).toBeGreaterThanOrEqual(44);
+    await expectPhoneLayout(page);
+
+    await language.selectOption("en");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("banner").getByRole("combobox", { name: "Language", exact: true })).toHaveValue("en");
+    expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBe("en");
+    await expect(page.getByRole("button", { name: "Send sign-in link" })).toBeVisible();
+
+    // Back to automatic: the saved choice is cleared and Finnish applies again.
+    await page.getByRole("banner").getByRole("combobox", { name: "Language", exact: true }).selectOption("auto");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fi");
+    expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBeNull();
+
+    // Finnish, already shown, can still be saved explicitly.
+    await language.selectOption("fi");
+    await expect(language).toHaveValue("fi");
+    expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBe("fi");
+
+    // Signed in, the account menu shows the same saved choice.
+    await configure(page, true);
+    await page.goto("/dashboard");
+    await page.getByRole("button", { name: /^Tili \(/ }).click();
+    const menuLanguage = page.locator("#account-menu-slot").getByRole("combobox", { name: "Kieli", exact: true });
+    await expect(menuLanguage).toHaveValue("fi");
+    await menuLanguage.selectOption("auto");
+    expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBeNull();
+    await expect(menuLanguage).toHaveValue("auto");
+  });
+
+  test("sign-in link and session error screens offer the language choice @mobile", async ({ page }) => {
+    await configure(page);
+    await page.goto("/dashboard#email=member%40example.com&token_hash=language-test-token");
+    await page.getByRole("banner").getByRole("combobox", { name: "Kieli", exact: true }).selectOption("en");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("button", { name: "Continue to OpenJury" })).toBeVisible();
+    await expectPhoneLayout(page);
+
+    await page.addInitScript(() => {
+      const getItem = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        if (key === "sb-foundation-auth-token") throw new Error("Session storage unavailable");
+        return getItem.call(this, key);
+      };
+    });
+    await page.goto("/dashboard");
+    await expect(page.getByRole("button", { name: "Retry session" })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "Session storage unavailable" }))
+      .toHaveText("Unable to load your session: Session storage unavailable");
+    await page.getByRole("banner").getByRole("combobox", { name: "Language", exact: true }).selectOption("fi");
+    await expect(page.locator("html")).toHaveAttribute("lang", "fi");
+    await expect(page.getByRole("banner").getByRole("combobox", { name: "Kieli", exact: true })).toHaveValue("fi");
+    // The alert follows the language chosen after the failure, too.
+    await expect(page.getByRole("alert").filter({ hasText: "Session storage unavailable" }))
+      .toHaveText("Istunnon lataaminen epäonnistui: Session storage unavailable");
+  });
+
+  test("a sign-in link opened while signed in still offers the language choice @mobile", async ({ page }) => {
+    await configure(page, true);
+    await page.goto("/dashboard#token_hash=language-test-token");
+    await expect(page.getByRole("button", { name: "Jatka OpenJuryyn" })).toBeVisible();
+    await page.getByRole("banner").getByRole("combobox", { name: "Kieli", exact: true }).selectOption("en");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.getByRole("button", { name: "Continue to OpenJury" })).toBeVisible();
+    await expectPhoneLayout(page);
+  });
+
+  test("saving the language already shown does not load the page again @mobile", async ({ page }) => {
+    await configure(page, true);
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname.startsWith("/rest/v1/")) requests.push(request.url());
+    });
+    await page.goto("/dashboard");
+    await expect(page.getByRole("link", { name: "Baking club" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    const loaded = requests.length;
+    expect(loaded).toBeGreaterThan(0);
+    // Finnish is shown automatically; saving it explicitly changes nothing shown.
+    await page.getByRole("button", { name: /^Tili \(/ }).click();
+    await page.locator("#account-menu-slot").getByRole("combobox", { name: "Kieli", exact: true }).selectOption("fi");
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("openjury:locale"))).toBe("fi");
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(200);
+    expect(requests.slice(loaded)).toEqual([]);
+  });
+
   test("an English group's pages and invite links are in English @mobile", async ({ page }) => {
     const competitionId = "33333333-3333-4333-8333-333333333333";
     await configure(page, true);
@@ -924,15 +1529,85 @@ test.describe("without a saved language choice", () => {
     // The group's language is no choice of the visitor's: other pages stay Finnish.
     expect(await page.evaluate(() => localStorage.getItem("openjury:locale"))).toBeNull();
 
-    await configure(page, false);
-    await page.route(`${supabaseURL}/rest/v1/rpc/get_invite_preview`, (route) => route.fulfill({
+    // A fresh page, since this page's init script keeps restoring the session.
+    const signedOut = await page.context().newPage();
+    await configure(signedOut, false);
+    await signedOut.route(`${supabaseURL}/rest/v1/rpc/get_invite_preview`, (route) => route.fulfill({
       json: [{ group_name: "Baking club", expires_at: "2026-12-31T12:00:00Z", default_locale: "en" }],
     }));
-    await page.addInitScript(() => localStorage.removeItem("sb-foundation-auth-token"));
-    await page.goto(`/invite/${"e".repeat(64)}`);
-    await expect(page.getByRole("heading", { name: "Join Baking club" })).toBeVisible();
+    await signedOut.addInitScript(() => localStorage.removeItem("sb-foundation-auth-token"));
+    await signedOut.goto(`/invite/${"e".repeat(64)}`);
+    await expect(signedOut.getByRole("heading", { name: "Join Baking club" })).toBeVisible();
+    await expect(signedOut.locator("html")).toHaveAttribute("lang", "en");
+    await expectPhoneLayout(signedOut);
+  });
+
+  test("applying a group's language does not load the page again @mobile", async ({ page }) => {
+    await mockRealtime(page);
+    await configure(page, true);
+    await page.route(`${supabaseURL}/rest/v1/groups**`, (route) => route.fulfill({
+      json: { id: groupId, name: "Baking club", default_locale: "en" },
+    }));
+    await page.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => route.fulfill({
+      json: [{ group_id: groupId, group_name: "Baking club", is_member: true, default_locale: "en" }],
+    }));
+    // Each distinct request, by path and query, with how often it was sent.
+    const counts = new Map<string, number>();
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (!url.pathname.startsWith("/rest/v1/")) return;
+      const key = `${url.pathname}?${url.search}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    });
+    const sent = (path: string) => [...counts].filter(([key]) => key.startsWith(`${path}?`)).map(([, count]) => count);
+
+    // The group page loads the group, the membership, the overview and the members once.
+    await page.goto(`/group/${groupId}`);
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    await expectPhoneLayout(page);
+    await expect(page.getByRole("heading", { name: "Group settings" })).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(sent("/rest/v1/groups")).toEqual([1]);
+    // The group and its competitions list each check the membership once.
+    expect(sent("/rest/v1/group_members")).toEqual([2]);
+    expect(sent("/rest/v1/rpc/get_my_groups")).toEqual([1]);
+    expect(sent("/rest/v1/rpc/get_group_members")).toEqual([1]);
+    expect([...counts].filter(([key, count]) => count > 1 && !key.startsWith("/rest/v1/group_members?"))).toEqual([]);
+
+    // The invite page asks for its invite once.
+    counts.clear();
+    await page.goto(`/invite/${"f".repeat(64)}`);
+    await expect(page.getByText("You are already a member of this group.")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await page.waitForLoadState("networkidle");
+    expect(sent("/rest/v1/rpc/get_group_invite")).toEqual([1]);
+  });
+
+  test("an open invite follows the group's language for members @mobile", async ({ page }) => {
+    const realtime = await mockRealtime(page);
+    await configure(page, true);
+    let invite = { group_id: groupId, group_name: "Baking club", is_member: true, default_locale: "fi" };
+    await page.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => route.fulfill({ json: [invite] }));
+    await page.goto(`/invite/${"f".repeat(64)}`);
+    await expect(page.getByText("Olet jo tämän ryhmän jäsen.")).toBeVisible();
+    await expect.poll(() => realtime.hasChannel(`group:${groupId}`)).toBe(true);
+
+    // An admin switches the group to English: the open invite follows.
+    invite = { ...invite, default_locale: "en" };
+    realtime.broadcast(`group:${groupId}`, "data_changed");
+    await expect(page.getByText("You are already a member of this group.")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+
+    // Nonmembers cannot follow the private group topic, so they do not try.
+    const nonmember = await page.context().newPage();
+    const nonmemberRealtime = await mockRealtime(nonmember);
+    await configure(nonmember, true);
+    await nonmember.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => route.fulfill({
+      json: [{ group_id: secondId, group_name: "Music club", is_member: false, default_locale: "en" }],
+    }));
+    await nonmember.goto(`/invite/${"f".repeat(64)}`);
+    await expect(nonmember.getByRole("button", { name: "Join group" })).toBeVisible();
+    await expect.poll(() => nonmemberRealtime.hasChannel(`user:${userId}`)).toBe(true);
+    expect(nonmemberRealtime.hasChannel(`group:${secondId}`)).toBe(false);
   });
 });
 
@@ -964,7 +1639,7 @@ test("ordinary group members cannot manage group settings", async ({ page }) => 
   await expect(page.getByRole("button", { name: "Remove group" })).toHaveCount(0);
 });
 
-test("phone sign-in controls support zoom and comfortable touch targets @mobile", async ({ page }) => {
+test("phone sign-in controls support zoom and comfortable touch targets @mobile @android", async ({ page }) => {
   await configure(page);
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/");
@@ -976,7 +1651,7 @@ test("phone sign-in controls support zoom and comfortable touch targets @mobile"
   expect(viewport).not.toMatch(/user-scalable=no|maximum-scale=1/);
 });
 
-test("phone image upload, uncropped preview and removal work @mobile", async ({ page }) => {
+test("phone image upload, uncropped preview and removal work @mobile @android", async ({ page }) => {
   await configure(page, true);
   await page.setViewportSize({ width: 320, height: 568 });
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
@@ -1009,7 +1684,18 @@ test("phone image upload, uncropped preview and removal work @mobile", async ({ 
   // image/* lets Android open its photo picker (gallery) and the camera
   // directly; a list of types brought up a generic chooser on Samsung phones.
   await expect(cameraInput).toHaveAttribute("accept", "image/*");
-  await expect(page.locator('input[type="file"][multiple]')).toHaveAttribute("accept", "image/*");
+  // One photo per pick, so the picker returns on a tap without a separate Done.
+  await expect(page.locator('input[type="file"]:not([capture])')).toHaveAttribute("accept", "image/*");
+  await expect(page.locator('input[type="file"]:not([capture])')).not.toHaveAttribute("multiple", /.*/);
+  // Labelled buttons, not bare icons.
+  await expect(page.getByRole("button", { name: "Take a photo" })).toHaveText("Take a photo");
+  await expect(page.getByRole("button", { name: "Choose from gallery" })).toHaveText("Choose from gallery");
+  // A first photo entry cannot be sent without a photo.
+  await expect(page.getByText("Add at least one photo to your entry.")).toBeVisible();
+  await page.getByRole("button", { name: "Submit entry" }).click();
+  await expect(page.locator("form").filter({ has: page.getByRole("textbox", { name: "Entry title" }) })
+    .getByRole("alert")).toContainText("Add at least one photo: a photo entry cannot be saved without one.");
+  expect(saves).toEqual([]);
   // Types are still checked on selection.
   await cameraInput.setInputFiles({ name: "animation.gif", mimeType: "image/gif", buffer: png });
   await expect(page.locator("form").filter({ has: page.getByRole("textbox", { name: "Entry title" }) })
@@ -1020,7 +1706,7 @@ test("phone image upload, uncropped preview and removal work @mobile", async ({ 
   await expect(pendingPreview).toBeVisible();
   await expect.poll(() => pendingPreview.evaluate((image) => (image as HTMLImageElement).naturalWidth)).toBe(1);
   // Some Android pickers hand over photos without a type: the name decides.
-  await page.locator('input[type="file"][multiple]').evaluate((element, bytes) => {
+  await page.locator('input[type="file"]:not([capture])').evaluate((element, bytes) => {
     const input = element as HTMLInputElement;
     const transfer = new DataTransfer();
     transfer.items.add(new File([new Uint8Array(bytes)], "phone.HEIC", { type: "" }));
@@ -1030,7 +1716,7 @@ test("phone image upload, uncropped preview and removal work @mobile", async ({ 
   }, Array.from(png));
   await expect(page.getByText("2 new images selected.")).toBeVisible();
   await expect(page.getByText("JPEG, PNG, WebP, HEIC, or HEIF · up to 2 images, 10 MB each")).toBeVisible();
-  await page.locator('input[type="file"][multiple]').setInputFiles({ name: "extra.png", mimeType: "image/png", buffer: png });
+  await page.locator('input[type="file"]:not([capture])').setInputFiles({ name: "extra.png", mimeType: "image/png", buffer: png });
   await expect(page.locator("form").filter({ has: page.getByRole("textbox", { name: "Entry title" }) })
     .getByRole("alert")).toContainText("An entry may contain up to 2 images.");
   await expect(page.getByRole("img", { name: "Your submission image 2", exact: true })).toBeVisible();
@@ -1038,19 +1724,21 @@ test("phone image upload, uncropped preview and removal work @mobile", async ({ 
   await expect(page.getByText("1 new image selected.")).toBeVisible();
   await expect(page.getByRole("img", { name: "Your submission image 1", exact: true })).toBeVisible();
   await expectPhoneLayout(page);
-  const saveSubmission = page.getByRole("button", { name: "Save submission" });
-  await expect(saveSubmission).toHaveAttribute("title", "Save submission");
-  await expect(saveSubmission).toHaveText("");
-  await expect(saveSubmission.locator("svg")).toHaveAttribute("aria-hidden", "true");
-  await expect(saveSubmission).toHaveCSS("width", "48px");
+  const saveSubmission = page.getByRole("button", { name: "Submit entry" });
+  await expect(saveSubmission).toHaveText("Submit entry");
+  await expect(page.getByRole("button", { name: "Cancel" })).toHaveCount(0);
   await saveSubmission.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
+  // Saved: the form gives way to the entry's summary.
   await expect(page.getByRole("status")).toContainText("Thanks for taking part! Your entry has been saved.");
+  await expect(page.getByRole("heading", { name: "Edit your submission" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Entry title" })).toHaveCount(0);
   expect(saves[1].p_title).toBe("My phone photo");
   expect(saves[1].p_media_keys).toHaveLength(1);
   expect(saves[1].p_media_keys[0]).toMatch(/\.heic$/);
   expect(uploadTypes).toEqual(["image/heic"]);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeFocused();
   const preview = page.getByRole("img", { name: "Your submission image 1", exact: true });
   await preview.scrollIntoViewIfNeeded();
   await expect(preview).toBeVisible();
@@ -1061,11 +1749,19 @@ test("phone image upload, uncropped preview and removal work @mobile", async ({ 
   await expectPhoneLayout(page);
   await page.getByRole("button", { name: "Close gallery" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Removing the only photo leaves nothing to send: saving is refused, clearly.
   await page.getByRole("button", { name: "Remove image 1" }).click();
-  await expect(page.getByRole("status")).toContainText("Save submission to delete the removed images.");
+  await expect(page.getByText("Add at least one photo to your entry.")).toBeVisible();
+  const saveCount = saves.length;
   await page.getByRole("button", { name: "Save submission" }).click();
-  await expect.poll(() => saves.at(-1)?.p_media_keys).toEqual([]);
-  await expect.poll(() => deletions).toEqual([saves[1].p_media_keys]);
+  await expect(page.locator("form").getByRole("alert")).toContainText("Add at least one photo: a photo entry cannot be saved without one.");
+  expect(saves).toHaveLength(saveCount);
+  expect(deletions).toEqual([]);
+  // Cancel brings the sent entry back unchanged.
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("textbox", { name: "Entry title" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeFocused();
+  await expect(page.getByText("My phone photo")).toBeVisible();
 });
 
 test("text competitions accept editable text submissions without uploading media", async ({ page }) => {
@@ -1101,9 +1797,9 @@ test("text competitions accept editable text submissions without uploading media
   await expect(text).toHaveAttribute("maxlength", "10000");
   await text.fill("First line\nSecond line");
   await expect(page.getByRole("button", { name: "Take a photo" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Add images" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Choose from gallery" })).toHaveCount(0);
   await expectPhoneLayout(page);
-  await page.getByRole("button", { name: "Save submission" }).click();
+  await page.getByRole("button", { name: "Submit entry" }).click();
   await expect.poll(() => saves).toEqual([{
     p_competition_id: secondId,
     p_entry_id: null,
@@ -1111,10 +1807,78 @@ test("text competitions accept editable text submissions without uploading media
     p_submission_text: "First line\nSecond line",
   }]);
   await expect(page.getByRole("status")).toContainText("Thanks for taking part! Your entry has been saved.");
-  await text.fill("Updated poem");
+  // The sent text stays readable from the summary.
+  await page.getByText("Read your entry").click();
+  await expect(page.getByText(/First line\s+Second line/)).toBeVisible();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("status")).toHaveCount(0);
-  expect(mediaRequests).toEqual([]);
   await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
+  await text.fill("Updated poem");
+  expect(mediaRequests).toEqual([]);
+});
+
+test("participants can read their submitted text during voting @mobile", async ({ page }) => {
+  await configure(page, true);
+  let canVote = false;
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: secondId, group_id: groupId, name: "Poetry competition", submission_type: "text",
+      status: "voting", allow_participant_voting: canVote,
+      competition_participants: [{ role: "participant" }],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({
+    json: [{ id: groupId, title: "A short poem", media_keys: [], submission_text: "First line\nSecond line" }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_blind_voting_entries`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_ballot`, (route) => route.fulfill({ json: [] }));
+
+  for (const votingAllowed of [false, true]) {
+    canVote = votingAllowed;
+    await page.goto(`/competition/${secondId}`);
+    const ownEntry = page.getByRole("region", { name: "Your entry" });
+    const text = ownEntry.getByText("First line Second line");
+    await expect(text).toBeHidden();
+    await ownEntry.getByText("Read your entry").click();
+    await expect(text).toBeVisible();
+    await expect(text).toHaveCSS("white-space", "pre-wrap");
+    await ownEntry.getByText("Read your entry").click();
+    await expect(text).toBeHidden();
+    await expectPhoneLayout(page);
+  }
+});
+
+test("decorative entry thumbnails only download the first image @mobile", async ({ page }) => {
+  await configure(page, true);
+  let status = "submission";
+  const keys = ["first.png", "second.png", "third.png"];
+  const downloads: string[] = [];
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{ id: secondId, group_id: groupId, name: "Photo competition", status, competition_participants: [{ role: "participant" }] }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({
+    json: [{ id: groupId, title: "My photos", media_keys: keys }],
+  }));
+  await page.route(`${supabaseURL}/storage/v1/object/**`, (route) => {
+    downloads.push(new URL(route.request().url()).pathname.split("/").pop()!);
+    return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
+  });
+  await page.goto(`/competition/${secondId}`);
+  await expect(page.getByRole("region", { name: "Your entry" }).locator('img[alt=""]')).toBeVisible();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByRole("button", { name: "Save submission" }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole("img", { name: "Your submission image 3", exact: true })).toBeVisible();
+  expect(downloads.filter((key) => key === "first.png")).toHaveLength(2);
+  expect(downloads.filter((key) => key === "second.png")).toHaveLength(1);
+  expect(downloads.filter((key) => key === "third.png")).toHaveLength(1);
+
+  status = "voting";
+  downloads.length = 0;
+  await page.goto(`/competition/${secondId}`);
+  const ownEntry = page.getByRole("region", { name: "Your entry" });
+  await expect.poll(() => downloads.length).toBe(3);
+  await ownEntry.getByRole("button", { name: "Your submission image 1" }).click();
+  await expect(page.getByRole("dialog", { name: "Your submission image gallery" })).toContainText("1 / 3");
 });
 
 for (const failureStage of ["initial save", "upload", "final save"] as const) {
@@ -1154,15 +1918,16 @@ for (const failureStage of ["initial save", "upload", "final save"] as const) {
     });
     await page.goto(`/competition/${secondId}`);
     await page.getByRole("textbox", { name: "Entry title" }).fill("Retry photo");
-    await page.locator('input[type="file"][multiple]').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
-    await page.getByRole("button", { name: "Save submission" }).click();
+    await page.locator('input[type="file"]:not([capture])').setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+    await page.getByRole("button", { name: "Submit entry" }).click();
     await expect(page.getByRole("main").getByRole("alert")).toHaveText(`Unable to save submission: ${message}`);
     await expect(page.getByText("1 new image selected.")).toBeVisible();
     expect(deletions).toEqual(failureStage === "final save" ? [[uploads[0]]] : []);
 
     fail = false;
-    await page.getByRole("button", { name: "Save submission" }).click();
-    await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
+    // After the first failed step an entry may exist, so the button can read either way.
+    await page.getByRole("button", { name: /^(Submit entry|Save submission)$/ }).click();
+    await expect(page.getByRole("status")).toContainText("Thanks for taking part! Your entry has been saved.");
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
     await expect(page.getByText("1 new image selected.")).toHaveCount(0);
   });
@@ -1171,7 +1936,8 @@ for (const failureStage of ["initial save", "upload", "final save"] as const) {
 test("existing submission images are deleted only after a successful save @mobile", async ({ page }) => {
   await configure(page, true);
   const key = `${secondId}/${groupId}/00000000-0000-4000-8000-000000000204.png`;
-  const existing = { id: groupId, title: "Existing photo", media_keys: [key] };
+  const kept = `${secondId}/${groupId}/00000000-0000-4000-8000-000000000205.png`;
+  const existing = { id: groupId, title: "Existing photo", media_keys: [key, kept] };
   let fail = true;
   const deletions: string[][] = [];
   await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: "member" }] }));
@@ -1181,7 +1947,7 @@ test("existing submission images are deleted only after a successful save @mobil
   await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [existing] }));
   await page.route(`${supabaseURL}/rest/v1/rpc/save_submission`, (route) => {
     const keys = route.request().postDataJSON().p_media_keys as string[];
-    if (fail && keys.length === 0) {
+    if (fail && keys.length === 1) {
       return route.fulfill({ status: 400, json: { message: "Unable to update media" } });
     }
     existing.media_keys = keys;
@@ -1195,6 +1961,7 @@ test("existing submission images are deleted only after a successful save @mobil
     return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
   });
   await page.goto(`/competition/${secondId}`);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   // The gallery loads its images only once it nears the viewport, so scroll to the form first.
   await page.getByRole("button", { name: "Save submission" }).scrollIntoViewIfNeeded();
   await page.getByRole("img", { name: "Your submission image 1", exact: true }).scrollIntoViewIfNeeded();
@@ -1203,16 +1970,142 @@ test("existing submission images are deleted only after a successful save @mobil
   expect(deletions).toEqual([]);
   await page.getByRole("button", { name: "Save submission" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toHaveText("Unable to save submission: Unable to update media");
-  expect(existing.media_keys).toEqual([key]);
+  expect(existing.media_keys).toEqual([key, kept]);
   expect(deletions).toEqual([]);
 
   fail = false;
   await page.getByRole("button", { name: "Save submission" }).click();
   await expect.poll(() => deletions).toEqual([[key]]);
   await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  expect(existing.media_keys).toEqual([kept]);
   await page.reload();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Edit your submission" })).toBeVisible();
-  await expect(page.getByRole("img", { name: "Your submission image 1", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "Your submission image 2", exact: true })).toHaveCount(0);
+});
+
+test("coming back from the camera or photo picker keeps the entry form in place @mobile", async ({ page }) => {
+  await configure(page, true);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64");
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{ id: secondId, group_id: groupId, name: "Phone photos", status: "submission", submission_deadline: null, voting_deadline: null, competition_participants: [{ role: "participant" }] }],
+  }));
+  let lookups = 0;
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => {
+    lookups++;
+    return route.fulfill({ json: [] });
+  });
+  await page.goto(`/competition/${secondId}`);
+  await page.getByRole("textbox", { name: "Entry title" }).fill("Taken just now");
+  const gallery = page.locator('input[type="file"]:not([capture])');
+  await gallery.evaluate((input) => { (input as HTMLInputElement & { marked?: boolean }).marked = true; });
+  await gallery.scrollIntoViewIfNeeded();
+  const scrolled = await page.evaluate(() => window.scrollY);
+  // The page becomes visible again as the picker closes, and the app refreshes.
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => lookups).toBe(2);
+  // Nothing was torn down: same input (a photo still on its way lands), same place, same fields.
+  expect(await gallery.evaluate((input) => (input as HTMLInputElement & { marked?: boolean }).marked)).toBe(true);
+  expect(await page.evaluate(() => window.scrollY)).toBe(scrolled);
+  await expect(page.getByRole("status").filter({ hasText: "Loading competition" })).toHaveCount(0);
+  await gallery.setInputFiles({ name: "late.png", mimeType: "image/png", buffer: png });
+  await expect(page.getByText("1 new image selected.")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Entry title" })).toHaveValue("Taken just now");
+});
+
+test("an existing entry changes only in its final save, and a large photo must finish preparing @mobile", async ({ page }) => {
+  await configure(page, true);
+  const existing = { id: groupId, title: "Old title", media_keys: [`${secondId}/${groupId}/00000000-0000-4000-8000-000000000301.png`] };
+  const saves: Array<{ p_title: string }> = [];
+  let failUpload = true;
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{ id: secondId, group_id: groupId, name: "Phone photos", status: "submission", submission_deadline: null, voting_deadline: null, competition_participants: [{ role: "participant" }] }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [existing] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/save_submission`, (route) => {
+    saves.push(route.request().postDataJSON());
+    return route.fulfill({ json: groupId });
+  });
+  await page.route(`${supabaseURL}/storage/v1/object/**`, (route) => {
+    if (route.request().method() === "POST") {
+      return failUpload
+        ? route.fulfill({ status: 400, json: { statusCode: "403", error: "Forbidden", message: "Upload denied" } })
+        : route.fulfill({ json: { Key: "uploaded.png" } });
+    }
+    return route.fulfill({ contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64") });
+  });
+  // Resizing a large photo waits until the test lets it finish.
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap.bind(window);
+    const held: Array<() => void> = [];
+    Object.assign(window, { releasePhotos: () => held.splice(0).forEach((release) => release()) });
+    window.createImageBitmap = (() => new Promise((resolve) => {
+      held.push(() => void decode(new ImageData(4, 3)).then(resolve));
+    })) as typeof window.createImageBitmap;
+  });
+  const pickLarge = () => page.locator('input[type="file"]:not([capture])').evaluate((element) => {
+    const input = element as HTMLInputElement;
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(11 * 1024 * 1024)], "big.jpg", { type: "image/jpeg" }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const release = () => page.evaluate(() => (window as unknown as { releasePhotos: () => void }).releasePhotos());
+  await page.goto(`/competition/${secondId}`);
+  const edit = page.getByRole("button", { name: "Edit", exact: true });
+
+  // Cancelled while preparing: the late result does not come back.
+  await edit.click();
+  await pickLarge();
+  await expect(page.getByRole("button", { name: "Preparing photo…" })).toBeDisabled();
+  await page.getByRole("button", { name: "Cancel" }).click();
+  // Reopened before the cancelled resize finishes: Save is not held up by it.
+  await edit.click();
+  await expect(page.getByRole("button", { name: "Save submission" })).toBeEnabled();
+  await release();
+  await expect(page.getByText("1 new image selected.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Save submission" })).toBeEnabled();
+
+  // Prepared: scaled under the limit and ready to save.
+  await page.getByRole("textbox", { name: "Entry title" }).fill("New title");
+  await pickLarge();
+  await release();
+  await expect(page.getByText("1 new image selected.")).toBeVisible();
+  // A failed upload saves nothing: the entry keeps its old title.
+  await page.getByRole("button", { name: "Save submission" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Upload denied");
+  expect(saves).toEqual([]);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("region", { name: "Your entry" })).toContainText("Old title");
+  // Retried, it is one save with the new title and both photos.
+  failUpload = false;
+  await edit.click();
+  await page.getByRole("textbox", { name: "Entry title" }).fill("New title");
+  await pickLarge();
+  await release();
+  await page.getByRole("button", { name: "Save submission" }).click();
+  await expect(page.getByRole("status")).toContainText("Thanks for taking part! Your entry has been saved.");
+  expect(saves).toHaveLength(1);
+  expect(saves[0]).toMatchObject({ p_entry_id: groupId, p_title: "New title" });
+  expect((saves[0] as unknown as { p_media_keys: string[] }).p_media_keys).toHaveLength(2);
+});
+
+test("a competition that becomes unavailable is cleared on refresh", async ({ page }) => {
+  await configure(page, true);
+  let available = true;
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: available
+      ? [{ id: secondId, group_id: groupId, name: "Soon gone", status: "submission", submission_deadline: null, voting_deadline: null, competition_participants: [{ role: "participant" }] }]
+      : [],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [{ id: groupId, title: "My entry", media_keys: [] }] }));
+  await page.goto(`/competition/${secondId}`);
+  await expect(page.getByRole("region", { name: "Your entry" })).toContainText("My entry");
+  available = false;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("Competition not found or access denied.");
+  await expect(page.getByText("My entry")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Soon gone" })).toHaveCount(0);
 });
 
 test("off-screen private voting media is deferred until scrolling @mobile", async ({ page }) => {
@@ -1343,6 +2236,30 @@ test("unconfigured deployments run the in-browser demo without network data", as
   expect(apiRequests).toEqual([]);
 });
 
+test("theme preference supports white, dark, and automatic system mode", async ({ page }) => {
+  // A mocked signed-in account: the in-browser demo would cost seconds to start.
+  await configure(page, true);
+  await page.goto("/");
+  const account = page.getByRole("button", { name: /^Account/ });
+  await account.click();
+  const theme = page.getByRole("combobox", { name: "Theme" });
+  await expect(theme.locator("option")).toHaveText(["White", "Dark", "Auto"]);
+  await theme.selectOption("dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(15, 18, 34)");
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await account.click();
+  await page.getByRole("combobox", { name: "Theme" }).selectOption("auto");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "white");
+  await page.getByRole("combobox", { name: "Theme" }).selectOption("white");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "white");
+});
+
 test("configured signed-out routes prompt login without group queries", async ({ page }) => {
   await configure(page);
   const groupRequests: string[] = [];
@@ -1404,7 +2321,7 @@ test("signed-in home shows totals and up to three competitions waiting for the u
   await expectPhoneLayout(page);
 });
 
-test("each main section highlights its tab, and four tabs fit small phones @mobile", async ({ page }) => {
+test("each main section highlights its tab, and four tabs fit small phones @mobile @android", async ({ page }) => {
   await configure(page, true);
   await page.setViewportSize({ width: 320, height: 700 });
   const tabs = page.getByRole("navigation", { name: "Mobile navigation" });
@@ -1750,7 +2667,7 @@ test("Auth email template points to app confirmation rather than a consuming ver
   expect(template).toContain("Enter this code in the OpenJury app, or sign in using the link below.");
 });
 
-test("one-time codes sign in inside the app during the email resend cooldown @mobile", async ({ page }) => {
+test("one-time codes sign in inside the app during the email resend cooldown @mobile @android", async ({ page }) => {
   await configure(page);
   await configureAppMode(page);
   const verifications: unknown[] = [];
@@ -1997,7 +2914,13 @@ test("sign-in links wait out the resend limit instead of failing repeatedly", as
   await page.getByRole("button", { name: "Send sign-in link" }).click();
   await expect(page.getByRole("main").getByRole("alert")).toContainText("A sign-in link was sent recently.");
   await expect(page.getByRole("button", { name: "Send a new link in 5 s" })).toBeDisabled();
-  await page.clock.runFor(5000);
+  // The countdown schedules each second after rendering the last, so step it a
+  // second at a time; one long runFor would leave the rest to pass in real time.
+  for (const seconds of [4, 3, 2, 1]) {
+    await page.clock.runFor(1000);
+    await expect(page.getByRole("button", { name: `Send a new link in ${seconds} s` })).toBeDisabled();
+  }
+  await page.clock.runFor(1000);
   await expect(page.getByRole("button", { name: "Send sign-in link" })).toBeEnabled();
   expect(requests).toHaveLength(2);
 });
@@ -2519,6 +3442,7 @@ test("admins edit competition details after opening; members read plain text det
 
   await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: "member" }] }));
   await page.goto(`/competition/${competitionId}`);
+  await openCompetitionInfo(page);
   await expect(page.getByRole("heading", { name: "Description", exact: true })).toBeVisible();
   await expect(page.locator(".topic-banner")).toHaveAttribute("data-topic", "christmas");
   await expect(page.getByRole("heading", { name: "Scoring categories", exact: true })).toBeVisible();
@@ -2628,6 +3552,7 @@ test("competition details follow the selected language without translating user 
   await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: "member" }] }));
   await page.goto(`/competition/${competitionId}`);
   await expect(page.locator("html")).toHaveAttribute("lang", "fi");
+  await openCompetitionInfo(page);
   await expect(page.getByRole("heading", { name: "Kuvaus", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Säännöt", exact: true })).toBeVisible();
   await expect(page.getByText("Description", { exact: true })).toBeVisible();
@@ -2811,8 +3736,9 @@ test("members see their own place first, on results and on cards, and deadlines 
   await expect(mine).toContainText("Rye bread");
   // The rosette is decoration beside the words.
   await expect(mine.getByRole("img")).toHaveCount(0);
-  // A passed deadline shows its date. Results are out though voting was
+  // A passed deadline shows its date in the schedule. Results are out though voting was
   // scheduled to run 5 more days: the early close shows no stale "closes in".
+  await openCompetitionInfo(page);
   await expect(page.getByText(/^Submissions closed /)).toBeVisible();
   await expect(page.getByText("Voting closes in 5 days")).toHaveCount(0);
   await expect(page.getByText("Voting closed", { exact: true })).toBeVisible();
@@ -3020,7 +3946,139 @@ test("a realtime reload keeps a partial ballot only while the same ballot stays 
   await expect(page.getByRole("button", { pressed: true })).toHaveCount(0);
 });
 
-test("the competition page leads with the member's next step, and voting moves to the next entry @mobile", async ({ page }) => {
+test("a phone's first screen shows the competition and the member's own part; details wait behind a tap @mobile @android", async ({ page }) => {
+  const competitionId = "33333333-3333-4333-8333-333333333334";
+  let status = "submission";
+  let role = "participant";
+  let groupRole = "member";
+  let entry: Array<Record<string, unknown>> = [];
+  let progressRequests = 0;
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({ json: [{ role: groupRole }] }));
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: competitionId, group_id: groupId, name: "Harbour lights after dark", status, topic: "photography",
+      description: "Photograph the harbour after dark.\n".repeat(20), rules: "One photo each.\n".repeat(10),
+      submission_deadline: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+      voting_deadline: new Date(Date.now() + 9 * 86_400_000).toISOString(),
+      competition_participants: [{ role }],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/categories**`, (route) => route.fulfill({
+    json: [{ id: "44444444-4444-4444-8444-444444444441", name: "Mood", max_score: 5 }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: entry }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_blind_voting_entries`, (route) => route.fulfill({
+    json: [7, 8].map((entry_number) => ({ entry_number, media_keys: [], submission_text: `Entry text ${entry_number}` })),
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_ballot`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_competition_participation_progress`, (route) => {
+    progressRequests += 1;
+    return route.fulfill({ json: [{ joined_count: 12, participant_count: 2, submitted_count: 1, complete_ballot_count: 3, eligible_voter_count: 11 }] });
+  });
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_published_competition_results`, (route) => route.fulfill({
+    json: [{ rank: 1, score: 9, vote_count: 4, title: "Harbour crane", creator_id: userId, creator_name: "Me", is_disqualified: false, media_keys: [] }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_published_competition_category_results`, (route) => route.fulfill({ json: [] }));
+
+  const height = page.viewportSize()!.height;
+  async function inFirstScreen(locator: ReturnType<Page["locator"]>) {
+    await expect(locator).toBeVisible();
+    // Page coordinates: opening the instructions or a reload may leave the page scrolled.
+    const bottom = await locator.evaluate((element) => element.getBoundingClientRect().bottom + window.scrollY);
+    expect(bottom, `${await locator.innerText()} ends within the first screen`).toBeLessThanOrEqual(height);
+  }
+  const title = page.getByRole("heading", { level: 1, name: "Harbour lights after dark" });
+  const info = page.getByRole("button", { name: "Instructions and details" });
+
+  // Submission, no entry yet: name, phase, time left and the one action.
+  await page.goto(`/competition/${competitionId}`);
+  await inFirstScreen(title);
+  await inFirstScreen(page.getByText("Status: Open for entries"));
+  await inFirstScreen(page.getByText("Submissions close in 5 days"));
+  await inFirstScreen(page.getByTestId("next-step").getByRole("link", { name: "Submit your entry" }));
+  // Only the current phase's deadline is up top; the rest of the text waits.
+  await expect(page.getByText(/^Voting closes /)).toBeHidden();
+  await expect(page.getByText("Photograph the harbour after dark.").first()).toBeHidden();
+  await expect(page.getByText("One photo each.").first()).toBeHidden();
+  await expect(info).toHaveAttribute("aria-expanded", "false");
+  // "Read the instructions" opens them beside the action.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.getByRole("button", { name: "Read the instructions" }).click();
+  await expect(info).toHaveAttribute("aria-expanded", "true");
+  await expect(info).toBeFocused();
+  const [headerBottom, infoTop] = await page.evaluate(() => [
+    document.querySelector(".site-header")!.getBoundingClientRect().bottom,
+    document.querySelector(".competition-info button")!.getBoundingClientRect().top,
+  ]);
+  expect(infoTop).toBeGreaterThanOrEqual(headerBottom);
+  await expect(page.getByRole("heading", { name: "Description" })).toBeVisible();
+  await expect(page.getByText("One photo each.").first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
+  await expect(page.getByText(/^Voting closes /)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Your role" })).toBeVisible();
+  await info.click();
+  await expect(info).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("One photo each.").first()).toBeHidden();
+  // A member gets no one else's participation.
+  await expect(page.getByTestId("admin-progress")).toHaveCount(0);
+  await expectPhoneLayout(page);
+
+  // With an entry in, the entry itself is the member's part.
+  entry = [{ id: "e1", title: "Crane at midnight", media_keys: [] }];
+  await page.reload();
+  const ownEntry = page.getByRole("region", { name: "Your entry" });
+  await inFirstScreen(ownEntry);
+  await expect(ownEntry).toContainText("Crane at midnight");
+  await expect(ownEntry.getByText("Sent", { exact: true })).toBeVisible();
+  await expect(ownEntry.getByText("Editable until entries close.")).toBeVisible();
+  // The entry says it is in, so no separate step repeats it.
+  await expect(page.getByTestId("next-step")).toHaveCount(0);
+  // A labelled Edit button, and the old entry is not shown beside the form.
+  await inFirstScreen(ownEntry.getByRole("button", { name: "Edit", exact: true }));
+  await expect(page.getByRole("textbox", { name: "Entry title" })).toHaveCount(0);
+
+  // Voting: the member's own progress and the one action.
+  status = "voting";
+  role = "audience";
+  entry = [];
+  await page.reload();
+  await inFirstScreen(title);
+  await inFirstScreen(page.getByText("Status: Voting"));
+  await inFirstScreen(page.getByText("Voting closes in 9 days"));
+  await inFirstScreen(page.getByTestId("next-step").getByRole("link", { name: "Start voting" }));
+  await expect(page.getByTestId("next-step")).toContainText("0 of 2 entries voted.");
+  await expect(info).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("admin-progress")).toHaveCount(0);
+  await expectPhoneLayout(page);
+
+  // Published: the member's place leads; no ballot counts for members.
+  status = "results_published";
+  await page.reload();
+  await inFirstScreen(page.getByTestId("my-result"));
+  await inFirstScreen(page.getByRole("link", { name: "See results" }));
+  await expect(page.getByRole("heading", { name: "Published results" })).toBeVisible();
+  await expect(page.locator("main")).not.toContainText(/complete ballot/);
+  expect(progressRequests).toBe(0);
+
+  // A group admin sees who has voted or submitted, linking to the overview.
+  groupRole = "admin";
+  await page.reload();
+  await expect(page.locator("main")).toContainText("9 points · 4 complete ballots");
+  status = "voting";
+  await page.reload();
+  const progress = page.getByTestId("admin-progress");
+  await inFirstScreen(progress);
+  await expect(progress).toHaveText("Voted 3/11 · waiting 8");
+  await expect(progress).toHaveAttribute("href", `/competition/${competitionId}/admin?tab=overview`);
+  status = "submission";
+  await page.reload();
+  await expect(progress).toHaveText("Submitted 1/2 · waiting 1");
+  await inFirstScreen(progress);
+  await expectPhoneLayout(page);
+});
+
+test("the competition page leads with the member's next step, and voting moves to the next entry @mobile @android", async ({ page }) => {
   const competitionId = "33333333-3333-4333-8333-333333333333";
   const tasteId = "44444444-4444-4444-8444-444444444444";
   const lookId = "55555555-5555-4555-8555-555555555555";
@@ -3055,10 +4113,13 @@ test("the competition page leads with the member's next step, and voting moves t
   const step = page.getByTestId("next-step");
   await expect(step).toContainText("Your entry is still missing.");
   await expect(step.getByRole("link", { name: "Submit your entry" })).toHaveAttribute("href", "#your-entry");
-  // The task comes before a long description, right under the title.
+  // The task comes before a long description, right under the title; the
+  // description waits behind "Instructions and details".
   const description = page.getByText("Photograph the harbour after dark.").first();
-  expect((await step.boundingBox())!.y).toBeLessThan((await description.boundingBox())!.y);
+  await expect(description).toBeHidden();
   await expect(step).toBeInViewport();
+  await openCompetitionInfo(page);
+  expect((await step.boundingBox())!.y).toBeLessThan((await description.boundingBox())!.y);
   // A chosen role is one row in the competition's card, not a card of its own.
   await expect(page.getByRole("heading", { name: "How you take part" })).toHaveCount(1);
   await expect(page.locator("#take-part")).toHaveCount(0);
@@ -3078,13 +4139,13 @@ test("the competition page leads with the member's next step, and voting moves t
   await expect(step.getByRole("link", { name: "Take part" })).toBeVisible();
   submissionDeadline = null;
 
-  // While voting, rules and scoring fold away and the step counts votes.
+  // While voting, the step counts votes; rules stay a tap away.
   status = "voting";
   role = "audience";
   await page.reload();
   await expect(step).toContainText("0 of 3 entries voted.");
   await expect(page.getByText("One photo each.")).toBeHidden();
-  await page.getByText("Rules and scoring").click();
+  await openCompetitionInfo(page);
   await expect(page.getByText("One photo each.")).toBeVisible();
   await step.getByRole("link", { name: "Start voting" }).click();
   await expect(page.getByRole("heading", { name: "Anonymous entries" })).toBeInViewport();
@@ -3116,6 +4177,62 @@ test("the competition page leads with the member's next step, and voting moves t
   await expect(page.getByRole("status")).toContainText("Couldn't save your vote for Entry 8");
   await expect(entry(9).getByRole("heading", { name: "Entry 9" })).not.toBeFocused();
   await expect(entry(8).getByRole("heading", { name: "Entry 8" })).toBeInViewport();
+});
+
+test("a slow vote save does not pull a voter back after they move on @mobile", async ({ page }) => {
+  const competitionId = "33333333-3333-4333-8333-333333333333";
+  const lookId = "55555555-5555-4555-8555-555555555555";
+  const held: Array<() => void> = [];
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{
+      id: competitionId, group_id: groupId, name: "Harbour lights", status: "voting",
+      submission_deadline: null, voting_deadline: null, competition_participants: [{ role: "audience" }],
+    }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/categories**`, (route) => route.fulfill({
+    json: [{ id: lookId, name: "Look", max_score: 3 }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_submission`, (route) => route.fulfill({ json: [] }));
+  // Tall entries, so one can scroll fully out of view.
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_blind_voting_entries`, (route) => route.fulfill({
+    json: [7, 8, 9, 10].map((entry_number) => ({
+      entry_number, media_keys: [], submission_text: `Entry text ${entry_number}\n`.repeat(40),
+    })),
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_ballot`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/save_ballot`, (route) => {
+    held.push(() => void route.fulfill({ status: 204 }));
+  });
+  const entry = (number: number) => page.locator(`#entry-${number}`);
+  const release = async (number: number) => {
+    await expect.poll(() => held.length).toBe(1);
+    const saved = page.waitForResponse((response) => response.url().includes("/rpc/save_ballot"));
+    held.shift()!();
+    await saved;
+    await expect(page.getByRole("status")).toContainText(`Vote recorded · Entry ${number}`);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+
+  await page.goto(`/competition/${competitionId}`);
+  await expect(entry(7).getByRole("heading", { name: "Entry 7" })).toBeVisible();
+
+  // Finishing entry 7, then moving on to entry 9 while it saves, stays at entry 9.
+  await entry(7).getByRole("button", { name: "2 of 3 points" }).click();
+  const target = entry(9).getByRole("button", { name: "1 of 3 points" });
+  await target.focus();
+  await release(7);
+  await expect(target).toBeFocused();
+  await expect(entry(8).getByRole("heading", { name: "Entry 8" })).not.toBeFocused();
+  await expect(target).toBeInViewport();
+
+  // Scrolling away from a finished entry while it saves also keeps the view.
+  await entry(8).getByRole("button", { name: "3 of 3 points" }).click();
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await expect(entry(8)).not.toBeInViewport();
+  await release(8);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(entry(10).getByRole("heading", { name: "Entry 10" })).not.toBeFocused();
 });
 
 test("admins discard private review data after membership is revoked", async ({ page }) => {
@@ -3315,6 +4432,7 @@ test(`${votingRole} voting cards load a private ballot and save score revisions 
   await expect(page.getByRole("heading", { name: "Entry 7" })).toBeVisible();
   await expect(page.getByText("Anonymous poem line.")).toBeVisible();
   if (votingRole === "participant") {
+    await openCompetitionInfo(page);
     await expect(page.getByText("Submit your own entry and vote on other entries. You cannot vote on your own entry.")).toBeVisible();
     await expect(page.getByText("Submit your own entry. Participants do not vote.")).toHaveCount(0);
   }
@@ -3935,6 +5053,65 @@ test("competition admin tabs follow the ARIA tabs pattern and keep the tab in th
   await expect(page.getByText("Lemon tart")).toBeVisible();
 });
 
+test("the competition admin header is icon-first and fits a 320 px phone @mobile", async ({ page }) => {
+  const competitionId = "33333333-3333-4333-8333-333333333333";
+  let status = "submission";
+  await configure(page, true);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{ id: competitionId, group_id: groupId, name: "Autumn bake-off", status, submission_deadline: null, voting_deadline: null }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_submissions`, (route) =>
+    route.fulfill({ json: [{ id: secondId, creator_id: userId, title: "Lemon tart", media_keys: [] }] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_review_results`, (route) => route.fulfill({ json: [] }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_review_category_results`, (route) => route.fulfill({ json: [] }));
+
+  for (const [phase, names, action, label, hint] of [
+    ["submission", ["Overview", "Attendees (1)", "Entries (1)", "Settings"], "Close submissions and start voting", "Start voting",
+      "Entries are numbered for blind voting and can no longer be changed."],
+    ["voting", ["Overview", "Attendees (1)", "Entries (1)", "Results", "Settings"], "Close voting", "Close voting",
+      "Ballots can no longer be changed, and you can review results before publishing them."],
+  ] as const) {
+    status = phase;
+    await page.goto(`/competition/${competitionId}/admin`);
+    const tabs = page.getByRole("tablist", { name: "Competition admin sections" }).getByRole("tab");
+    await expect(tabs).toHaveCount(names.length);
+    // Icon-only tabs keep their label and count as their name and tooltip.
+    for (const [index, name] of names.entries()) {
+      await expect(tabs.nth(index)).toHaveAccessibleName(name);
+      await expect(tabs.nth(index)).toHaveAttribute("title", name);
+    }
+    const boxes = await tabs.evaluateAll((elements) => elements.map((element) => {
+      const box = element.getBoundingClientRect();
+      const label = element.querySelector(".tab-label")!.getBoundingClientRect();
+      return { top: box.top, height: box.height, labelWidth: label.width };
+    }));
+    // Every tab shares one row, at least 44 px tall, with its label visually hidden.
+    expect(new Set(boxes.map((box) => box.top)).size).toBe(1);
+    for (const box of boxes) {
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.labelWidth).toBeLessThanOrEqual(1);
+    }
+    await expect(page.getByText(`Status: ${phase === "voting" ? "Voting" : "Open for entries"}`)).toBeVisible();
+    // The next phase is one short button on a single line; the whole action is its name.
+    const next = page.getByRole("button", { name: action, exact: true });
+    await expect(next).toHaveText(label);
+    await expect(next).toHaveAccessibleDescription(hint);
+    await expect(next).toHaveAttribute("title", `${action}. ${hint}`);
+    const height = await next.evaluate((element) => element.getBoundingClientRect().height);
+    expect(height).toBeLessThan(56);
+    await expectPhoneLayout(page);
+  }
+
+  // From 768 px the labels show beside the icons, and the counts stay a badge.
+  await page.setViewportSize({ width: 1024, height: 800 });
+  const attendees = page.getByRole("tab", { name: "Attendees (1)" });
+  await expect(attendees.locator(".tab-label")).toBeVisible();
+  await expect(attendees.locator(".tab-label")).toHaveCSS("clip-path", "none");
+  await expect(attendees.locator(".tab-icon")).toHaveAttribute("data-count", "1");
+  expect(await attendees.locator(".tab-count").evaluate((element) => element.getBoundingClientRect().width)).toBeLessThanOrEqual(1);
+});
+
 test("admins move a competition through its lifecycle after confirming", async ({ page }) => {
   const competitionId = "33333333-3333-4333-8333-333333333333";
   let status = "draft";
@@ -4170,6 +5347,7 @@ test("participants cannot load the ballot when disabled, and newcomers may only 
   await page.goto(`/competition/${competitionId}`);
   await expect(page.getByRole("heading", { name: "Voting in progress" })).toBeVisible();
   // The fixed role is explained in text; no dead switch button is shown.
+  await openCompetitionInfo(page);
   await expect(page.getByText("Roles are fixed once voting starts.")).toBeVisible();
   await expect(page.getByRole("button", { name: /Switch (role|to)/ })).toHaveCount(0);
   expect(ballotRequested).toBe(false);
@@ -4355,6 +5533,28 @@ test("invite links survive sign-in and let members join the group", async ({ pag
   expect(await page.evaluate(() => localStorage.getItem("openjury:pending-invite"))).toBeNull();
   await page.getByRole("button", { name: "Join group" }).click();
   await expect(page).toHaveURL(new RegExp(`/group/${groupId}$`));
+});
+
+test("an invite that loads again after a failure clears the failure @mobile", async ({ page }) => {
+  await configure(page, true);
+  let failing = false;
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_group_invite`, (route) => failing
+    ? route.fulfill({ status: 500, json: { message: "Server unavailable" } })
+    : route.fulfill({ json: [{ group_id: secondId, group_name: "Music club", is_member: false }] }));
+  await page.goto(`/invite/${"f".repeat(64)}`);
+  const join = page.getByRole("button", { name: "Join group" });
+  await expect(join).toBeVisible();
+  const failure = page.getByRole("alert").filter({ hasText: "Unable to open this invite" });
+  // Back online, the invite loads again: first in vain, then successfully.
+  failing = true;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(failure).toBeVisible();
+  await expect(join).toBeVisible();
+  failing = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(failure).toHaveCount(0);
+  await expect(join).toBeVisible();
+  await expectPhoneLayout(page);
 });
 
 test("people without an account create a username account from an invite link and land in the group @mobile", async ({ page }) => {
@@ -4856,25 +6056,55 @@ test("platform admins see every group in a table and can take one over @mobile",
   await expect(page).toHaveURL(/\/platform\/groups$/);
   await expect(page.getByRole("heading", { name: "All groups (platform admin)" })).toBeVisible();
   const adminGroups = page.getByRole("table", { name: "All groups (platform admin)" });
-  await expect(adminGroups.getByRole("columnheader", { name: "Group name" })).toBeVisible();
-  await expect(adminGroups.getByRole("columnheader", { name: "Actions" })).toHaveCount(1);
+  // Only the essentials show: name, members, active competitions and, from 380 px, created.
+  const narrow = page.viewportSize()!.width < 380;
+  await expect(adminGroups.getByRole("columnheader")).toHaveText(narrow
+    ? ["Group name", "Members", "Active"] : ["Group name", "Members", "Active", "Created"]);
   await expect(adminGroups.getByRole("row")).toHaveCount(4);
-  await expect(adminGroups.getByRole("row").filter({ hasText: "Baking club" })).toContainText("3 members · 1 admin · You are an admin");
-  await expect(adminGroups.getByRole("row").filter({ hasText: "Chess club" })).toContainText("5 members · 2 admins");
-  await expect(adminGroups.getByRole("row").filter({ hasText: "Book club" })).toContainText("You are a member");
+  const toggle = (name: string) => adminGroups.getByRole("button", { name, exact: true });
+  const chess = adminGroups.getByRole("row").filter({ has: page.getByRole("button", { name: "Chess club", exact: true }) });
+  await expect(chess.getByRole("cell").nth(1)).toHaveText("5");
+  await expect(chess.getByRole("cell").nth(2)).toHaveText("0");
+  // Details and actions stay hidden until a row opens.
+  await expect(adminGroups.getByRole("link", { name: "Open Baking club" })).toBeHidden();
+  await expect(page.getByText("5 members · 2 admins")).toBeHidden();
+  await expect(toggle("Baking club")).toHaveAttribute("aria-expanded", "false");
+  await toggle("Baking club").click();
+  await expect(toggle("Baking club")).toHaveAttribute("aria-expanded", "true");
+  const bakingDetails = page.locator(`[id="${await toggle("Baking club").getAttribute("aria-controls")}"]`);
+  await expect(bakingDetails).toContainText("3 members · 1 admin");
+  await expect(bakingDetails).toContainText("You are an admin");
   await expect(adminGroups.getByRole("link", { name: "Open Baking club" })).toHaveAttribute("href", `/group/${groupId}`);
-  await expect(adminGroups.getByRole("button", { name: "Manage Book club as admin" })).toBeEnabled();
   const openGroup = adminGroups.getByRole("link", { name: "Open Baking club" });
+  await expect(openGroup).toBeVisible();
+  // Opening another row closes the first.
+  await toggle("Book club").click();
+  await expect(toggle("Baking club")).toHaveAttribute("aria-expanded", "false");
+  await expect(bakingDetails).toBeHidden();
+  await expect(page.getByText("You are a member")).toBeVisible();
+  await expect(adminGroups.getByRole("button", { name: "Manage Book club as admin" })).toBeEnabled();
+  await toggle("Book club").click();
+  await expect(page.getByText("You are a member")).toBeHidden();
+  await toggle("Baking club").click();
+  await toggle("Chess club").click();
+  await expect(page.getByText("5 members · 2 admins")).toBeVisible();
   const manageGroup = adminGroups.getByRole("button", { name: "Manage Chess club as admin" });
-  for (const action of [openGroup, manageGroup]) {
-    await expect(action).toHaveText("");
-    await expect(action.locator("svg")).toHaveAttribute("aria-hidden", "true");
-    await expect(action).toHaveAttribute("title", await action.getAttribute("aria-label") as string);
-    const bounds = await action.boundingBox();
-    expect(bounds?.width).toBe(48);
-    expect(bounds?.height).toBe(48);
-  }
-  const compactRow = await adminGroups.getByRole("row").filter({ hasText: "Chess club" }).boundingBox();
+  await toggle("Chess club").click();
+  await toggle("Baking club").click();
+  await expect(openGroup).toHaveText("");
+  await expect(openGroup.locator("svg")).toHaveAttribute("aria-hidden", "true");
+  await expect(openGroup).toHaveAttribute("title", await openGroup.getAttribute("aria-label") as string);
+  let bounds = await openGroup.boundingBox();
+  expect(bounds?.width).toBe(48);
+  expect(bounds?.height).toBe(48);
+  await toggle("Chess club").click();
+  await expect(manageGroup).toHaveText("");
+  await expect(manageGroup.locator("svg")).toHaveAttribute("aria-hidden", "true");
+  await expect(manageGroup).toHaveAttribute("title", await manageGroup.getAttribute("aria-label") as string);
+  bounds = await manageGroup.boundingBox();
+  expect(bounds?.width).toBe(48);
+  expect(bounds?.height).toBe(48);
+  const compactRow = await chess.boundingBox();
   expect(compactRow?.height).toBeLessThanOrEqual(60);
   page.once("dialog", (dialog) => void dialog.dismiss());
   await adminGroups.getByRole("button", { name: "Manage Chess club as admin" }).click();
@@ -4895,35 +6125,55 @@ for (const locale of ["en", "fi"] as const) {
       {
         id: groupId, name: "Summary club", member_count: 8, admin_count: 2, my_role: null,
         creator_name: "Alex Creator", creator_email: `${"creator".repeat(20)}@example.invalid`,
-        created_at: "2026-01-02T03:04:00Z", competition_count: 6,
+        created_at: "2026-01-02T03:04:00Z", competition_count: 6, default_locale: "en",
         competition_status_counts: { draft: 2, submission: 1, voting: 1, review_pending: 1, results_published: 1 },
       },
       {
         id: secondId, name: "Empty club", member_count: 0, admin_count: 0, my_role: null,
         creator_name: null, creator_email: "unnamed@example.invalid",
-        created_at: "2026-01-02T03:04:00Z", competition_count: 0, competition_status_counts: {},
+        created_at: "2026-01-02T03:04:00Z", competition_count: 0, competition_status_counts: {}, default_locale: "fi",
       },
     ] }));
     await page.goto("/platform/groups");
-    const table = page.getByRole("table", { name: locale === "fi" ? "Kaikki ryhmät (palvelun ylläpitäjä)" : "All groups (platform admin)" });
-    const summary = table.getByRole("row").filter({ hasText: "Summary club" });
-    await expect(summary).toContainText(locale === "fi" ? "Luonut: Alex Creator" : "Created by: Alex Creator");
+    const fi = locale === "fi";
+    const table = page.getByRole("table", { name: fi ? "Kaikki ryhmät (palvelun ylläpitäjä)" : "All groups (platform admin)" });
+    const toggle = (name: string) => table.getByRole("button", { name, exact: true });
+    const row = table.getByRole("row").filter({ has: page.getByRole("button", { name: "Summary club", exact: true }) });
+    // The row: member count, active competitions (open for entries or voting), and the short created date.
+    await expect(row.getByRole("cell").nth(1)).toHaveText("8");
+    await expect(row.getByRole("cell").nth(2)).toHaveText("2");
+    if (page.viewportSize()!.width >= 380) {
+      await expect(row.getByRole("cell").nth(3).locator("time")).toHaveAttribute("datetime", "2026-01-02T03:04:00Z");
+      await expect(row.getByRole("cell").nth(3)).toHaveText(await page.evaluate((tag) => new Intl.DateTimeFormat(tag, {
+        day: "numeric", month: "numeric", year: "2-digit",
+      }).format(new Date("2026-01-02T03:04:00Z")), fi ? "fi-FI" : "en"));
+    }
+    await toggle("Summary club").click();
+    const summary = page.locator(`[id="${await toggle("Summary club").getAttribute("aria-controls")}"]`);
+    await expect(summary).toContainText(fi ? "8 jäsentä · 2 ylläpitäjää" : "8 members · 2 admins");
+    await expect(summary).toContainText(fi ? "LuonutAlex Creator" : "Created byAlex Creator");
     await expect(summary).toContainText(`${"creator".repeat(20)}@example.invalid`);
+    await expect(summary).toContainText(fi ? "Ryhmän kieliEnglish" : "Group languageEnglish");
     await expect(summary.locator("time")).toHaveAttribute("datetime", "2026-01-02T03:04:00Z");
     // Format in the page: WebKit's ICU writes "Jan 2, 2026 at 5:04 AM" where Node writes "Jan 2, 2026, 5:04 AM".
     await expect(summary.locator("time")).toHaveText(await page.evaluate((tag) => new Intl.DateTimeFormat(tag, {
       dateStyle: "medium", timeStyle: "short",
-    }).format(new Date("2026-01-02T03:04:00Z")), locale === "fi" ? "fi-FI" : "en"));
-    await expect(summary).toContainText(locale === "fi" ? "6 kilpailua" : "6 competitions");
-    const states = summary.getByRole("list", { name: locale === "fi" ? "Kilpailujen tilat" : "Competition states" });
-    await expect(states.getByRole("listitem")).toHaveText(locale === "fi"
+    }).format(new Date("2026-01-02T03:04:00Z")), fi ? "fi-FI" : "en"));
+    await expect(summary).toContainText(fi ? "6 kilpailua" : "6 competitions");
+    const states = summary.getByRole("list", { name: fi ? "Kilpailujen tilat" : "Competition states" });
+    await expect(states.getByRole("listitem")).toHaveText(fi
       ? ["Luonnos: 2", "Osallistuminen avoinna: 1", "Äänestys: 1", "Tarkistettavana: 1", "Tulokset julkaistu: 1"]
       : ["Draft: 2", "Open for entries: 1", "Voting: 1", "In review: 1", "Results published: 1"]);
-    const empty = table.getByRole("row").filter({ hasText: "Empty club" });
-    await expect(empty).toContainText(locale === "fi" ? "Luonut: unnamed@example.invalid" : "Created by: unnamed@example.invalid");
-    await expect(empty).not.toContainText(locale === "fi" ? "Nimeä ei annettu" : "Name not provided");
-    await expect(empty).toContainText(locale === "fi" ? "0 kilpailua" : "0 competitions");
+    await expect(table.getByRole("row").filter({ has: page.getByRole("button", { name: "Empty club", exact: true }) }).getByRole("cell").nth(2)).toHaveText("0");
+    await toggle("Empty club").click();
+    await expect(summary).toBeHidden();
+    const empty = page.locator(`[id="${await toggle("Empty club").getAttribute("aria-controls")}"]`);
+    await expect(empty).toContainText(fi ? "Luonutunnamed@example.invalid" : "Created byunnamed@example.invalid");
+    await expect(empty).not.toContainText(fi ? "Nimeä ei annettu" : "Name not provided");
+    await expect(empty).toContainText(fi ? "0 kilpailua" : "0 competitions");
+    await expect(empty).toContainText(fi ? "Ryhmän kieliSuomi" : "Group languageFinnish");
     await expect(empty.getByRole("listitem")).toHaveCount(0);
+    await expect(empty.getByRole("button", { name: fi ? "Hallinnoi ryhmää Empty club ylläpitäjänä" : "Manage Empty club as admin" })).toBeVisible();
     await page.setViewportSize({ width: 320, height: 568 });
     await expectPhoneLayout(page);
   });
@@ -4951,9 +6201,41 @@ test("group tables fit narrow screens with long names @mobile", async ({ page })
     await expect(page.getByRole("list", { name: "Groups", exact: true }).getByText("4 competitions", { exact: true })).toBeVisible();
     await expectPhoneLayout(page);
     await page.goto("/platform/groups");
-    await expect(page.getByRole("table", { name: "All groups (platform admin)" }).getByRole("row")).toHaveCount(3);
+    const table = page.getByRole("table", { name: "All groups (platform admin)" });
+    await expect(table.getByRole("row")).toHaveCount(3);
+    await expectPhoneLayout(page);
+    // The name still gets most of the row, and an open row's details fit too.
+    const toggle = table.getByRole("button", { name, exact: true }).first();
+    expect((await toggle.boundingBox())!.width).toBeGreaterThanOrEqual(viewport.width < 380 ? 120 : 200);
+    await toggle.click();
+    await expect(table.getByRole("link", { name: `Open ${name}` })).toBeVisible();
     await expectPhoneLayout(page);
   }
+});
+
+test("an open platform group row reads as one block in dark mode at 320 px @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.addInitScript(() => localStorage.setItem("openjury:theme", "dark"));
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.route(`${supabaseURL}/rest/v1/rpc/is_platform_admin`, (route) => route.fulfill({ json: true }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_platform_groups`, (route) => route.fulfill({ json: [
+    { id: groupId, name: "Baking club", member_count: 3, admin_count: 1, my_role: "admin", created_at: "2026-01-02T03:04:00Z",
+      competition_count: 1, competition_status_counts: { voting: 1 }, default_locale: "fi" },
+  ] }));
+  await page.goto("/platform/groups");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  const table = page.getByRole("table", { name: "All groups (platform admin)" });
+  const toggle = table.getByRole("button", { name: "Baking club", exact: true });
+  const closedWidth = (await toggle.boundingBox())!.width;
+  await toggle.click();
+  // The open details row spans every column, yet the hidden Created column gets no space from the name.
+  expect((await toggle.boundingBox())!.width).toBe(closedWidth);
+  const details = page.locator(`[id="${await toggle.getAttribute("aria-controls")}"]`);
+  const colours = await details.evaluate((row) => ({ background: getComputedStyle(row).backgroundColor, text: getComputedStyle(row).color }));
+  expect(colours.background).toBe("rgb(30, 36, 64)");
+  expect(colours.text).not.toBe("rgb(15, 23, 42)");
+  await expect(table.getByRole("row").filter({ has: page.getByRole("button", { name: "Baking club", exact: true }) })).toHaveCSS("background-color", "rgb(30, 36, 64)");
+  await expectPhoneLayout(page);
 });
 
 test("platform group empty and error states do not render an empty table", async ({ page }) => {

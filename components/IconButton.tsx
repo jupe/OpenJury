@@ -19,7 +19,9 @@ const paths = {
   copy: "M9 9h11v11H9ZM15 9V4H4v11h5",
   manage: "M4 6h9m4 0h3M15 4a2 2 0 1 1 0 4 2 2 0 0 1 0-4ZM4 12h3m4 0h9M9 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4ZM4 18h11m4 0h1M17 16a2 2 0 1 1 0 4 2 2 0 0 1 0-4Z",
   trophy: "M8 4h8v5a4 4 0 0 1-8 0V4ZM8 6H5v1a3 3 0 0 0 3 3m8-4h3v1a3 3 0 0 1-3 3m-4 3v4m-4 3h8",
-  participant: "M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16v4ZM13.5 6.5l4 4",
+  // An entry in a frame: participants take part with an entry. Not a pencil,
+  // which reads as "edit".
+  participant: "M4 5h16v14H4ZM4 16l4.5-4.5 4 4 2-2L20 19M15.5 9.5h.01",
   audience: "m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8L12 3Z",
   swap: "M4 7h16l-4-4M20 17H4l4 4",
   camera: "M4 8h3l2-3h6l2 3h3v11H4ZM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z",
@@ -38,6 +40,24 @@ const paths = {
   view: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
   // A dashboard gauge: managing a competition mostly means following its progress.
   gauge: "M5.6 18.4a9 9 0 1 1 12.8 0M12 12l3.5-3.5M12 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z",
+  // Two people: everyone taking part in a competition.
+  people: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm-6 9a6 6 0 0 1 12 0M15.5 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.3A6 6 0 0 1 21 20",
+  // A stack of pictures: the submitted entries.
+  images: "M8 8h12v11H8ZM5 16V5h12M8 16.5l3.5-3.5 3 3 1.5-1.5 4 4M15.5 11.5h.01",
+  settings: "M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.7l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.7v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+  // Phase changes: start the next phase, or lock what can no longer change.
+  play: "M7 4.5v15L19 12 7 4.5Z",
+  lock: "M5.5 11h13v10h-13ZM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11",
+  // A ticked ballot: voting is under way.
+  ballot: "M4 4h16v16H4ZM8 12.5l2.5 2.5L16 9.5",
+  // An "i" in a circle: instructions and other details.
+  info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v5.5M12 7.5h.01",
+  // A clock: time left before a deadline.
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 7v5l3 2",
+  // A tick in a circle: done, such as a submitted entry.
+  done: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM8 12.5l2.7 2.7L16 9.8",
+  // A page of text: a text entry.
+  text: "M6 3h9l3 3v15H6ZM9 10h6M9 14h6M9 18h4",
 };
 
 export type IconName = keyof typeof paths;

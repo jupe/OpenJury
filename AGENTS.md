@@ -25,4 +25,27 @@ CI must stay fast: unit tests run on every code PR and browser tests only where 
   - When you add a top-level path or a new kind of file, add a rule and a test. Unknown paths run everything, which is safe but slow.
   - Preview the selection locally with `node .github/scripts/ci-select.mjs origin/main`.
 - The required check is `checks`. It must fail unless every selected job succeeded and every unselected job was skipped. Never make a job `continue-on-error`, or use `paths` filters, to save time.
-- Keep browser tests lean: prefer a unit test when no page is needed, and use web-first assertions instead of `waitForTimeout`. Only `@smoke` and `@mobile` tests run on the Android and iPhone projects.
+- Keep browser tests lean: prefer a unit test when no page is needed, and use web-first assertions instead of `waitForTimeout`. Only `@smoke` and `@mobile` tests run on the iPhone project, and only `@smoke` and `@android` tests on Android (which runs Chromium, like the desktop project). Tag a test `@android` only for Android-specific behaviour, and never tag a test `@smoke` unless it is safe to run against staging and production (deployment smoke tests run `--grep @smoke`). Replace real waits with `page.clock`.
+
+## User-facing update notes
+
+For each change, decide whether users need to know about it. Add a note to
+`lib/whats-new.json` in the same PR for significant user-facing features,
+improvements, or fixes. Skip routine maintenance, internal changes, and minor
+polish unless they have a significant user-visible effect.
+
+- Write concise English and Finnish titles and bodies describing the benefit
+  to users, not implementation details. Never include private information,
+  exploit details, or raw commit lists.
+- Use a unique `YYYY-MM-DD-short-slug` ID and a valid `YYYY-MM-DD` date.
+  Supply `en` and `fi` objects with `title` and `body`; titles must be at most
+  120 characters and bodies at most 2000 characters. Put newest notes first.
+- Default `notify` to `false`. Use `true` only for a major capability, a
+  critical user-facing fix, or a change requiring user action. Do not send a
+  notification for every deployment or require release tags.
+- Never rename or reuse a published ID. Editing a published note or changing
+  its `notify` flag will not resend a push; a genuinely new update needs a new
+  entry. New subscribers do not receive old pushes.
+- Run `npm run test:unit -- tests/unit/whats-new.spec.ts` after changing the
+  manifest. Briefly explain the editorial decision in the PR description,
+  including when no note is warranted.

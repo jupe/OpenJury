@@ -61,3 +61,15 @@ test("competition start emails use the group's language", async ({ db }) => {
   await db.as("", "service_role");
   expect((await claim()).subject).toBe("Competition started: Bake-off");
 });
+
+test("platform admins see each group's language in the platform groups list", async ({ db }) => {
+  await seed(db);
+  await db.exec("insert into public.platform_admins values ('lead@example.com')");
+  await db.as(ana);
+  await expect(db.query("select * from public.get_platform_groups()")).rejects.toThrow("Platform administrator access required");
+  await db.as(lead);
+  const list = async () => (await db.query("select name, member_count, admin_count, my_role, competition_count, default_locale from public.get_platform_groups()")).rows;
+  expect(await list()).toEqual([{ name: "Club", member_count: 2, admin_count: 1, my_role: "admin", competition_count: 0, default_locale: "fi" }]);
+  await setLocale(db, "en");
+  expect((await list())[0].default_locale).toBe("en");
+});

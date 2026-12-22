@@ -50,6 +50,38 @@ No private server-rendered data is exposed. Without configuration, each route
 shows fictional, read-only sample content with links across the demo views; no
 groups, submissions, or votes are queried or saved.
 
+## What's new
+
+`lib/whats-new.json` is the curated, bilingual source for `/whats-new`. It is
+part of the tested app image, not a list of commits or GitHub releases. Entries
+have stable IDs, dates, English and Finnish titles/bodies, and an explicit
+`notify` flag. Most entries should be read in the app without a push.
+The header links to the page and shows a dot for unread entries. Opening the
+page marks its entries read on this browser/device; read state is not synced
+between accounts or devices and works in memory if browser storage is blocked.
+The page is public and also available in the demo. Content must therefore never
+include private information or security exploit details.
+
+The secret-authenticated `POST /api/announcements/publish` endpoint accepts no
+content from the request: only the manifest bundled in the running image can be
+published. It requires the existing `WEB_PUSH_DISPATCH_SECRET` as a bearer token
+and service-role backend configuration; hosted Supabase must first receive
+migration `50_app_announcements.sql`. **Automatic production publication is not
+yet wired into the deployment workflow.** Call this endpoint only in production
+after smoke tests succeed, never in staging or previews.
+The first publication of each ID records it transactionally and, only when
+`notify` is true, queues pushes for devices subscribed at that moment.
+Redeployments, rollbacks, text edits, and later changes to `notify` do not
+requeue that ID. New subscribers receive no historic pushes.
+
+The existing minute-based push dispatcher drains this durable outbox after
+competition and membership notifications, using the same delivery budget,
+leases, backoff, refreshed-subscription checks and expired-endpoint pruning.
+Push text uses the device's language and opens `/whats-new`. Stable notification
+tags collapse provider retries; delivery is at-least-once, so a crash after
+provider acceptance can repeat a push. If publication fails, retry the endpoint
+safely; delivery retries do not require another deployment.
+
 ## Connection status
 
 The header shows a dot on every page: green when the backend answers, amber
@@ -83,7 +115,9 @@ The app has three main sections, defined once in `lib/navigation.ts`:
 
 Phones show the sections as a bottom tab bar, plus a fourth **Profile** tab.
 Wider screens show them as links in the header and reach Profile through the
-account menu. A page highlights the section its path belongs to, so a
+account menu. The header's information icon opens an About dialog with a link
+to the project on GitHub, whether or not a user is signed in. A page highlights
+the section its path belongs to, so a
 competition opened from a group page still highlights Competitions; its
 breadcrumb (Groups › group › competition) leads back to the group. New
 competitions are created from their group's page.

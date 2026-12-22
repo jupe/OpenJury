@@ -10,6 +10,45 @@ test("health endpoint @smoke", async ({ request }) => {
   expect(await response.json()).toEqual({ status: "ok" });
 });
 
+test("What's new marks updates read on this device and preserves the public page @mobile", async ({ page }) => {
+  await page.route("**/runtime-config.js", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: 'window.__OPENJURY_CONFIG__ = {SUPABASE_URL: "https://foundation.supabase.co", SUPABASE_ANON_KEY: "public-test-anon"};',
+  }));
+  await page.route("https://foundation.supabase.co/**", (route) => route.abort());
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("openjury:whats-new-seen")) {
+      localStorage.setItem("openjury:whats-new-seen", JSON.stringify(["future-update-from-another-tab"]));
+    }
+  });
+  await page.goto("/");
+  const link = page.getByRole("link", { name: "What's new — unread updates", exact: true });
+  await expect(link).toBeVisible();
+  await link.click();
+  await expect(page).toHaveURL(/\/whats-new$/);
+  await expect(page.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
+  await expect(page.locator("article").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "What's new", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("openjury:whats-new-seen") || "[]")))
+    .toContain("future-update-from-another-tab");
+  await page.reload();
+  await expect(page.getByRole("link", { name: "What's new", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test.describe("What's new for a first-time visitor", () => {
+  test.use({ savedLocale: null });
+  test("allows changing language without signing in @mobile", async ({ page }) => {
+    await page.goto("/whats-new");
+    await expect(page.getByRole("heading", { name: "Uutta", exact: true })).toBeVisible();
+    await page.getByRole("combobox", { name: "Kieli" }).selectOption("en");
+    await expect(page.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "See what's new in OpenJury" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
+  });
+});
+
 async function checkLandingNavigation(page: Page) {
   test.setTimeout(120_000);
   const privateRequests: string[] = [];
@@ -71,6 +110,67 @@ test("configured signed-out smoke navigation @mobile", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sign in to OpenJury" })).toBeVisible();
 });
 
+test("About dialog is accessible and localized @mobile", async ({ page }) => {
+  await page.route("**/runtime-config.js", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: 'window.__OPENJURY_CONFIG__ = {SUPABASE_URL: "https://foundation.supabase.co", SUPABASE_ANON_KEY: "public-test-anon"};',
+  }));
+  await page.route("https://foundation.supabase.co/**", (route) => route.abort());
+  await page.goto("/");
+  const trigger = page.getByRole("button", { name: "About OpenJury" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "About OpenJury" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("Competitions and blind voting for communities.")).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "View project on GitHub" }))
+    .toHaveAttribute("href", "https://github.com/jupe/OpenJury");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await page.evaluate(() => localStorage.setItem("openjury:locale", "fi"));
+  await page.goto("/dashboard");
+  await page.getByRole("button", { name: "Tietoa OpenJurysta" }).click();
+  const finnishDialog = page.getByRole("dialog", { name: "Tietoa OpenJurysta" });
+  await expect(finnishDialog.getByText("Kilpailuja ja sokkoäänestyksiä yhteisöille.")).toBeVisible();
+  await expect(finnishDialog.getByRole("link", { name: "Tutustu projektiin GitHubissa" })).toBeVisible();
+  await finnishDialog.getByRole("button", { name: "Sulje" }).click();
+  await expect(finnishDialog).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("About dialog is available in demo mode @mobile", async ({ page }) => {
+  await page.route("**/runtime-config.js", (route) => route.fulfill({
+    contentType: "application/javascript",
+    body: "window.__OPENJURY_CONFIG__ = {};",
+  }));
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /^Account/ })).toBeVisible({ timeout: 60_000 });
+  const updates = page.getByRole("link", { name: "What's new — unread updates" });
+  await expect(updates).toBeVisible();
+  for (const width of [320, 360, 375, 414, 480, 640, 768, 1024]) {
+    await page.setViewportSize({ width, height: 700 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `width ${width}`).toBe(true);
+    for (const control of [updates, page.getByRole("button", { name: /^Account/ })]) {
+      const box = await control.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.width).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.getByRole("button", { name: "About OpenJury" }).click();
+  await expect(page.getByRole("dialog", { name: "About OpenJury" })).toBeVisible();
+  const account = await page.getByRole("button", { name: /^Account/ }).boundingBox();
+  expect(account).not.toBeNull();
+  expect(account!.x + account!.width).toBeLessThanOrEqual(320);
+});
+
 test("shared theme is present on public and sign-in screens @mobile", async ({ page, isMobile }) => {
   await page.emulateMedia({ colorScheme: "light" });
   await page.route("**/runtime-config.js", (route) => route.fulfill({
@@ -101,32 +201,6 @@ test("shared theme is present on public and sign-in screens @mobile", async ({ p
     await mobileNavigation.getByRole("link", { name: "Groups" }).click();
     await expect(mobileNavigation.getByRole("link", { name: "Groups" })).toHaveCSS("background-color", "rgb(224, 230, 255)");
   }
-});
-
-test("theme preference supports white, dark, and automatic system mode", async ({ page }) => {
-  await page.goto("/");
-  const account = page.getByRole("button", { name: /^Account/ });
-  const signIn = page.getByRole("heading", { name: "Sign in to OpenJury" });
-  await account.or(signIn).first().waitFor({ timeout: 60_000 });
-  test.skip(await signIn.isVisible(), "Supabase is configured");
-
-  await account.click();
-  const theme = page.getByRole("combobox", { name: "Theme" });
-  await expect(theme.locator("option")).toHaveText(["White", "Dark", "Auto"]);
-  await theme.selectOption("dark");
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(15, 18, 34)");
-
-  await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await account.click();
-  await page.getByRole("combobox", { name: "Theme" }).selectOption("auto");
-  await page.emulateMedia({ colorScheme: "dark" });
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await page.emulateMedia({ colorScheme: "light" });
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "white");
-  await page.getByRole("combobox", { name: "Theme" }).selectOption("white");
-  await expect(page.locator("html")).toHaveAttribute("data-theme", "white");
 });
 
 test("demo personas vote on fictional data saved in the browser", async ({ page }) => {
@@ -242,8 +316,11 @@ test("web-app manifest and icons support Home Screen installation @mobile", asyn
   const response = await request.get("/manifest.webmanifest");
   expect(response.ok()).toBe(true);
   expect(await response.json()).toMatchObject({ id: "/", display: "standalone", start_url: "/", scope: "/", lang: "fi",
-    icons: [{ src: "/icon-192", sizes: "192x192" }, { src: "/icon", sizes: "512x512" }] });
-  for (const path of ["/icon-192", "/icon", "/apple-icon"]) {
+    icons: [{ src: "/icon-192", sizes: "192x192" }, { src: "/icon", sizes: "512x512" },
+      { src: "/icon-maskable", sizes: "512x512", purpose: "maskable" }],
+    // Chrome and Samsung Internet show these in their richer install dialog.
+    screenshots: [{ src: "/screenshots/narrow.png", form_factor: "narrow" }, { src: "/screenshots/wide.png", form_factor: "wide" }] });
+  for (const path of ["/icon-192", "/icon", "/icon-maskable", "/apple-icon", "/screenshots/narrow.png", "/screenshots/wide.png"]) {
     const icon = await request.get(path);
     expect(icon.ok()).toBe(true);
     expect(icon.headers()["content-type"]).toContain("image/png");

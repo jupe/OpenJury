@@ -15,6 +15,9 @@ import { existsSync } from "node:fs";
  *             plus any browser spec the change touches.
  *   chromium  Chromium: every browser spec.
  *   all       Chromium, Android and iPhone projects: for UI and layout changes.
+ *
+ * The selected browser tests are split into parallel CI jobs (browserShards),
+ * which all test the same production image.
  */
 
 export const UI_LEVELS = ["none", "smoke", "chromium", "all"];
@@ -36,8 +39,10 @@ export const RULES = [
       jobs: { unit: true, static: true } },
   { name: "SQL tests", match: (f) => f.startsWith("supabase/tests/"), jobs: { unit: true } },
   { name: "browser spec", match: (f) => /^tests\/[^/]+\.spec\.[jt]s$/.test(f), jobs: { static: true, ui: "smoke" }, spec: true },
-  { name: "browser test setup", match: (f) => f.startsWith("tests/") || f === "playwright.config.ts",
-      jobs: { static: true, ui: "all" } },
+  // Unit tests too: they check that browserShards() names every project it lists.
+  { name: "browser test configuration", match: (f) => f === "playwright.config.ts",
+      jobs: { static: true, unit: true, ui: "all" } },
+  { name: "browser test setup", match: (f) => f.startsWith("tests/"), jobs: { static: true, ui: "all" } },
   { name: "database schema", match: (f) => f.startsWith("supabase/migrations/") || f.startsWith("lib/demo/"),
       jobs: { static: true, unit: true, ui: "smoke" } },
   { name: "user interface", match: (f) => /^(app|components)\//.test(f) || f.startsWith("public/")
@@ -82,6 +87,33 @@ export function playwrightArgs({ ui, specs }) {
   return ["--project=chromium", ...selected];
 }
 
+// Projects of playwright.config.ts other than Chromium; a test keeps this in step.
+export const MOBILE_PROJECTS = ["android", "iphone"];
+
+/**
+ * Parallel browser test jobs for the selection, each a share of its tests.
+ * Chromium runs about twice as many tests as the phones together, and the
+ * iPhone's WebKit takes about twice as long per test, so each half gets two
+ * shards of roughly equal length. `budget` is each job's soft time budget in
+ * seconds (docs/ci-cd.md).
+ */
+export function browserShards(selection) {
+  const args = playwrightArgs(selection);
+  const split = (name, base, count, budget) => Array.from({ length: count }, (_, index) => ({
+    id: count > 1 ? `${name}-${index + 1}` : name,
+    name: count > 1 ? `${name} ${index + 1}/${count}` : name,
+    args: count > 1 ? [...base, `--shard=${index + 1}/${count}`] : base,
+    budget,
+  }));
+  if (selection.ui === "all") {
+    return [...split("chromium", ["--project=chromium"], 2, 90),
+      ...split("mobile", MOBILE_PROJECTS.map((project) => `--project=${project}`), 2, 90)];
+  }
+  if (selection.ui === "chromium") return split("chromium", args, 2, 90);
+  // Smoke alone is a few dozen tests; changed specs can add over a hundred.
+  return split("smoke", args, selection.specs.length ? 2 : 1, 150);
+}
+
 /** Changed paths between two full revisions, both sides of every rename included. */
 export function changedFiles({ baseSha, headSha }, git = execFileSync) {
   if (![baseSha, headSha].every((sha) => /^[a-f0-9]{40}$/.test(sha || ""))) {
@@ -95,8 +127,10 @@ export function changedFiles({ baseSha, headSha }, git = execFileSync) {
 /** A Markdown job summary that says what runs and why. */
 export function summary(selection) {
   const yes = (value) => (value ? "✅ run" : "⏭️ skip");
+  const jobs = selection.ui === "none" ? 0 : browserShards(selection).length;
   const ui = selection.ui === "none" ? "⏭️ skip" : `✅ ${selection.ui}`
-    + (selection.ui === "smoke" ? ` (${playwrightArgs(selection).slice(1).join(", ")})` : "");
+    + (selection.ui === "smoke" ? ` (${playwrightArgs(selection).slice(1).join(", ")})` : "")
+    + (jobs > 1 ? `, ${jobs} parallel jobs` : "");
   const lines = [
     "### CI selection", "",
     "| Job | Selected |", "| --- | --- |",
@@ -121,5 +155,8 @@ if (/[\\/]ci-select\.mjs$/.test(process.argv[1] ?? "")) {
     { encoding: "utf8" }).trim());
   const selection = selectJobs({ eventName: "pull_request", files: changedFiles({ baseSha, headSha: revision(process.argv[3] || "HEAD") }) });
   process.stdout.write(summary(selection));
-  if (selection.ui !== "none") process.stdout.write(`\nnpx playwright test ${playwrightArgs(selection).join(" ")}\n`);
+  if (selection.ui !== "none") {
+    for (const shard of browserShards(selection)) process.stdout.write(`\nnpx playwright test ${shard.args.join(" ")}`);
+    process.stdout.write("\n");
+  }
 }

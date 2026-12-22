@@ -35,6 +35,7 @@ export default function RootLayout({
     <html lang="fi" className={bricolage.variable}>
       <body>
         <Script src="/runtime-config.js" strategy="beforeInteractive" />
+        <Script src="/install-prompt.js" strategy="beforeInteractive" />
         <LocaleProvider><ThemeProvider><Layout>{children}</Layout></ThemeProvider></LocaleProvider>
       </body>
     </html>

@@ -6,6 +6,7 @@ import Breadcrumbs from "@/components/Breadcrumbs";
 import Card from "@/components/Card";
 import IconButton from "@/components/IconButton";
 import PushNotifications from "@/components/PushNotifications";
+import { InstallLink } from "@/components/InstallOffer";
 import Button from "@/components/Button";
 import DeleteAccountDialog, { demoDeletionMessage } from "@/components/DeleteAccountDialog";
 import { failureMessage } from "@/lib/errors";
@@ -128,6 +129,7 @@ export function ProfileSettings() {
       </Card>
       {username && !demo && <ChangePassword />}
       <PushNotifications />
+      <InstallLink />
       <Card title={t("Delete your account")} action={<IconButton icon="remove" tone="danger" aria-label={t("Delete your account")} onClick={() => setDeleting(true)} />}>
         <p>{t("Permanently delete your account and its personal data.")}</p>
         {demo && <p>{t(demoDeletionMessage)}</p>}

@@ -1,18 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
-import { useContextLocale, useLocale } from "@/lib/i18n";
+import { noteInstallTrigger } from "@/lib/install-timing";
+import { useContextLocale, useLocale, useTranslateRef } from "@/lib/i18n";
 import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
 import IconButton, { Icon, IconLink } from "@/components/IconButton";
 import { statusLabel } from "@/components/CompetitionStatus";
 import { accountLabel } from "@/lib/usernames";
 import { usePlatformAdminStatus } from "@/components/PlatformAdmin";
+import { DisclosureName, detailsRowClass, summaryRowClass, useShortDate } from "@/components/PlatformTable";
 
 // Sign-in links always return to /dashboard, so an invite opened while signed
 // out is remembered here and resumed from the dashboard.
@@ -63,33 +65,47 @@ type InviteDetails = { group_id: string; group_name: string; is_member: boolean;
 
 export function InviteAcceptance({ token }: { token: string }) {
   const { t } = useLocale();
-  const { client } = useAuth();
+  const { client, session } = useAuth();
   const router = useRouter();
   const [invite, setInvite] = useState<InviteDetails | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const refresh = useCallback(() => setAttempt((value) => value + 1), []);
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
+  // Loading the invite and joining fail separately: a later load that works
+  // clears only its own error.
+  const [loadError, setLoadError] = useState("");
   const [error, setError] = useState("");
   // Visitors without their own language choice see the group's.
   useContextLocale(invite?.default_locale);
+  const translate = useTranslateRef();
+  // Members follow the group's changes, such as its language; nonmembers
+  // cannot subscribe to the private group topic.
+  useRealtimeUpdates(client, session.user.id, invite?.is_member ? invite.group_id : null, refresh);
 
   useEffect(() => {
     writePendingInvite(null);
     let active = true;
+    // Translated when the answer comes, in the language shown by then.
+    const t: typeof translate.current = (message, values) => translate.current(message, values);
     void (async () => {
       try {
         if (!INVITE_TOKEN.test(token)) return;
         const { data, error: inviteError } = await client.rpc("get_group_invite", { p_token: token });
         if (!active) return;
-        if (inviteError) setError(t("Unable to open this invite: {error}", { error: t(inviteError.message) }));
-        else setInvite(((data || []) as InviteDetails[])[0] || null);
+        if (inviteError) setLoadError(t("Unable to open this invite: {error}", { error: t(inviteError.message) }));
+        else {
+          setLoadError("");
+          setInvite(((data || []) as InviteDetails[])[0] || null);
+        }
       } catch {
-        if (active) setError(t("Unable to open this invite. Please try again."));
+        if (active) setLoadError(t("Unable to open this invite. Please try again."));
       } finally {
         if (active) setLoading(false);
       }
     })();
     return () => { active = false; };
-  }, [client, token, t]);
+  }, [client, token, attempt, translate]);
 
   async function join() {
     if (joining) return;
@@ -105,6 +121,7 @@ export function InviteAcceptance({ token }: { token: string }) {
         setJoining(false);
         return;
       }
+      noteInstallTrigger("joined-group");
       router.push(`/group/${encodeURIComponent(result.group_id)}`);
     } catch (failure) {
       setError(t("Unable to join the group: {error}", { error: t(failureMessage(failure)) }));
@@ -116,7 +133,7 @@ export function InviteAcceptance({ token }: { token: string }) {
   if (!invite) {
     return (
       <Card title={t("Invite unavailable")}>
-        {error ? <p role="alert">{error}</p> : <p>{t("This invite link is invalid or has expired. Ask a group admin for a new one.")}</p>}
+        {loadError ? <p role="alert">{loadError}</p> : <p>{t("This invite link is invalid or has expired. Ask a group admin for a new one.")}</p>}
         <ButtonLink href="/dashboard">{t("Go to your groups")}</ButtonLink>
       </Card>
     );
@@ -141,6 +158,7 @@ export function InviteAcceptance({ token }: { token: string }) {
     <Card title={t("Join {group}", { group: invite.group_name })}>
       <p>{t("You have been invited to this group. After joining, you can take part in its competitions as a participant or as audience.")}</p>
       {invite.requires_approval && <p>{t("A group admin approves new members before they join.")}</p>}
+      {loadError && <p role="alert">{loadError}</p>}
       {error && <p role="alert">{error}</p>}
       <Button disabled={joining} onClick={() => void join()}>{t(joining ? "Joining…" : invite.requires_approval ? "Request to join" : "Join group")}</Button>
     </Card>
@@ -237,9 +255,12 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
   const refresh = useCallback(() => setAttempt((value) => value + 1), []);
 
   useRealtimeUpdates(client, session.user.id, groupId, refresh);
+  const translate = useTranslateRef();
 
   useEffect(() => {
     let active = true;
+    // Translated when the answer comes, in the language shown by then.
+    const t: typeof translate.current = (message, values) => translate.current(message, values);
     void (async () => {
       try {
         const [memberResult, emailResult, linkResult, requestResult] = await Promise.all([
@@ -267,7 +288,7 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
       }
     })();
     return () => { active = false; };
-  }, [client, groupId, attempt, t, session.user.user_metadata.display_name]);
+  }, [client, groupId, attempt, translate, session.user.user_metadata.display_name]);
 
   async function act(key: string, label: string, run: () => PromiseLike<{ error: unknown }>) {
     if (working) return;
@@ -572,13 +593,20 @@ type PlatformGroup = {
   id: string; name: string; member_count: number; admin_count: number; my_role: string | null;
   created_at?: string; creator_name?: string | null; creator_email?: string | null;
   competition_count?: number; competition_status_counts?: Record<string, number>;
+  /** From migration 51. */
+  default_locale?: string | null;
 };
 
 const competitionStates = ["draft", "submission", "voting", "review_pending", "results_published"];
+/** Open for entries or voting, as on the members' group list. */
+const activeCompetitions = (group: PlatformGroup) =>
+  (group.competition_status_counts?.submission ?? 0) + (group.competition_status_counts?.voting ?? 0);
 
 /** Every group, for platform admins configured by the deployment. */
 export function PlatformGroups() {
   const { t, formatDateTime } = useLocale();
+  const shortDate = useShortDate();
+  const [expanded, setExpanded] = useState<string | null>(null);
   const { client } = useAuth();
   const router = useRouter();
   const [groups, setGroups] = useState<PlatformGroup[] | null>(null);
@@ -622,58 +650,105 @@ export function PlatformGroups() {
     <Card title={t("All groups (platform admin)")}>
       {error && <p role="alert">{error}</p>}
       {groups && (groups.length ? (
-        <table aria-label={t("All groups (platform admin)")} className="w-full table-fixed text-left">
-          <thead className="text-sm text-slate-500">
+        <table aria-label={t("All groups (platform admin)")} className="platform-table w-full table-fixed text-left text-sm">
+          {/* Fixed column widths. Under 380 px Created stays in place as an invisible zero-width column, so the other cells keep their columns and an open details row (which spans all four) gives it no space. */}
+          <colgroup>
+            <col />
+            <col className="w-12 sm:w-24" />
+            <col className="w-12 sm:w-24" />
+            <col className="w-22 max-[379px]:w-0 sm:w-24" />
+          </colgroup>
+          <thead className="text-xs text-slate-500">
             <tr className="border-b border-slate-200">
               <th scope="col" className="pb-2 font-medium">{t("Group name")}</th>
-              <th scope="col" className="w-12 pb-2 text-right font-medium"><span className="sr-only">{t("Actions")}</span></th>
+              <th scope="col" title={t("Members")} className="pb-2 text-right font-medium sm:w-24">
+                <span className="sr-only sm:not-sr-only">{t("Members")}</span>
+                <span aria-hidden="true" className="inline-flex sm:hidden"><Icon name="member" className="size-4" /></span>
+              </th>
+              <th scope="col" title={t("Active competitions")} className="pb-2 text-right font-medium sm:w-24">
+                <span className="sr-only sm:not-sr-only">{t("Active")}</span>
+                <span aria-hidden="true" className="inline-flex sm:hidden"><Icon name="trophy" className="size-4" /></span>
+              </th>
+              <th scope="col" className="pb-2 pl-3 whitespace-nowrap font-medium overflow-hidden max-[379px]:invisible max-[379px]:p-0">{t("Created")}</th>
             </tr>
           </thead>
           <tbody>
-            {groups.map((group) => (
-              <tr key={group.id} className="border-b border-slate-100 last:border-0">
-                <td className="break-words py-1 pr-2">
-                  <p className="font-semibold text-slate-900">{group.name}</p>
-                  <p className="text-sm">{t(group.member_count === 1 ? "{count} member" : "{count} members", { count: group.member_count })} · {t(group.admin_count === 1 ? "{count} admin" : "{count} admins", { count: group.admin_count })}{group.my_role === "admin" ? ` · ${t("You are an admin")}` : group.my_role ? ` · ${t("You are a member")}` : ""}</p>
-                  {group.created_at && (
-                    <dl className="mt-2 space-y-1 text-sm">
-                      {(group.creator_name || group.creator_email) && (
-                        <div>
-                          <dt className="inline font-medium">{t("Created by")}: </dt>
-                          <dd className="inline">
+            {groups.map((group) => {
+              const open = expanded === group.id;
+              const detailsId = `platform-group-${group.id}`;
+              const active = activeCompetitions(group);
+              return (
+                <Fragment key={group.id}>
+                  <tr className={summaryRowClass(open)}>
+                    <td className="py-0.5 pr-2">
+                      <DisclosureName open={open} controls={detailsId} onToggle={() => setExpanded(open ? null : group.id)}>
+                        {group.name}
+                      </DisclosureName>
+                    </td>
+                    <td className="text-right tabular-nums text-slate-600">{group.member_count}</td>
+                    <td className="text-right tabular-nums">
+                      {active > 0 ? (
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
+                          <span aria-hidden="true" className="presence-online inline-block size-2 rounded-full bg-emerald-600" />
+                          {active}
+                        </span>
+                      ) : <span className="text-slate-500">0</span>}
+                    </td>
+                    <td className="whitespace-nowrap pl-3 tabular-nums text-slate-600 overflow-hidden max-[379px]:invisible max-[379px]:p-0">
+                      {group.created_at && <time dateTime={group.created_at} title={formatDateTime(group.created_at)}>{shortDate(group.created_at)}</time>}
+                    </td>
+                  </tr>
+                  <tr id={detailsId} hidden={!open} className={detailsRowClass}>
+                    <td colSpan={4} className="px-2 pb-3">
+                      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+                        <dt className="font-medium">{t("Group name")}</dt>
+                        <dd className="break-words">{group.name}</dd>
+                        <dt className="font-medium">{t("Members")}</dt>
+                        <dd>
+                          {t(group.member_count === 1 ? "{count} member" : "{count} members", { count: group.member_count })} · {t(group.admin_count === 1 ? "{count} admin" : "{count} admins", { count: group.admin_count })}
+                          {group.my_role && <span className="block">{t(group.my_role === "admin" ? "You are an admin" : "You are a member")}</span>}
+                        </dd>
+                        {(group.creator_name || group.creator_email) && <>
+                          <dt className="font-medium">{t("Created by")}</dt>
+                          <dd className="break-words">
                             {group.creator_name || accountLabel(group.creator_email)}
                             {group.creator_name && group.creator_email && <span className="block">{accountLabel(group.creator_email)}</span>}
                           </dd>
-                        </div>
-                      )}
-                      <div>
-                        <dt className="inline font-medium">{t("Created")}: </dt>
-                        <dd className="inline"><time dateTime={group.created_at}>{formatDateTime(group.created_at)}</time></dd>
+                        </>}
+                        {group.created_at && <>
+                          <dt className="font-medium">{t("Created")}</dt>
+                          <dd><time dateTime={group.created_at}>{formatDateTime(group.created_at)}</time></dd>
+                        </>}
+                        {group.default_locale && <>
+                          <dt className="font-medium">{t("Group language")}</dt>
+                          <dd>{t(group.default_locale === "en" ? "English" : "Finnish")}</dd>
+                        </>}
+                        {group.competition_count !== undefined && <>
+                          <dt className="font-medium">{t("Competitions")}</dt>
+                          <dd>
+                            {t(group.competition_count === 1 ? "{count} competition" : "{count} competitions", { count: group.competition_count })}
+                            <ul aria-label={t("Competition states")} className="mt-1 flex flex-wrap gap-1">
+                              {competitionStates.filter((state) => (group.competition_status_counts?.[state] ?? 0) > 0).map((state) => (
+                                <li key={state} className="rounded bg-slate-100 px-2 py-1 text-xs">
+                                  {t(statusLabel(state))}: {group.competition_status_counts?.[state]}
+                                </li>
+                              ))}
+                            </ul>
+                          </dd>
+                        </>}
+                      </dl>
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {group.my_role === "admin" ? (
+                          <IconLink icon="chevronRight" href={`/group/${encodeURIComponent(group.id)}`} aria-label={t("Open {group}", { group: group.name })} />
+                        ) : (
+                          <IconButton icon="manage" disabled={!!working} aria-label={t("Manage {group} as admin", { group: group.name })} title={working === group.id ? t("Joining…") : undefined} onClick={() => void manage(group)} />
+                        )}
                       </div>
-                    </dl>
-                  )}
-                  {group.competition_count !== undefined && (
-                    <div className="mt-2 text-sm">
-                      <p>{t(group.competition_count === 1 ? "{count} competition" : "{count} competitions", { count: group.competition_count })}</p>
-                      <ul aria-label={t("Competition states")} className="mt-1 flex flex-wrap gap-1">
-                        {competitionStates.filter((state) => (group.competition_status_counts?.[state] ?? 0) > 0).map((state) => (
-                          <li key={state} className="rounded bg-slate-100 px-2 py-1 text-xs">
-                            {t(statusLabel(state))}: {group.competition_status_counts?.[state]}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-                </td>
-                <td className="py-1 text-right">
-                  {group.my_role === "admin" ? (
-                    <IconLink icon="chevronRight" href={`/group/${encodeURIComponent(group.id)}`} aria-label={t("Open {group}", { group: group.name })} />
-                  ) : (
-                    <IconButton icon="manage" disabled={!!working} aria-label={t("Manage {group} as admin", { group: group.name })} title={working === group.id ? t("Joining…") : undefined} onClick={() => void manage(group)} />
-                  )}
-                </td>
-              </tr>
-            ))}
+                    </td>
+                  </tr>
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       ) : <p>{t("No groups exist yet.")}</p>)}
@@ -687,6 +762,34 @@ const roleCopy: Record<CompetitionRoleName, { join: string; summary: string }> =
   participant: { join: "Join as participant", summary: "Submit your own entry. Participants do not vote." },
   audience: { join: "Join as audience", summary: "Vote on the entries. The audience does not submit entries." },
 };
+
+/** Roles this member can still switch to; none once fixed. */
+function availableRoles(status: string, role: CompetitionRoleName | null, hasEntry: boolean): CompetitionRoleName[] {
+  const beforeVoting = status === "draft" || status === "submission";
+  return role
+    ? (beforeVoting && !(role === "participant" && hasEntry) ? [role === "participant" ? "audience" : "participant"] : [])
+    : beforeVoting ? ["participant", "audience"] : status === "voting" ? ["audience"] : [];
+}
+
+/**
+ * What a role means, and why it can no longer change: the help text that the
+ * competition page keeps behind its "Instructions and details" disclosure.
+ */
+export function competitionRoleHelp({ status, role, hasEntry, allowParticipantVoting = false }: {
+  status: string;
+  role: CompetitionRoleName;
+  hasEntry: boolean;
+  allowParticipantVoting?: boolean;
+}) {
+  const beforeVoting = status === "draft" || status === "submission";
+  const summary = role === "participant" && allowParticipantVoting
+    ? "Submit your own entry and vote on other entries. You cannot vote on your own entry."
+    : roleCopy[role].summary;
+  const fixedReason = !availableRoles(status, role, hasEntry).length
+    ? (!beforeVoting ? "Roles are fixed once voting starts." : hasEntry ? "You have submitted an entry, so you stay a participant." : null)
+    : null;
+  return { summary, fixedReason };
+}
 
 /** Lets a member choose, or change while allowed, how they take part. */
 export function CompetitionRole({
@@ -703,7 +806,10 @@ export function CompetitionRole({
   role: CompetitionRoleName | null;
   hasEntry: boolean;
   allowParticipantVoting?: boolean;
-  /** Inside the competition's own card: a chosen role takes one row, not a card. */
+  /**
+   * Inside the competition's own card: a chosen role takes one short row, not
+   * a card. Its help text is left to the page (see competitionRoleHelp).
+   */
   inline?: boolean;
   onChanged: () => void;
 }) {
@@ -712,13 +818,8 @@ export function CompetitionRole({
   const headingId = useId();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
-  const beforeVoting = status === "draft" || status === "submission";
-  const summary = (next: CompetitionRoleName) => next === "participant" && allowParticipantVoting
-    ? "Submit your own entry and vote on other entries. You cannot vote on your own entry."
-    : roleCopy[next].summary;
-  const available: CompetitionRoleName[] = role
-    ? (beforeVoting && !(role === "participant" && hasEntry) ? [role === "participant" ? "audience" : "participant"] : [])
-    : beforeVoting ? ["participant", "audience"] : status === "voting" ? ["audience"] : [];
+  const summary = (next: CompetitionRoleName) => competitionRoleHelp({ status, role: next, hasEntry, allowParticipantVoting }).summary;
+  const available = availableRoles(status, role, hasEntry);
 
   async function choose(next: CompetitionRoleName) {
     if (working) return;
@@ -735,22 +836,16 @@ export function CompetitionRole({
     }
   }
 
-  const fixedReason = role && !available.length
-    ? (!beforeVoting ? "Roles are fixed once voting starts." : hasEntry ? "You have submitted an entry, so you stay a participant." : null)
-    : null;
+  const fixedReason = role ? competitionRoleHelp({ status, role, hasEntry, allowParticipantVoting }).fixedReason : null;
   const roleStyle = (name: CompetitionRoleName) => name === "participant" ? "bg-indigo-50 text-indigo-700" : "bg-amber-50 text-amber-700";
 
   if (inline && role) {
     return (
-      <section aria-labelledby={headingId} className="border-t border-slate-100 pt-4">
-        <h2 id={headingId} className="sr-only">{t("How you take part")}</h2>
-        <div className="flex items-center gap-3">
-          <span aria-hidden className={`flex size-10 shrink-0 items-center justify-center rounded-full ${roleStyle(role)}`}><Icon name={role} /></span>
-          <div className="min-w-0 flex-1">
-            <p className="font-semibold text-slate-900">{t(role === "participant" ? "You are taking part as a participant." : "You are taking part as audience.")}</p>
-            <p className="text-sm">{t(summary(role))}</p>
-            {fixedReason && <p className="mt-1 text-sm text-slate-500">{t(fixedReason)}</p>}
-          </div>
+      <section aria-labelledby={headingId}>
+        <h3 id={headingId} className="sr-only">{t("How you take part")}</h3>
+        <div className="flex min-h-11 items-center gap-2">
+          <span aria-hidden className={`flex size-8 shrink-0 items-center justify-center rounded-full ${roleStyle(role)}`}><Icon name={role} className="size-4" /></span>
+          <p className="min-w-0 flex-1 text-sm font-medium text-slate-700">{t(role === "participant" ? "You are taking part as a participant." : "You are taking part as audience.")}</p>
           {available.map((next) => (
             <IconButton key={next} icon="swap" disabled={working} aria-label={t(next === "participant" ? "Switch to participant" : "Switch to audience")} onClick={() => void choose(next)} />
           ))}

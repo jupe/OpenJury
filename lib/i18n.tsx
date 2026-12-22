@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 export type Locale = "en" | "fi";
 
@@ -45,6 +45,15 @@ function getServerLocaleSnapshot(): Locale {
   return DEFAULT_LOCALE;
 }
 
+function getChoiceSnapshot(): Locale | null {
+  if (explicitLocale === undefined) explicitLocale = readExplicitLocale();
+  return explicitLocale;
+}
+
+function getServerChoiceSnapshot(): Locale | null {
+  return null;
+}
+
 function subscribeToLocale(listener: () => void) {
   localeListeners.add(listener);
   const handleStorage = (event: StorageEvent) => {
@@ -65,11 +74,15 @@ function subscribeToLocale(listener: () => void) {
   };
 }
 
-/** Saves an explicit choice, which then wins over every default. */
-function updateLocale(locale: Locale) {
+/**
+ * Saves an explicit choice, which then wins over every default. Null clears
+ * it, so the context's language or DEFAULT_LOCALE applies again.
+ */
+function updateLocale(locale: Locale | null) {
   explicitLocale = locale;
   try {
-    window.localStorage.setItem(STORAGE_KEY, locale);
+    if (locale) window.localStorage.setItem(STORAGE_KEY, locale);
+    else window.localStorage.removeItem(STORAGE_KEY);
   } catch {
     // Language preference remains available for this session.
   }
@@ -103,6 +116,10 @@ const finnish: Record<string, string> = {
   "Offline": "Ei paikalla",
   "Last sign-in": "Kirjautunut",
   "Never": "Ei koskaan",
+  "What's new": "Uutta",
+  "What's new — unread updates": "Uutta — lukemattomia päivityksiä",
+  "Noteworthy improvements and fixes. Not every deployment needs an announcement.": "Tärkeät parannukset ja korjaukset. Kaikista päivityksistä ei tehdä ilmoitusta.",
+  "No updates yet.": "Ei vielä päivityksiä.",
   "No answer to the notification request. Please try again.": "Ilmoituslupaan ei saatu vastausta. Yritä uudelleen.",
   "This device could not register for notifications. Check that OpenJury may send notifications in Settings → Notifications, then try again.": "Laite ei voinut rekisteröityä ilmoituksiin. Tarkista kohdasta Asetukset → Ilmoitukset, että OpenJury saa lähettää ilmoituksia, ja yritä uudelleen.",
   "Notifications are blocked for OpenJury. Allow them in Settings → Notifications → OpenJury, then try again.": "Ilmoitukset on estetty OpenJurylta. Salli ne kohdasta Asetukset → Ilmoitukset → OpenJury ja yritä uudelleen.",
@@ -309,11 +326,15 @@ const finnish: Record<string, string> = {
   "Connected again": "Yhteys palautui",
   "Try now": "Yritä nyt",
   "Main navigation": "Päänavigaatio",
+  "About OpenJury": "Tietoa OpenJurysta",
+  "Competitions and blind voting for communities.": "Kilpailuja ja sokkoäänestyksiä yhteisöille.",
+  "View project on GitHub": "Tutustu projektiin GitHubissa",
   "Mobile navigation": "Mobiilinavigaatio",
   "Home": "Etusivu",
   "Welcome back, {name}": "Tervetuloa takaisin, {name}",
   "Welcome back": "Tervetuloa takaisin",
   "Your activity": "Toimintasi",
+  "Active": "Käynnissä",
   "Active competitions": "Käynnissä olevat kilpailut",
   "Open for entries or voting": "Avoinna ehdotuksille tai äänestykselle",
   "Wins": "Voitot",
@@ -345,6 +366,32 @@ const finnish: Record<string, string> = {
   "Open this site in Chrome.": "Avaa tämä sivusto Chromessa.",
   "Tap the three-dot menu (⋮), then Add to Home screen or Install app.": "Napauta kolmen pisteen valikkoa (⋮) ja valitse Lisää aloitusnäyttöön tai Asenna sovellus.",
   "Choose Install if offered, then confirm Install or Add.": "Valitse Asenna, jos vaihtoehto on tarjolla, ja vahvista valitsemalla Asenna tai Lisää.",
+  "Tap Share in the address bar or the browser menu, then Add to Home Screen. You may need to scroll down.": "Napauta osoiterivin tai selaimen valikon Jaa-painiketta ja valitse Lisää Koti-valikkoon. Saatat joutua vierittämään alaspäin.",
+  "Tap Add to confirm.": "Vahvista napauttamalla Lisää.",
+  "Open this site in Safari: on this iOS version only Safari can add sites to the Home Screen.": "Avaa tämä sivusto Safarissa: tässä iOS-versiossa vain Safari voi lisätä sivustoja Koti-valikkoon.",
+  "Tap the menu (☰) at the bottom, then Add page to → Home screen.": "Napauta alareunan valikkoa (☰) ja valitse Lisää sivu → Aloitusnäyttö.",
+  "This browser cannot install OpenJury. Open this site in Chrome or Samsung Internet.": "Tällä selaimella OpenJurya ei voi asentaa. Avaa tämä sivusto Chromessa tai Samsung Internetissä.",
+  "Tap the browser menu, then Add to Home screen or Install app.": "Napauta selaimen valikkoa ja valitse Lisää aloitusnäyttöön tai Asenna sovellus.",
+  "This app's built-in browser cannot install OpenJury. Open the menu (⋯ or ⋮) and choose Open in browser.": "Tämän sovelluksen sisäinen selain ei voi asentaa OpenJurya. Avaa valikko (⋯ tai ⋮) ja valitse Avaa selaimessa.",
+  "In the browser, follow the steps shown there to add OpenJury to your Home Screen.": "Lisää OpenJury aloitusnäyttöön selaimessa näkyvien ohjeiden mukaan.",
+  "Click the install icon at the right end of the address bar, or open the browser menu and choose Install OpenJury.": "Napsauta osoiterivin oikeassa reunassa olevaa asennuskuvaketta tai avaa selaimen valikko ja valitse Asenna OpenJury.",
+  "Choose File → Add to Dock.": "Valitse Arkisto → Lisää Dockiin.",
+  "Safari on iPhone / iPad": "Safari iPhonessa / iPadissa",
+  "This browser on iPhone / iPad": "Tämä selain iPhonessa / iPadissa",
+  "Samsung Internet": "Samsung Internet",
+  "Chrome on Android": "Chrome Androidissa",
+  "This browser on Android": "Tämä selain Androidissa",
+  "In-app browser": "Sovelluksen sisäinen selain",
+  "This computer": "Tämä tietokone",
+  "This Mac": "Tämä Mac",
+  "Install OpenJury": "Asenna OpenJury",
+  "Or install it from the browser menu:": "Tai asenna se selaimen valikosta:",
+  "Other devices": "Muut laitteet",
+  "Not now": "Ei nyt",
+  "Open OpenJury from your Home Screen like an app, with notifications for your competitions.": "Avaa OpenJury aloitusnäytöstä kuin sovellus ja saa ilmoitukset kilpailuistasi.",
+  "Install": "Asenna",
+  "Show me how": "Näytä ohjeet",
+  "Install the app": "Asenna sovellus",
   "For notifications, open Profile → Enable notifications, then choose Allow notifications. iPhone and iPad require iOS/iPadOS 16.4 or later; Android requires a supported browser such as Chrome. Notifications require HTTPS and are unavailable in the demo.": "Ota ilmoitukset käyttöön valitsemalla Profiili → Ota ilmoitukset käyttöön ja sitten Salli ilmoitukset. iPhone ja iPad vaativat iOS/iPadOS 16.4:n tai uudemman; Android vaatii tuetun selaimen, kuten Chromen. Ilmoitukset vaativat HTTPS-yhteyden eivätkä ole käytettävissä esittelyssä.",
   "Loading notification settings…": "Ladataan ilmoitusasetuksia…",
   "Push notifications are unavailable in the demo.": "Push-ilmoitukset eivät ole käytettävissä esittelyssä.",
@@ -422,6 +469,9 @@ const finnish: Record<string, string> = {
   "Close submissions and start voting? Entries are numbered for blind voting and can no longer be changed.": "Suljetaanko osallistuminen ja aloitetaanko äänestys? Ehdotukset numeroidaan sokkoäänestystä varten, eikä niitä voi enää muokata.",
   "Close voting": "Sulje äänestys",
   "Close voting? Ballots can no longer be changed, and you can review results before publishing them.": "Suljetaanko äänestys? Ääniä ei voi enää muuttaa, ja voit tarkastella tuloksia ennen niiden julkaisua.",
+  "Members can then submit entries, and the draft can no longer be edited.": "Jäsenet voivat tämän jälkeen lähettää ehdotuksia, eikä luonnosta voi enää muokata.",
+  "Entries are numbered for blind voting and can no longer be changed.": "Ehdotukset numeroidaan sokkoäänestystä varten, eikä niitä voi enää muokata.",
+  "Ballots can no longer be changed, and you can review results before publishing them.": "Ääniä ei voi enää muuttaa, ja voit tarkastella tuloksia ennen niiden julkaisua.",
   "You are a participant: you submit an entry": "Olet osallistuja: lähetät ehdotuksen",
   "You are in the audience: you score the entries": "Olet yleisössä: arvioit ehdotuksia",
   "Loading your session…": "Ladataan istuntoasi…",
@@ -519,6 +569,7 @@ const finnish: Record<string, string> = {
   "Status:": "Tila:",
   "Anonymous entries": "Nimettömät ehdotukset",
   "Your entry": "Oma ehdotuksesi",
+  "Read your entry": "Lue ehdotuksesi",
   "You cannot vote on your own entry.": "Et voi äänestää omaa ehdotustasi.",
   "Category winners": "Kategorioiden voittajat",
   "Published results": "Julkaistut tulokset",
@@ -535,6 +586,12 @@ const finnish: Record<string, string> = {
   "Previous image": "Edellinen kuva",
   "Next image": "Seuraava kuva",
   "Submit an entry": "Lähetä ehdotus",
+  "Submit entry": "Lähetä ehdotus",
+  "Edit": "Muokkaa",
+  "Preparing photo…": "Valmistellaan kuvaa…",
+  "Choose from gallery": "Valitse galleriasta",
+  "Add at least one photo: a photo entry cannot be saved without one.": "Lisää vähintään yksi kuva: kuvaehdotusta ei voi tallentaa ilman kuvaa.",
+  "Add at least one photo to your entry.": "Lisää ehdotukseesi vähintään yksi kuva.",
   "Edit your submission": "Muokkaa ehdotustasi",
   "Save submission": "Tallenna ehdotus",
   "Thanks for taking part! Your entry has been saved.": "Kiitos osallistumisesta! Ehdotuksesi on tallennettu.",
@@ -897,8 +954,18 @@ const finnish: Record<string, string> = {
   "Entries are closed. Voting starts soon.": "Osallistuminen on päättynyt. Äänestys alkaa pian.",
   "You vote once entries close. Entries stay anonymous while you vote.": "Äänestät, kun osallistuminen päättyy. Ehdotukset ovat nimettömiä äänestyksen ajan.",
   "Your entry is still missing.": "Ehdotuksesi puuttuu vielä.",
-  "Your entry is in. You can edit it until entries close.": "Ehdotuksesi on lähetetty. Voit muokata sitä osallistumisen päättymiseen asti.",
-  "Rules and scoring": "Säännöt ja pisteytys",
+  "Instructions and details": "Ohjeet ja tiedot",
+  "Read the instructions": "Lue ohjeet",
+  "Your participation": "Osallistumisesi",
+  "Schedule": "Aikataulu",
+  "Your role": "Roolisi",
+  "Sent": "Lähetetty",
+  "Editable until entries close.": "Muokattavissa osallistumisen päättymiseen asti.",
+  "The results are out.": "Tulokset on julkaistu.",
+  "See results": "Katso tulokset",
+  "Voted {done}/{total} · waiting {waiting}": "Äänestänyt {done}/{total} · odottaa {waiting}",
+  "Submitted {done}/{total} · waiting {waiting}": "Lähettänyt {done}/{total} · odottaa {waiting}",
+  "Open the competition overview": "Avaa kilpailun yleiskatsaus",
   "Not scored": "Ei arvioitu",
   "Entry {number}": "Ehdotus {number}",
   "Anonymous entry {number} image": "Nimettömän ehdotuksen {number} kuva",
@@ -948,12 +1015,16 @@ const finnish: Record<string, string> = {
   "exclude": "sulje pois",
   "bottom": "alareunaan",
   "remove_content": "poista sisältö",
+  "Automatic (group language)": "Automaattinen (ryhmän kieli)",
 };
 
 type TranslationValues = Record<string, string | number>;
 type LocaleContextValue = {
+  /** The language shown. */
   locale: Locale;
-  setLocale: (locale: Locale) => void;
+  /** The person's saved choice, or null to follow the group or the default. */
+  choice: Locale | null;
+  setLocale: (locale: Locale | null) => void;
   t: (message: string, values?: TranslationValues) => string;
   formatDateTime: (value: string | number | Date) => string;
 };
@@ -962,14 +1033,15 @@ const LocaleContext = createContext<LocaleContextValue | null>(null);
 
 export function LocaleProvider({ children }: { children: ReactNode }) {
   const locale = useSyncExternalStore(subscribeToLocale, getLocaleSnapshot, getServerLocaleSnapshot);
+  const choice = useSyncExternalStore(subscribeToLocale, getChoiceSnapshot, getServerChoiceSnapshot);
 
   useEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
 
-  const value = useMemo<LocaleContextValue>(() => ({
-    locale,
-    setLocale: updateLocale,
+  // By the language shown only: saving the language already shown as an
+  // explicit choice keeps them, so effects that depend on them do not rerun.
+  const translation = useMemo<Pick<LocaleContextValue, "t" | "formatDateTime">>(() => ({
     t: (message, values) => {
       const translated = locale === "fi" ? (finnish[message] ?? message) : message;
       return translated.replace(/\{(\w+)\}/g, (placeholder, name: string) =>
@@ -980,6 +1052,8 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
       timeStyle: "short",
     }).format(typeof date === "string" ? new Date(date) : date),
   }), [locale]);
+  const value = useMemo<LocaleContextValue>(() => ({ locale, choice, setLocale: updateLocale, ...translation }),
+    [locale, choice, translation]);
 
   return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
 }
@@ -988,6 +1062,20 @@ export function useLocale() {
   const context = useContext(LocaleContext);
   if (!context) throw new Error("LocaleProvider is required.");
   return context;
+}
+
+/**
+ * The current translate function, read through a ref. Data-loading effects use
+ * it, so a language change, such as a group's language applying once the group
+ * loads, does not rerun them and repeat their requests.
+ */
+export function useTranslateRef() {
+  const { t } = useLocale();
+  const translate = useRef(t);
+  useEffect(() => {
+    translate.current = t;
+  }, [t]);
+  return translate;
 }
 
 export function LocalizedText({ message }: { message: string }) {

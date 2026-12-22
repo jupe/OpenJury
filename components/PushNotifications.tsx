@@ -1,26 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/components/AuthBoundary";
 import Button from "@/components/Button";
 import Card from "@/components/Card";
 import { useLocale } from "@/lib/i18n";
-import { isHomeScreen, isIOS, PUSH_OWNER_KEY, removeDevicePush } from "@/lib/push-client";
+import { isHomeScreen, isIOS, PUSH_OWNER_KEY } from "@/lib/push-client";
+import {
+  beginAttempt, endAttempt, obtainSubscription, onPushChanged, pushBusy, removePush, saveFailed, saveSucceeded, within,
+} from "@/lib/push-coordinator";
 
 type Availability = "loading" | "demo" | "install" | "unsupported" | "unconfigured" | "ready";
 
-/** Waits at most `ms` for a browser step that can hang without an answer. */
-function within<T>(step: Promise<T>, ms: number, reason: string) {
-  return Promise.race([
-    step,
-    new Promise<never>((_, reject) => setTimeout(() => reject(new Error(reason)), ms)),
-  ]);
-}
-
-// How long each step may take before the button gives an answer instead of
-// staying on "Updating…".
+// How long the permission request may take before the button gives an answer
+// instead of staying on "Updating…".
 const PERMISSION_WAIT = 30_000;
-const SUBSCRIBE_WAIT = 20_000;
 
 export default function PushNotifications() {
   const { client, session } = useAuth();
@@ -31,8 +25,6 @@ export default function PushNotifications() {
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  // Each press of Enable is one attempt; a newer one owns any subscription.
-  const attempt = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -58,7 +50,9 @@ export default function PushNotifications() {
         ]);
         const subscription = await worker.pushManager.getSubscription();
         const ownSubscription = localStorage.getItem(PUSH_OWNER_KEY) === session.user.id;
-        if (subscription && !ownSubscription && !await subscription.unsubscribe()) {
+        // Another account's subscription is detached, unless an attempt to
+        // enable, perhaps from before navigating here, still handles it.
+        if (subscription && !ownSubscription && !pushBusy() && !await subscription.unsubscribe()) {
           throw new Error("Unable to detach previous subscription");
         }
         if (active) {
@@ -74,6 +68,31 @@ export default function PushNotifications() {
     return () => { active = false; };
   }, [session.user.id, session.access_token]);
 
+  // An attempt started on an earlier card, e.g. before navigating back here,
+  // can finish while this one is shown, and so can a removal: show what they
+  // left on the device.
+  useEffect(() => {
+    if (!registration) return;
+    let active = true;
+    let latest = 0;
+    const refresh = () => {
+      const look = ++latest;
+      void registration.pushManager.getSubscription().then((subscription) => {
+        // Only the latest look counts: an earlier one may have seen what a removal took away.
+        if (active && look === latest) {
+          setEnabled(Boolean(subscription && localStorage.getItem(PUSH_OWNER_KEY) === session.user.id));
+        }
+      }, () => {});
+    };
+    const stop = onPushChanged(refresh);
+    // Something may have finished after the first look and before listening began.
+    refresh();
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [registration, session.user.id]);
+
   async function enable() {
     if (!registration || busy) return;
     // Blocked earlier: the browser answers "denied" at once without a prompt,
@@ -82,7 +101,6 @@ export default function PushNotifications() {
       setMessage(blockedMessage);
       return;
     }
-    const current = ++attempt.current;
     // iOS requires requesting permission directly in the button's user gesture.
     // Some Android browsers return a promise; older ones only call back.
     const permission = new Promise<NotificationPermission>((resolve) => {
@@ -91,6 +109,7 @@ export default function PushNotifications() {
     });
     setBusy(true);
     setMessage("");
+    beginAttempt();
     let subscription: PushSubscription | null = null;
     let step: "permission" | "subscribe" | "save" = "permission";
     try {
@@ -104,21 +123,7 @@ export default function PushNotifications() {
       }
       step = "subscribe";
       const key = Uint8Array.from(atob(publicKey.replace(/-/g, "+").replace(/_/g, "/")), (char) => char.charCodeAt(0));
-      // Registering with the phone's push service can hang when it is unreachable.
-      // Once this attempt gives up it starts no registration, and one that
-      // still arrives is removed unless a newer attempt has begun, which
-      // finds and saves it itself.
-      let expired = false;
-      const pending = registration.pushManager.getSubscription().then((existing) => existing
-        ?? (expired ? null : registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })));
-      const registered = await within(pending, SUBSCRIBE_WAIT, "subscribe").catch((reason: unknown) => {
-        expired = true;
-        void pending.then((late) => {
-          if (late && attempt.current === current) void late.unsubscribe().catch(() => false);
-        }, () => undefined);
-        throw reason;
-      });
-      if (!registered) throw new Error("subscribe");
+      const registered = await obtainSubscription(registration, key);
       subscription = registered;
       step = "save";
       const { data, error } = await client.auth.getSession();
@@ -131,9 +136,12 @@ export default function PushNotifications() {
       });
       if (!response.ok) throw new Error("Unable to enable notifications");
       localStorage.setItem(PUSH_OWNER_KEY, session.user.id);
+      saveSucceeded(registered);
       setEnabled(true);
     } catch {
-      await subscription?.unsubscribe().catch(() => false);
+      // Removed once no attempt is in flight, unless another attempt, e.g.
+      // after navigating back here, holds, saved or adopts it meanwhile.
+      if (subscription) saveFailed(subscription);
       setMessage(step === "permission"
         ? (isIOS() ? "No answer to the notification request. Please try again."
           : "No answer to the notification request. If the address bar shows a bell, tap it and allow notifications, then try again.")
@@ -142,6 +150,7 @@ export default function PushNotifications() {
             : "This device could not register for notifications. Check that the browser may send notifications in the phone's settings, then try again.")
           : "Unable to enable notifications. Please try again.");
     } finally {
+      endAttempt();
       setBusy(false);
     }
   }
@@ -153,7 +162,7 @@ export default function PushNotifications() {
     try {
       const { data, error } = await client.auth.getSession();
       if (error || !data.session) throw new Error("Authentication required");
-      await removeDevicePush(data.session.access_token);
+      await removePush(data.session.access_token);
       setEnabled(false);
     } catch {
       setEnabled(Boolean(await registration?.pushManager.getSubscription()));

@@ -3,7 +3,9 @@
 import { useEffect, useSyncExternalStore } from "react";
 import Card from "@/components/Card";
 import IconButton from "@/components/IconButton";
+import InstallOffer from "@/components/InstallOffer";
 import { useLocale } from "@/lib/i18n";
+import { dismissInstallOffer, noteInstallTrigger } from "@/lib/install-timing";
 
 // Set once an account is created from an invite link; the tip shows once and
 // disappears for good when dismissed.
@@ -15,6 +17,7 @@ export function offerInstallTip(username: string) {
   } catch {
     // Without storage the tip is simply skipped.
   }
+  noteInstallTrigger("account-created");
 }
 
 function isRunningAsApp() {
@@ -60,9 +63,14 @@ export default function InstallTip() {
   }, [installed, stored]);
 
   const username = installed ? null : stored;
-  const dismiss = forget;
+  const dismiss = () => {
+    // The tip already offered installing: the general offer waits its turn.
+    dismissInstallOffer();
+    forget();
+  };
 
-  if (!username) return null;
+  // Without the tip, the general offer appears once it is due.
+  if (!username) return installed ? null : <InstallOffer />;
   return (
     <Card title={t("Use OpenJury as an app")}
       action={<IconButton icon="cancel" aria-label={t("Dismiss tip")} onClick={dismiss} />}>

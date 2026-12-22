@@ -6,9 +6,10 @@ import { useAuth } from "@/components/AuthBoundary";
 import Button from "@/components/Button";
 import Card from "@/components/Card";
 import DeleteAccountDialog, { demoDeletionMessage } from "@/components/DeleteAccountDialog";
-import IconButton, { Icon } from "@/components/IconButton";
+import IconButton from "@/components/IconButton";
 import { useNow } from "@/components/CompetitionCard";
 import { usePlatformAdminStatus } from "@/components/PlatformAdmin";
+import { DisclosureName, detailsRowClass, summaryRowClass, useShortDate } from "@/components/PlatformTable";
 import SetPasswordDialog from "@/components/SetPasswordDialog";
 import { useLocale } from "@/lib/i18n";
 import { timeAgo } from "@/lib/relativeTime";
@@ -40,7 +41,7 @@ export default function PlatformUsers() {
   const { t, locale, formatDateTime } = useLocale();
   const now = useNow();
   const [expanded, setExpanded] = useState<string | null>(null);
-  const shortDate = (value: string) => new Intl.DateTimeFormat(locale === "fi" ? "fi-FI" : "en", { day: "numeric", month: "numeric", year: "2-digit" }).format(new Date(value));
+  const shortDate = useShortDate();
   const name = (user: PlatformUser) => user.display_name || accountLabel(user.email) || t("Unnamed account");
   const [authorized, setAuthorized] = useState(false);
   // Also false while viewing as a member; each page of users still re-checks access with the server.
@@ -129,16 +130,23 @@ export default function PlatformUsers() {
       {loading ? <p role="status">{t("Loading users…")}</p> : error ? (
         <><p role="alert">{error}</p><Button onClick={() => refresh()}>{t("Retry users")}</Button></>
       ) : users.length ? (
-        <table aria-label={t("All users (platform admin)")} className="platform-users w-full table-fixed text-left text-sm">
+        <table aria-label={t("All users (platform admin)")} className="platform-table w-full table-fixed text-left text-sm">
+          {/* Fixed column widths. Under 380 px Created stays in place as an invisible zero-width column, so the other cells keep their columns and an open details row (which spans all four) gives it no space. */}
+          <colgroup>
+            <col />
+            <col className="w-11 sm:w-20" />
+            <col className="w-20 max-[379px]:w-0 sm:w-24" />
+            <col className="w-22 sm:w-36" />
+          </colgroup>
           <thead className="text-xs text-slate-500">
             <tr className="border-b border-slate-200">
               <th scope="col" className="pb-2 font-medium">{t("Name")}</th>
-              <th scope="col" className="w-11 pb-2 text-center font-medium sm:w-20">
+              <th scope="col" className="pb-2 text-center font-medium">
                 <span className="sr-only sm:not-sr-only">{t("Online")}</span>
                 <span aria-hidden="true" className="sm:hidden">●</span>
               </th>
-              <th scope="col" className="w-20 pb-2 font-medium max-[379px]:hidden sm:w-24">{t("Created")}</th>
-              <th scope="col" className="w-22 pb-2 font-medium sm:w-36">{t("Last sign-in")}</th>
+              <th scope="col" className="pb-2 whitespace-nowrap font-medium overflow-hidden max-[379px]:invisible max-[379px]:p-0">{t("Created")}</th>
+              <th scope="col" className="pb-2 font-medium">{t("Last sign-in")}</th>
             </tr>
           </thead>
           <tbody>
@@ -150,20 +158,11 @@ export default function PlatformUsers() {
               const ago = signedIn ? timeAgo(locale, now - Date.parse(signedIn)) : null;
               return (
                 <Fragment key={user.id}>
-                  <tr className={`border-b border-slate-100 ${open ? "bg-slate-50 platform-user-open" : ""}`}>
+                  <tr className={summaryRowClass(open)}>
                     <td className="py-0.5 pr-2">
-                      <button
-                        type="button"
-                        aria-expanded={open}
-                        aria-controls={detailsId}
-                        onClick={() => setExpanded(open ? null : user.id)}
-                        className="flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-1 text-left font-semibold text-slate-900"
-                      >
-                        <span className={`shrink-0 text-slate-400 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`}>
-                          <Icon name="chevronRight" className="size-4" />
-                        </span>
-                        <span className="truncate">{name(user)}</span>
-                      </button>
+                      <DisclosureName open={open} controls={detailsId} onToggle={() => setExpanded(open ? null : user.id)}>
+                        {name(user)}
+                      </DisclosureName>
                     </td>
                     <td className="text-center">
                       <span
@@ -173,7 +172,7 @@ export default function PlatformUsers() {
                       />
                       <span className="sr-only">{t(online ? "Online" : "Offline")}</span>
                     </td>
-                    <td className="whitespace-nowrap pr-2 tabular-nums text-slate-600 max-[379px]:hidden">
+                    <td className="whitespace-nowrap pr-2 tabular-nums text-slate-600 overflow-hidden max-[379px]:invisible max-[379px]:p-0">
                       <time dateTime={user.created_at} title={formatDateTime(user.created_at)}>{shortDate(user.created_at)}</time>
                     </td>
                     <td className="truncate text-slate-600">
@@ -182,7 +181,7 @@ export default function PlatformUsers() {
                         : <span className="text-slate-400">{t("Never")}</span>}
                     </td>
                   </tr>
-                  <tr id={detailsId} hidden={!open} className="border-b border-slate-200 bg-slate-50 platform-user-open">
+                  <tr id={detailsId} hidden={!open} className={detailsRowClass}>
                     <td colSpan={4} className="px-2 pb-3">
                       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
                         <dt className="font-medium">{t("Email")}</dt>

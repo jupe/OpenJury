@@ -1,4 +1,4 @@
-import { createECDH, ECDH } from "node:crypto";
+import { createECDH, createHash, ECDH, timingSafeEqual } from "node:crypto";
 import { generateVAPIDKeys, sendNotification } from "web-push";
 import { createClient } from "@supabase/supabase-js";
 
@@ -17,6 +17,15 @@ export function json(body: object, status = 200) {
 export function bearer(request: Request) {
   const parts = (request.headers.get("authorization") || "").split(/\s+/);
   return parts.length === 2 && parts[0].toLowerCase() === "bearer" && parts[1] ? parts[1] : undefined;
+}
+
+export function dispatchAuthorized(request: Request): true | Response {
+  const secret = process.env.WEB_PUSH_DISPATCH_SECRET;
+  if (!secret || secret.length < 32 || /\s/.test(secret)) return json({ error: "Dispatcher is not configured" }, 503);
+  const token = bearer(request);
+  if (!token || !timingSafeEqual(createHash("sha256").update(token).digest(),
+    createHash("sha256").update(secret).digest())) return json({ error: "Authentication required" }, 401);
+  return true;
 }
 
 function base64url(value: unknown, length: number): value is string {
@@ -279,5 +288,47 @@ export async function drainCompetitionPush(
     if (ack.error || ack.data !== true || outcome === "retry") return false;
   }
   const complete = await service.rpc("competition_push_sent", { p_competition_id: competitionId });
+  return !complete.error && complete.data === true;
+}
+
+/** App-wide announcements use the same leased delivery and revision checks. */
+export async function drainAnnouncementPush(
+  service: ReturnType<typeof pushClient>,
+  vapidDetails: NonNullable<ReturnType<typeof vapidConfiguration>>,
+  budget: { deadline: number; remaining: number },
+) {
+  while (budget.remaining > 0 && budget.deadline - Date.now() > 6_000) {
+    budget.remaining--;
+    const claim = await service.rpc("claim_announcement_push");
+    if (claim.error) return false;
+    const row = claim.data?.[0] as {
+      id: string; claim_token: string; announcement_id: string; title: string; locale: string; subscription: PushSubscription;
+    } | undefined;
+    if (!row) break;
+    let outcome = "expired";
+    if (validSubscription(row.subscription)) {
+      const active = await service.rpc("announcement_push_claim_active", { p_id: row.id, p_claim_token: row.claim_token });
+      if (active.error) return false;
+      outcome = active.data === true ? "retry" : "skipped";
+      if (active.data === true) {
+        try {
+          await pushSender.sendNotification(row.subscription, JSON.stringify({
+            title: "OpenJury",
+            body: `${row.locale === "fi" ? "Uutta" : "What's new"}: ${row.title}`,
+            url: "/whats-new", tag: `openjury-announcement-${row.announcement_id}`,
+          }), { vapidDetails, TTL: 86_400, urgency: "normal", timeout: Math.min(5_000, budget.deadline - Date.now() - 1_000) });
+          outcome = "sent";
+        } catch (error) {
+          const status = (error as { statusCode?: number }).statusCode;
+          if (status === 404 || status === 410) outcome = "expired";
+        }
+      }
+    }
+    const ack = await service.rpc("finish_announcement_push", {
+      p_id: row.id, p_claim_token: row.claim_token, p_outcome: outcome,
+    });
+    if (ack.error || ack.data !== true || outcome === "retry") return false;
+  }
+  const complete = await service.rpc("all_announcement_push_sent");
   return !complete.error && complete.data === true;
 }

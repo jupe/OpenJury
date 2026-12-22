@@ -7,7 +7,7 @@
 ```text
 PR                    → select jobs from the changed paths, then in parallel:
                         lint + typecheck | unit tests | deployment checks |
-                        Docker build + browser E2E — each only if needed
+                        Docker build, then parallel browser E2E jobs — each only if needed
                        → optional clean dev preview in the same CI run
 merge queue           → every job
 PR closed or merged   → delete its dev preview, including volumes
@@ -25,7 +25,9 @@ Docker image, not the Next.js development server. The stable required check is
 reports after seven. Actions are commit-pinned and Dependabot proposes updates.
 Browserless unit tests (`tests/unit/`) run in their own job without building the
 app. Browser tests run against the production image: the full suite in Chromium,
-and `@smoke` and `@mobile` tests on Android and iPhone, with four CI workers.
+`@smoke` and `@mobile` tests on iPhone, and `@smoke` and `@android` tests on
+Android, in parallel jobs with four Playwright workers each (see
+[Parallel browser tests](#parallel-browser-tests)).
 Production builds use Webpack because Turbopack currently breaks PGlite's WASM
 initializer in the demo. On PRs, artifact uploads are best-effort when the
 repository reaches GitHub's storage quota; this skips the optional preview if
@@ -56,7 +58,8 @@ everything, and so does any path that no rule recognizes.
 | Other `lib/`, `next.config.ts`, `tsconfig.json`, `Dockerfile`, `.dockerignore` | ✓ | ✓ | – | Chromium |
 | `supabase/migrations/`, `lib/demo/` | ✓ | ✓ | – | smoke |
 | Browser specs `tests/*.spec.ts` | ✓ | – | – | smoke + changed specs |
-| `playwright.config.ts`, other browser-test files | ✓ | – | – | all projects |
+| `playwright.config.ts` | ✓ | ✓ | – | all projects |
+| Other browser-test files | ✓ | – | – | all projects |
 | `tests/unit/`, `playwright.unit.config.ts`, other `.github/` | ✓ | ✓ | – | – |
 | `supabase/tests/` | – | ✓ | – | – |
 | `deploy/` | – | ✓ | ✓ | – |
@@ -69,13 +72,97 @@ changes. *Chromium* is the whole suite in Chromium. *All projects* adds Android
 and iPhone, so only UI and layout changes (and main) pay for mobile emulation.
 Spec paths reach Playwright only after matching a strict pattern.
 
-The required `checks` job needs every job. It passes only when the selection
+The required `checks` job needs every job except the PR preview image and
+deployment. It passes only when the selection
 succeeded, every selected job succeeded, and every unselected job was skipped.
 A failed, cancelled or missing selection, or a job that ran unselected, fails it.
 Workflows are never filtered with `paths`, so the check is never left pending,
 and no job uses `continue-on-error` to pass.
 
 To preview a branch's selection locally: `node .github/scripts/ci-select.mjs origin/main`.
+
+### Parallel browser tests
+
+The image build and the browser tests are separate jobs:
+
+1. **Build the production image** prepares only the dependencies image, builds
+   the image once and saves it to the Actions cache under a key for this run
+   and attempt. It uses the cache rather than artifact storage, so a full
+   artifact quota cannot block tests or main. `actions/cache/save` only warns
+   when its upload fails, so the job then looks the key up again and fails
+   unless that exact entry exists: "Re-run failed jobs" then retries this job
+   too, instead of every consumer missing the key.
+2. **Browser tests (…)** is a matrix with one job per shard, chosen by
+   `browserShards()` in `ci-select.mjs`. Each job pulls the tools image,
+   restores and loads the image, checks that its image ID matches the build,
+   starts it, waits for its health check and runs its share of the tests.
+   Each job uploads its own Playwright report,
+   `playwright-report-<run-id>-<shard>`, and prints the container logs.
+   `fail-fast` is off, so one failure doesn't cancel the other shards, and a
+   re-run repeats only the failed shards.
+3. **Publish the PR preview image** (pull requests only) runs alongside the
+   browser tests. It loads the same cached image and, on same-repository PRs,
+   pushes it to the preview package and uploads its digest reference. When
+   that push fails, or on fork PRs, it uploads the image archive instead. Every
+   step that touches the registry or artifact storage is best-effort, and the
+   job is not part of `checks`, so preview publication never delays, skips or
+   fails the tests. The `PR preview` deployment needs both this job and `checks`
+   to succeed (with an explicit `!cancelled()`, because `checks` needs the
+   skipped `publish` job), so it deploys only once every browser test passed.
+4. **Publish tested main image** (main pushes only) needs the image and every
+   test job. It loads the same cached image, checks its ID and revision label,
+   and pushes `ci-<run-id>` for Release.
+
+**Re-running after the cached image is gone.** Cache entries can be evicted
+(after seven days unused, or earlier when the repository's cache is full), so a
+"Re-run failed jobs" may find no image for the run. Pull request and merge
+queue test jobs then rebuild the image from the same commit and test that,
+with a warning; they publish nothing, so testing a rebuild is safe. A run that
+publishes the image fails closed instead, with an error telling you to use
+**Re-run all jobs**, because a rebuild is not byte-identical:
+
+- On main pushes, the test jobs and `publish` stop: main publishes only the
+  exact image its tests ran against.
+- On pull requests that can deploy a preview (same repository and
+  `PREVIEW_CD_ENABLED` is `true`, the `PR preview` job's own conditions), the
+  test jobs stop too. Otherwise a retried shard would pass on a rebuild while
+  `preview-image` had already published the original image, and the preview
+  would deploy an image that shard never tested.
+- `Publish the PR preview image` stops when its own restore misses. It never
+  rebuilds, for the same reason: no test job would have tested that image.
+  The job is not part of `checks`, so this only skips the preview.
+
+"Re-run all jobs" builds, caches, tests and publishes a new image under the new
+attempt's key; on pull requests it also republishes the preview image, so the
+preview and the tests use the same image again. Fork PRs, PRs while previews
+are disabled, and the merge queue keep the cheaper rebuild-and-retry.
+
+| Selection | Parallel browser test jobs |
+| --- | --- |
+| all | `chromium 1/2`, `chromium 2/2`, `mobile 1/2`, `mobile 2/2` (Android and iPhone) |
+| chromium | `chromium 1/2`, `chromium 2/2` |
+| smoke | `smoke`, or `smoke 1/2` and `smoke 2/2` when the PR changes browser specs |
+
+Chromium runs about twice as many tests as the two phones together, and
+iPhone's WebKit takes about twice as long per test, so both halves are about
+equally long. Splitting is done with Playwright's `--shard`, which divides the
+tests evenly by count. Only one job builds the image (about 35 s), and every
+test job tests exactly that image. The cost is a cache save and restore of
+about 15 s.
+
+`checks` treats the matrix as one job (`needs.test.result`), which is
+`success` only when every shard passed. It requires the image and test jobs
+exactly when browser tests are selected, and `publish` exactly on main pushes.
+
+The Android project runs Chromium, like the desktop project. So it runs only the
+deployment smoke tests (`@smoke`) and a few Android-specific checks tagged
+`@android`: notification opt-in, denial and the unanswered-permission case,
+the missing-push-API hint, phone sign-in controls, the in-app code sign-in,
+photo upload from the camera or gallery, the four-tab phone navigation, and
+voting from the competition page. These are Android checks that are not
+`@smoke`, because deployment smoke tests run `--grep @smoke` against staging
+and production, and they must stay safe to run there. iPhone (WebKit) still
+runs every `@mobile` test.
 
 ### Time budgets
 
@@ -99,10 +186,12 @@ To preview a branch's selection locally: `node .github/scripts/ci-select.mjs ori
     10–60 ms locally; `participant_voting`, `competition_setup`,
     `admin_review_and_publication` and `transactional_lifecycle` are the
     slowest.
-- **Browser tests:** a soft budget of 240 s for all projects and 150 s otherwise.
-  Going over it adds a warning to the run, not a failure.
-- **Jobs:** selection and `checks` 5 minutes; lint/type check, unit and
-  deployment 10 minutes; image build and browser tests 30 minutes.
+- **Browser tests:** a soft budget per parallel job of 90 s for each Chromium
+  or mobile shard and 150 s for the smoke job. Going over it adds a warning to
+  the run, not a failure.
+- **Jobs:** selection and `checks` 5 minutes; lint/type check, unit,
+  deployment, preview image and main image publication 10 minutes; image build
+  15 minutes; each browser test job 20 minutes.
 
 ### How unit tests stay fast
 
@@ -163,6 +252,21 @@ the cache key):
 - Pull requests whose changes are limited to `lib/` or migrations also skip the
   Android and iPhone projects.
 
+**Parallel browser tests** (PR #167, a full run with every project):
+
+- Before, one `Build and test` job took 6 min 43 s:
+  - CI images: 66 s;
+  - image build: 34 s;
+  - 392 browser tests: 285 s.
+- After, image build and browser tests took 4 min 26 s from start to finish:
+  - `Build the production image` took 131 s: CI images 73 s, build 35 s,
+    cache save 4 s and the preview image push 9 s.
+  - The four test jobs ran in parallel and took 101–133 s each: tools image
+    about 40 s, image restore and load about 10 s, then tests of 43–71 s
+    (chromium 67 s and 43 s; mobile 56 s and 71 s, 305 tests in all).
+  - The whole run, to a green `checks`, took 4 min 47 s.
+- Main pushes add the publish job after the tests.
+
 ## Prebuilt CI environment
 
 `Prebuild CI images` publishes two targets from `Dockerfile.ci` to
@@ -178,7 +282,9 @@ publishes the cache; PR jobs never publish CI images. The key covers `.nvmrc`,
 the lockfile, the installation-relevant `package.json` fields (dependencies,
 overrides, engines, package manager and install hooks, but not other scripts), the
 Ansible requirements, the image recipe and its dedicated
-Docker ignore file, and the preparation action. No application source or secrets
+Docker ignore file, and the preparation action. The action's `tools` and
+`dependencies` inputs choose which of the two images a job prepares; inputs
+are not part of the key. No application source or secrets
 are baked into these images.
 
 CI signs in to GHCR with its job token before pulling, into a job-local Docker
@@ -206,8 +312,12 @@ or release promotion of the tested image.
 
 ## Image promotion and previews
 
-Main CI publishes `ghcr.io/jupe/openjury:ci-<run-id>` after tests pass. The run
-tag remains usable when a partial CI retry reuses the successful build job.
+Main CI publishes `ghcr.io/jupe/openjury:ci-<run-id>` from the `publish` job,
+which runs only after every browser test job passed, and pushes the very image
+they tested (its image ID is checked). The run tag remains usable when a
+partial CI retry reuses the successful image and test jobs. If the cached image
+was evicted before such a retry, `publish` fails and asks for "Re-run all jobs"
+rather than publish an image the tests did not run against.
 Release accepts only a successful same-repository `main` push run, pulls that
 run's image, verifies its revision label, and tags its digest as
 `ghcr.io/jupe/openjury:sha-<commit>` without rebuilding. Deployments use

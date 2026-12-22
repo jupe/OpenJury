@@ -1,5 +1,5 @@
 // In-app pages a notification may open; anything else opens the home page.
-const NOTIFICATION_PATH = /^\/(?:competition\/[0-9a-f-]{36}|group\/[0-9a-f-]{36}|competitions|dashboard)$/i;
+const NOTIFICATION_PATH = /^\/(?:competition\/[0-9a-f-]{36}|group\/[0-9a-f-]{36}|competitions|dashboard|whats-new)$/i;
 
 self.addEventListener("push", (event) => {
   let payload = {};

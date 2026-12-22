@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import IconButton, { Icon } from "@/components/IconButton";
-import { useLocale, type Locale } from "@/lib/i18n";
+import LanguageSelect from "@/components/LanguageSelect";
+import { useLocale } from "@/lib/i18n";
 import { useTheme, type Theme } from "@/lib/theme";
 
 /** Header account control: who is signed in, a link to their profile, language, and sign-out. */
@@ -13,7 +14,7 @@ export default function AccountMenu({ displayName, email, signingOut, onSignOut 
   signingOut: boolean;
   onSignOut: () => void;
 }) {
-  const { locale, setLocale, t } = useLocale();
+  const { t } = useLocale();
   const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -48,13 +49,13 @@ export default function AccountMenu({ displayName, email, signingOut, onSignOut 
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className="flex min-h-12 cursor-pointer items-center gap-2 rounded-full py-1 pr-3 pl-1 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2"
+        className="flex min-h-12 cursor-pointer items-center gap-2 rounded-full py-1 pr-3 pl-1 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 max-[479px]:pr-1"
       >
         <span aria-hidden className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-100 font-semibold text-indigo-700">
           {initial}
         </span>
         <span aria-hidden className="hidden text-sm font-semibold lg:inline">{t("Account")}</span>
-        <svg aria-hidden viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${open ? "rotate-180" : ""}`}>
+        <svg aria-hidden viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`h-4 w-4 shrink-0 text-slate-500 transition-transform max-[479px]:hidden ${open ? "rotate-180" : ""}`}>
           <path d="m5 8 5 5 5-5" />
         </svg>
       </button>
@@ -84,15 +85,7 @@ export default function AccountMenu({ displayName, email, signingOut, onSignOut 
             <label className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold text-slate-800">
               <Icon name="globe" className="size-5 text-slate-500" />
               <span className="flex-1">{t("Language")}</span>
-              <select
-                aria-label={t("Language")}
-                value={locale}
-                onChange={(event) => setLocale(event.target.value as Locale)}
-                className="min-h-11 w-auto cursor-pointer rounded-lg border-slate-200 py-1 pr-7 pl-2 font-normal"
-              >
-                <option value="en">{t("English")}</option>
-                <option value="fi">{t("Finnish")}</option>
-              </select>
+              <LanguageSelect />
             </label>
             <label className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold text-slate-800">
               <span className="flex-1">{t("Theme")}</span>
