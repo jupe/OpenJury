@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useSyncExternalStore } from "react";
+import Breadcrumbs from "@/components/Breadcrumbs";
+import { ButtonLink } from "@/components/Button";
 import { Icon } from "@/components/IconButton";
 import LanguageSelect from "@/components/LanguageSelect";
 import { useLocale } from "@/lib/i18n";
@@ -70,6 +72,7 @@ export default function WhatsNew() {
 
   return (
     <section className="space-y-5">
+      <Breadcrumbs items={[{ label: t("Home"), href: "/" }, { label: t("What's new") }]} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-3xl font-bold">{t("What's new")}</h1>
         <label className="flex items-center gap-2 text-sm font-semibold">
@@ -88,6 +91,7 @@ export default function WhatsNew() {
         </article>
       ))}
       {updateNotes.length === 0 && <p>{t("No updates yet.")}</p>}
+      <ButtonLink href="/">{t("Back to home")}</ButtonLink>
     </section>
   );
 }

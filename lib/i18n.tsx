@@ -332,6 +332,7 @@ const finnish: Record<string, string> = {
   "View project on GitHub": "Tutustu projektiin GitHubissa",
   "Mobile navigation": "Mobiilinavigaatio",
   "Home": "Etusivu",
+  "Back to home": "Takaisin etusivulle",
   "Welcome back, {name}": "Tervetuloa takaisin, {name}",
   "Welcome back": "Tervetuloa takaisin",
   "Your activity": "Toimintasi",

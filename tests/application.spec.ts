@@ -30,7 +30,10 @@ test("What's new marks updates read on this device and preserves the public page
   await expect(page.locator("article").first()).toBeVisible();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("openjury:whats-new-seen") || "[]")))
     .toContain("future-update-from-another-tab");
-  await page.goto("/");
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("link", { name: "Back to home" }).click();
+  await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("link", { name: "What's new", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
@@ -128,6 +131,12 @@ test("About dialog is accessible and localized @mobile", async ({ page }) => {
   await expect(trigger).toBeFocused();
   await trigger.click();
   await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toBeHidden();
+  await trigger.click();
+  // Tapping inside keeps the dialog open; tapping beside it closes it.
+  await dialog.getByRole("heading").click();
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(5, 5);
   await expect(dialog).toBeHidden();
   await page.evaluate(() => localStorage.setItem("openjury:locale", "fi"));
   await page.goto("/dashboard");
