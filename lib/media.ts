@@ -57,10 +57,13 @@ export function acceptedImage(file: File) {
   return MEDIA_TYPES.has(mediaType(file)) && file.size >= 1 && file.size <= MAX_MEDIA_SIZE;
 }
 
+const ABANDONED_AFTER = 60 * 60 * 1000;
+
 /**
  * Uploads a vote-only draft's picture. The folder takes only a few unused
  * pictures, so when that fails, ones left by earlier failures are removed and
- * the upload is tried once more. Storage policies protect the one in use.
+ * the upload is tried once more. A recent one may be another admin's, about to
+ * be put to use, so only older ones go. Storage policies protect the one in use.
  */
 export async function uploadVoteImage(client: SupabaseClient, competitionId: string, file: File, inUse: string | null) {
   const folder = `${competitionId}/vote-image`;
@@ -68,7 +71,10 @@ export async function uploadVoteImage(client: SupabaseClient, competitionId: str
     return await uploadImage(client, folder, file);
   } catch (failure) {
     const { data } = await client.storage.from(MEDIA_BUCKET).list(folder);
-    const unused = (data ?? []).map((object) => `${folder}/${object.name}`).filter((key) => key !== inUse);
+    const unused = (data ?? [])
+      .filter((object) => Date.parse(object.created_at ?? "") < Date.now() - ABANDONED_AFTER)
+      .map((object) => `${folder}/${object.name}`)
+      .filter((key) => key !== inUse);
     if (!unused.length) throw failure;
     const { error } = await client.storage.from(MEDIA_BUCKET).remove(unused);
     if (error) throw failure;

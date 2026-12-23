@@ -306,3 +306,8 @@ test("a member's vote on a draft fails as on an unknown competition", async ({ d
   await db.as(kai);
   await expect(favourites(db, 1, 2, 3)).rejects.toThrow("Competition not found or access denied");
 });
+
+test("an option cannot be disqualified", async ({ db }) => {
+  await seed(db);
+  await expect(db.query("update public.entries set is_disqualified = true")).rejects.toThrow("entries_options_not_disqualified");
+});

@@ -17,6 +17,9 @@ alter table public.competitions
     check (submission_type <> 'vote_only' or status <> 'submission');
 
 alter table public.entries alter column creator_id drop not null;
+-- An option is the admin's own: it is ranked as voted, never disqualified.
+alter table public.entries add constraint entries_options_not_disqualified
+  check (creator_id is not null or not is_disqualified);
 
 -- An option nobody picked is still published, last.
 alter table public.published_competition_results
