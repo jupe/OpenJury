@@ -178,6 +178,11 @@ or progress. `joinable_competitions()` and the queueing trigger are callable by 
 client role, and the queue itself is readable only through the service-role
 claim RPC. Notification links are limited by the service worker to in-app paths
 (`/competition/<uuid>`, `/group/<uuid>`, `/competitions`, `/dashboard`).
+
+Reminders (migration 55) show the admin only how many people they reach by push,
+by email, or not at all, never who or at which address. The email address is read
+when the service-role claim runs, and is not logged.
+
 A trusted scheduled service must invoke
 `process_scheduled_competition_publications()` periodically using the service-role
 credential; never expose that credential to the browser.

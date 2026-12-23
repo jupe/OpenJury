@@ -4836,6 +4836,41 @@ test("attendee authorization errors do not expose private admin data", async ({ 
   await expect(page.getByRole("heading", { name: "Competition attendees" })).toHaveCount(0);
 });
 
+test("admins remind members who have not voted, once a day @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.addInitScript(() => localStorage.setItem("openjury:locale", "fi"));
+  let sent = false;
+  let body: unknown;
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({
+    json: [{ id: secondId, group_id: groupId, name: "Autumn bake-off", status: "voting" }],
+  }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_submissions`, (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/competitions/*/remind", (route) => {
+    if (route.request().method() === "POST") {
+      sent = true;
+      body = route.request().postDataJSON();
+      return route.fulfill({ json: { queued: true, notificationsSent: false } });
+    }
+    return route.fulfill({ json: { phase: "voting", push_count: 5, email_count: 3, unreachable_count: 1,
+      next_allowed_at: sent ? new Date(Date.now() + 86_400_000).toISOString() : null, pending: sent } });
+  });
+  let question = "";
+  page.on("dialog", (dialog) => { question = dialog.message(); void dialog.accept(); });
+  await page.goto(`/competition/${secondId}/admin`);
+  const reminder = page.getByRole("region", { name: "Muistutus" });
+  await expect(reminder.getByText("Push: 5 · Sähköposti: 3 · Ei tavoitettavissa: 1")).toBeVisible();
+  const button = reminder.getByRole("button", { name: "Lähetä muistutus" });
+  await button.click();
+  await expect(reminder.getByRole("status")).toContainText("Muistutus on jonossa.");
+  await expect(reminder.getByText(/Yksi muistutus vuorokaudessa/)).toBeVisible();
+  await expect(button).toBeDisabled();
+  await expect(reminder.getByRole("button", { name: "Lähetä odottavat muistutukset" })).toBeEnabled();
+  expect(question).toContain("sähköposti: 3");
+  expect(body).toEqual({ phase: "voting" });
+  await expectPhoneLayout(page);
+  await page.screenshot({ path: "/tmp/openjury-competition-reminder.png", fullPage: true });
+});
+
 test("group lobby shows competition status and offers admins a manage button", async ({ page }) => {
   const competitionId = "33333333-3333-4333-8333-333333333333";
   await configure(page, true);
