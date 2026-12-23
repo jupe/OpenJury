@@ -128,7 +128,11 @@ function SetupLabel({ label, htmlFor, help, children, action }: {
   );
 }
 
-export function CompetitionManager({ groupId }: { groupId: string }) {
+export function CompetitionManager({ groupId, visible = true }: {
+  groupId: string;
+  /** False while another tab covers the list: an edit still loading then must not open its dialog. */
+  visible?: boolean;
+}) {
   const { t } = useLocale();
   const { client, session } = useAuth();
   const [competitions, setCompetitions] = useState<Competition[]>([]);
@@ -157,6 +161,11 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
   const removeDialog = useRef<HTMLDialogElement>(null);
   const templateRequest = useRef(0);
   const autoEditCompetition = useRef<string | null>(null);
+  const editRequest = useRef(0);
+  // A modal opened inside a hidden tab would be invisible and still block the page.
+  useEffect(() => {
+    if (!visible) editRequest.current += 1;
+  }, [visible]);
   const refresh = useCallback(() => {
     setLoading(true);
     setError(null);
@@ -302,6 +311,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
   }
 
   const editCompetition = useCallback(async (competition: Competition) => {
+    const request = ++editRequest.current;
     setLoadingEdit(true);
     setEditError(null);
     setSaveError(null);
@@ -310,6 +320,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
         .select("name,max_score")
         .eq("competition_id", competition.id)
         .order("name");
+      if (request !== editRequest.current) return;
       if (queryError) {
         setEditError({ message: "Unable to load scoring categories: {error}", error: queryError.message });
         return;
@@ -335,7 +346,7 @@ export function CompetitionManager({ groupId }: { groupId: string }) {
       setEditing(true);
       formDialog.current?.showModal();
     } catch {
-      setEditError({ message: "Unable to load scoring categories. Please try again." });
+      if (request === editRequest.current) setEditError({ message: "Unable to load scoring categories. Please try again." });
     } finally {
       setLoadingEdit(false);
     }

@@ -539,7 +539,7 @@ export function GroupDetails({ id }: { id: string }) {
       {/* Members see only this, without tabs. One element for both, so member view switches without reloading. */}
       <TabPanel idPrefix="group-admin" id="competitions" selected={!isAdmin || tab === "competitions"} standalone={!isAdmin}>
         <GroupPodium groupId={id} />
-        <CompetitionManager groupId={id} />
+        <CompetitionManager groupId={id} visible={!isAdmin || tab === "competitions"} />
       </TabPanel>
       {isAdmin && <TabPanel idPrefix="group-admin" id="members" selected={tab === "members"}>
         <GroupMembers groupId={id} groupName={group.name} onJoinRequests={setJoinRequests} />

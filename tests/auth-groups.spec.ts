@@ -1652,6 +1652,32 @@ test("the group admin page opens on Competitions and keeps the chosen tab @mobil
   await expectPhoneLayout(page);
 });
 
+test("leaving Competitions cancels a draft edit that is still loading", async ({ page }) => {
+  await configure(page, true);
+  await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [{
+    id: secondId, name: "Winter draft", event_type: "live", submission_type: "photo", status: "draft",
+    submission_deadline: null, voting_deadline: null, results_publish_at: null, competition_participants: [],
+  }] }));
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(`${supabaseURL}/rest/v1/categories**`, async (route) => {
+    await held;
+    await route.fulfill({ json: [{ name: "Taste", max_score: 5 }] });
+  });
+  const requested = page.waitForRequest(/\/rest\/v1\/categories/);
+  await page.goto(`/group/${groupId}?editCompetition=${secondId}#competitions`);
+  await requested;
+  await openAdminTab(page, "Settings");
+  release();
+  await openAdminTab(page, "Competitions");
+  // Enabled again: the held answer has arrived, and it opened nothing.
+  const edit = page.getByRole("button", { name: "Edit draft" });
+  await expect(edit).toBeEnabled();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await edit.click();
+  await expect(page.getByRole("dialog", { name: "Edit draft competition" })).toBeVisible();
+});
+
 test("ordinary group members cannot manage group settings", async ({ page }) => {
   await configure(page, true);
   await page.route(`${supabaseURL}/rest/v1/group_members**`, (route) => route.fulfill({
