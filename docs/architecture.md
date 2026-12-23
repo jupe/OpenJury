@@ -56,7 +56,8 @@ groups, submissions, or votes are queried or saved.
 part of the tested app image, not a list of commits or GitHub releases. Entries
 have stable IDs, dates, English and Finnish titles/bodies, and an explicit
 `notify` flag. Most entries should be read in the app without a push.
-The header links to the page and shows a dot for unread entries. Opening the
+The account menu links to the page, and a dot on the menu button and the link
+shows unread entries. Signed-out visitors get the link in the header. Opening the
 page marks its entries read on this browser/device; read state is not synced
 between accounts or devices and works in memory if browser storage is blocked.
 The page is public and also available in the demo. Content must therefore never
@@ -115,12 +116,18 @@ The app has three main sections, defined once in `lib/navigation.ts`:
 
 Phones show the sections as a bottom tab bar, plus a fourth **Profile** tab.
 Wider screens show them as links in the header and reach Profile through the
-account menu. The header's information icon opens an About dialog with a link
-to the project on GitHub, whether or not a user is signed in. A page highlights
+account menu. The account menu also holds What's new and an About dialog with a
+link to the project on GitHub; signed-out visitors get both in the header, where
+the account menu would be. A page highlights
 the section its path belongs to, so a
 competition opened from a group page still highlights Competitions; its
 breadcrumb (Groups › group › competition) leads back to the group. New
 competitions are created from their group's page.
+
+Group admins see the group page as three tabs: **Competitions** (first, and the
+default), **Members**, and **Settings**. `?tab=members` and `?tab=settings` open
+the others. A badge on Members counts join requests waiting for an answer.
+Members see the competitions without tabs.
 
 ## Roles
 
@@ -154,7 +161,7 @@ the database. When Supabase is not configured, `/dashboard`, `/group/demo`,
 views with fictional data. Demo interactions are disabled and never reach
 Supabase.
 
-Group admins can expand **Invite people** on the group page to create invite
+Group admins can expand **Invite people** in the group page's Members tab to create invite
 links and show a QR code for each link. Scanning opens the same `/invite/[token]`
 sign-in and joining flow as the copied link. QR codes are generated locally in
 the browser; invite tokens are not sent to an external QR service. Revoking a

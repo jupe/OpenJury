@@ -5,11 +5,24 @@
     "notify": false,
     "en": {
       "title": "Follow your group from your phone",
-      "body": "Group admins now get a notification when someone joins or asks to join, a new entry arrives, someone finishes voting, or voting ends. It shows only totals, such as how many votes are still missing. It works on devices where you have allowed notifications in Profile, and you can turn it off for each group in Group settings."
+      "body": "Group admins now get a notification when someone joins or asks to join, a new entry arrives, someone finishes voting, or voting ends. It shows only totals, such as how many votes are still missing. It works on devices where you have allowed notifications in Profile, and you can turn it off for each group in the group's Settings tab."
     },
     "fi": {
       "title": "Seuraa ryhmäsi tapahtumia puhelimesta",
-      "body": "Ryhmän ylläpitäjä saa nyt ilmoituksen, kun joku liittyy ryhmään tai pyytää päästä siihen, uusi ehdotus saapuu, joku saa äänestyksensä valmiiksi tai äänestys päättyy. Ilmoitus kertoo vain yhteenvedon, esimerkiksi kuinka moni ääni vielä puuttuu. Se toimii laitteilla, joilla olet sallinut ilmoitukset profiilissasi, ja sen voi kytkeä pois ryhmäkohtaisesti ryhmän asetuksista."
+      "body": "Ryhmän ylläpitäjä saa nyt ilmoituksen, kun joku liittyy ryhmään tai pyytää päästä siihen, uusi ehdotus saapuu, joku saa äänestyksensä valmiiksi tai äänestys päättyy. Ilmoitus kertoo vain yhteenvedon, esimerkiksi kuinka moni ääni vielä puuttuu. Se toimii laitteilla, joilla olet sallinut ilmoitukset profiilissasi, ja sen voi kytkeä pois ryhmäkohtaisesti ryhmän Asetukset-välilehdellä."
+    }
+  },
+  {
+    "id": "2026-12-23-group-admin-tabs",
+    "date": "2026-12-23",
+    "notify": false,
+    "en": {
+      "title": "Group management in tabs",
+      "body": "If you're a group admin, your group's page now has three tabs: Competitions, Members and Settings. Competitions open first, and a number on the Members tab shows how many people are waiting for you to approve them."
+    },
+    "fi": {
+      "title": "Ryhmän hallinta välilehdillä",
+      "body": "Jos olet ryhmän ylläpitäjä, ryhmäsi sivulla on nyt kolme välilehteä: Kilpailut, Jäsenet ja Asetukset. Kilpailut näkyvät ensimmäisenä, ja Jäsenet-välilehden numero kertoo, kuinka moni odottaa hyväksyntääsi."
     }
   },
   {

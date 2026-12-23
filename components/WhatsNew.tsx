@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useSyncExternalStore } from "react";
+import Breadcrumbs from "@/components/Breadcrumbs";
+import { ButtonLink } from "@/components/Button";
 import { Icon } from "@/components/IconButton";
 import LanguageSelect from "@/components/LanguageSelect";
 import { useLocale } from "@/lib/i18n";
@@ -35,9 +37,15 @@ function subscribe(listener: () => void) {
   };
 }
 
+/** Whether this device has updates its user has not opened yet. */
+export function useUnreadUpdates() {
+  return useSyncExternalStore(subscribe, () => hasUnreadUpdates(readSeen()), () => false);
+}
+
+/** The visitors' header link; signed-in users find the page in the account menu. */
 export function WhatsNewLink() {
   const { t } = useLocale();
-  const unread = useSyncExternalStore(subscribe, () => hasUnreadUpdates(readSeen()), () => false);
+  const unread = useUnreadUpdates();
   return (
     <Link href="/whats-new" aria-label={t(unread ? "What's new — unread updates" : "What's new")}
       title={t("What's new")}
@@ -64,6 +72,7 @@ export default function WhatsNew() {
 
   return (
     <section className="space-y-5">
+      <Breadcrumbs items={[{ label: t("Home"), href: "/" }, { label: t("What's new") }]} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-3xl font-bold">{t("What's new")}</h1>
         <label className="flex items-center gap-2 text-sm font-semibold">
@@ -82,6 +91,7 @@ export default function WhatsNew() {
         </article>
       ))}
       {updateNotes.length === 0 && <p>{t("No updates yet.")}</p>}
+      <ButtonLink href="/">{t("Back to home")}</ButtonLink>
     </section>
   );
 }
