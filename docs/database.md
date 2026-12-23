@@ -458,6 +458,19 @@ finished_at is null`, the sort key of `claim_announcement_push`: a broadcast
 gives every recipient the same `next_attempt_at`, and each claim now reads the
 first due row in order instead of sorting the ties. Only indexes change.
 
+Migration `54_running_competition_schedule.sql` keeps deadlines editable once a
+competition is running. `transition_competition` clears expired submission and
+voting deadlines when an admin reopens submissions, in the same transaction, so
+`process_remote_competition_deadlines` no longer moves the competition straight
+back to voting. The new admin-only, row-locked `set_competition_deadlines` RPC
+changes the deadlines while submissions are open, during voting and in review;
+the submission deadline only while submissions are open. A changed deadline
+must lie in the future (an unchanged one may have passed), voting must close
+after submissions, and while results are scheduled for publication voting must
+close before that time. The caller passes the deadlines its form opened with;
+if another admin has changed them since, the save is refused. Moving the voting deadline in review lets an admin
+reopen voting after its original deadline.
+
 Migration `55_competition_reminders.sql` adds [admin reminders](deployment.md#competition-reminders).
 A reminder is a `competition_push_events` row with `kind = 'reminder'`, so its
 pushes use the competition push outbox; emails wait in

@@ -89,13 +89,13 @@ export const previousTransition: Record<string, { target: string; action: string
     target: "submission",
     action: "Reopen submissions",
     error: "Unable to reopen submissions: {error}",
-    confirm: "Reopen submissions? This is only available before any votes have been cast.",
+    confirm: "Reopen submissions? This is only available before any votes have been cast. Deadlines that have passed are cleared, so set new ones in Settings.",
   },
   review_pending: {
     target: "voting",
     action: "Reopen voting",
     error: "Unable to reopen voting: {error}",
-    confirm: "Reopen voting? Existing ballots will be retained, scheduled publication will be cancelled, and the voting deadline must still be in the future.",
+    confirm: "Reopen voting? Existing ballots will be retained, scheduled publication will be cancelled, and the voting deadline must still be in the future. You can move it in Settings.",
   },
   results_published: {
     target: "review_pending",
