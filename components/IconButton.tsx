@@ -50,6 +50,10 @@ const paths = {
   lock: "M5.5 11h13v10h-13ZM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11",
   // A ticked ballot: voting is under way.
   ballot: "M4 4h16v16H4ZM8 12.5l2.5 2.5L16 9.5",
+  // A slip going into a ballot box: one person's vote, done or not (the ticked ballot would read as done).
+  vote: "M3 13h18v8H3ZM7 13V3h10v10M10 7h4",
+  // A dash: nothing there.
+  none: "M6 12h12",
   // An "i" in a circle: instructions and other details.
   info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v5.5M12 7.5h.01",
   // A clock: time left before a deadline.
