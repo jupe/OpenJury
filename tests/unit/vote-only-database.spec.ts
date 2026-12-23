@@ -292,3 +292,17 @@ test("deleting the uploader's account keeps the competition's picture", async ({
   await db.as(lead);
   expect((await db.query("select * from public.get_account_deletion_media($1)", [lead])).rows).toEqual([{ name: spare }]);
 });
+
+test("a picture whose uploader is deleting their account cannot be put to use", async ({ db }) => {
+  await seed(db, "draft");
+  await db.exec(`insert into storage.objects(bucket_id,name,owner_id) values ('competition-submissions','${spare}','${second}');
+    insert into public.account_deletion_requests values ('${second}')`);
+  await db.as(lead);
+  await expect(db.query("select public.set_competition_vote_image($1,$2)", [contest, spare])).rejects.toThrow("not been uploaded");
+});
+
+test("a member's vote on a draft fails as on an unknown competition", async ({ db }) => {
+  await seed(db, "draft");
+  await db.as(kai);
+  await expect(favourites(db, 1, 2, 3)).rejects.toThrow("Competition not found or access denied");
+});

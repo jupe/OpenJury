@@ -25,12 +25,13 @@ const samePicks = (a: Picks, b: Picks) => a.length === b.length && a.every((pick
 export function FavouriteBallot({ competitionId, options, onSaved }: {
   competitionId: string;
   options: VoteOption[];
-  onSaved: () => void;
+  /** Gets the saved favourites, best first, and returns with them in `options`. */
+  onSaved: (picks: Picks) => void;
 }) {
   const { t } = useLocale();
   const { client } = useAuth();
   const saved = savedPicks(options);
-  // Null until the voter changes something, so the saved vote shows as it loads.
+  // Only unsaved changes: otherwise the saved vote shows, also when changed on another device.
   const [draft, setDraft] = useState<Picks | null>(null);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -45,14 +46,19 @@ export function FavouriteBallot({ competitionId, options, onSaved }: {
     if (saving) return;
     const next = togglePick(picks, option);
     if (next === picks) return;
+    if (samePicks(next, saved)) {
+      setDraft(null);
+      return;
+    }
     setDraft(next);
-    if (next.includes(null) || samePicks(next, saved)) return;
+    if (next.includes(null)) return;
     setSaving(true);
     try {
       const { error } = await client.rpc("save_favourites", { p_competition_id: competitionId, p_entry_numbers: next });
       if (error) throw error;
       notify(t("Vote saved"), "success");
-      onSaved();
+      onSaved(next);
+      setDraft(null);
     } catch (failure) {
       // The last place opens again, so choosing it retries.
       setDraft(next.map((pick) => (pick === option ? null : pick)));

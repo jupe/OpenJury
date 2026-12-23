@@ -558,8 +558,8 @@ and every group member votes.
   three, or one fewer than there are options when there are fewer than four.
   Voting adds the member to the audience, so no role is chosen first.
 - A first choice is worth 3 points, a second 2 and a third 1. The published score
-  is the option's share of all points, in percent; ties share a rank. Vote counts
-  stay admin-only.
+  is the option's share of all points, in percent; ties share a rank. How many
+  picked each option stays admin-only; as in other formats, members see how many have voted.
 - The picture is stored under `<competition>/vote-image/`. It belongs to the
   competition, so it survives the deletion of the account that uploaded it.
 

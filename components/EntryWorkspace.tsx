@@ -1392,7 +1392,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
             key={competitionId}
             competitionId={competitionId}
             options={voteOptions}
-            onSaved={() => { noteInstallTrigger("voted"); void load(); }}
+            onSaved={(picks) => {
+              noteInstallTrigger("voted");
+              setVoteOptions((current) => current.map((option) => ({ ...option, choice: picks.indexOf(option.entry_number) + 1 || null })));
+              void load();
+            }}
           />
         </Card>
       )}
@@ -1880,6 +1884,10 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
 
   async function advance() {
     const step = nextTransitionOf(competitionStatus, competition?.submission_type === "vote_only");
+    if (competitionStatus === "draft" && competition?.submission_type === "vote_only" && !competition.vote_image_key) {
+      setTransitionError({ message: "Add a picture before opening voting" });
+      return;
+    }
     if (!step || transitioning || !window.confirm(t(step.confirm))) return;
     setTransitioning(true);
     setTransitionError(null);

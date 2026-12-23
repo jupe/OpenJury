@@ -296,6 +296,12 @@ test("a vote-only competition goes from a picture and options to results", async
   await page.getByRole("button", { name: "Publish final results" }).click({ timeout: 30_000 });
   await page.getByRole("link", { name: "Best chocolate", exact: true }).click();
   await demoExpect(page.getByRole("list", { name: "Top 3 winners" }).getByText("50% of points")).toBeVisible();
+
+  // Options have no creator, so they win nothing on the group's own podium.
+  await page.getByRole("link", { name: "Northside Makers", exact: true }).click();
+  const groupPodium = page.getByRole("list", { name: "Top 3 winners" });
+  await demoExpect(groupPodium).toContainText("Robin Park");
+  await expect(groupPodium).not.toContainText("Participant");
 });
 
 test("database identifiers stay hidden but are preserved by navigation links", async ({ page }) => {

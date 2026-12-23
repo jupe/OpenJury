@@ -191,6 +191,8 @@ export function CompetitionManager({ groupId, visible = true }: {
   const templateRequest = useRef(0);
   const autoEditCompetition = useRef<string | null>(null);
   const editRequest = useRef(0);
+  const imageRequest = useRef(0);
+  const [preparingImage, setPreparingImage] = useState(false);
   // A modal opened inside a hidden tab would be invisible and still block the page.
   useEffect(() => {
     if (!visible) editRequest.current += 1;
@@ -299,8 +301,10 @@ export function CompetitionManager({ groupId, visible = true }: {
         setTemplateId("");
         return;
       }
-      setDraft({
+      setDraft((current) => ({
         ...emptyDraft(),
+        // The file input keeps showing a picture picked before the template.
+        image: current.image,
         description: template.description ?? "",
         rules: template.rules ?? "",
         allowParticipantVoting: template.allow_participant_voting ?? false,
@@ -310,7 +314,7 @@ export function CompetitionManager({ groupId, visible = true }: {
         topic: topicOf(template.topic),
         options,
         categories: categories.length ? categories : [{ name: "", max_score: 5 }],
-      });
+      }));
     } catch {
       if (request === templateRequest.current) {
         setTemplateError({ message: "Unable to load competition template. Please try again." });
@@ -327,6 +331,8 @@ export function CompetitionManager({ groupId, visible = true }: {
     setTemplateId("");
     setTemplateError(null);
     setLoadingTemplate(false);
+    imageRequest.current += 1;
+    setPreparingImage(false);
     setDraft(emptyDraft());
     setEditing(false);
     setSaveError(null);
@@ -383,7 +389,7 @@ export function CompetitionManager({ groupId, visible = true }: {
 
   async function saveCompetition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || preparingImage) return;
     const voteOnly = draft.submissionType === "vote_only";
     const problem = voteOnly && optionsProblem(parseOptions(draft.options));
     if (problem) {
@@ -403,6 +409,7 @@ export function CompetitionManager({ groupId, visible = true }: {
     setSaving(true);
     setSaveError(null);
     try {
+      setEditError(null);
       const shared = {
         p_competition_id: draft.id,
         p_group_id: groupId,
@@ -436,8 +443,6 @@ export function CompetitionManager({ groupId, visible = true }: {
       const discard = (key: string | null) => key
         ? client.storage.from(MEDIA_BUCKET).remove([key]).then(() => undefined, () => undefined) : undefined;
       if (voteOnly && draft.image) {
-        // The draft exists from here on, so trying again must not create another.
-        setDraft((current) => ({ ...current, id: savedId as string }));
         try {
           const key = await uploadImage(client, `${savedId}/vote-image`, draft.image);
           const { data: replaced, error: imageError } = await client.rpc("set_competition_vote_image", {
@@ -449,14 +454,14 @@ export function CompetitionManager({ groupId, visible = true }: {
           }
           await discard(replaced as string | null);
         } catch (failure) {
-          setSaveError({ message: "The draft was saved, but its picture was not: {error}", error: failureMessage(failure) });
-          setAttempt((value) => value + 1);
-          return;
+          // Shown on the page: saving the draft refreshes the list, which can close the form meanwhile.
+          setEditError({ message: "The draft was saved, but its picture was not: {error}", error: failureMessage(failure) });
         }
       } else if (!voteOnly) {
         await discard(draft.imageKey);
       }
       formDialog.current?.close();
+      resetForm();
       setLoading(true);
       setAttempt((value) => value + 1);
     } catch {
@@ -469,8 +474,14 @@ export function CompetitionManager({ groupId, visible = true }: {
   async function pickImage(file: File | undefined) {
     if (!file) return;
     setSaveError(null);
+    // Large photos are resized first; a newer pick or a closed form drops the result.
+    const request = ++imageRequest.current;
+    setPreparingImage(true);
     const image = await fitImage(file);
+    if (request !== imageRequest.current) return;
+    setPreparingImage(false);
     if (!acceptedImage(image)) {
+      setDraft((current) => ({ ...current, image: null }));
       setSaveError({ message: "Choose JPEG, PNG, WebP, HEIC, or HEIF images no larger than 10 MB each." });
       return;
     }
@@ -727,7 +738,7 @@ export function CompetitionManager({ groupId, visible = true }: {
             {saveError && <p role="alert">{t(saveError.message, { error: t(saveError.error ?? "") })}</p>}
             <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
               <Button type="button" variant="secondary" disabled={saving} onClick={() => formDialog.current?.close()}>{t("Cancel")}</Button>
-              <Button type="submit" disabled={saving} className="sm:min-w-56 sm:text-base">{t(saving ? "Saving…" : editing ? "Save draft" : "Create competition")}</Button>
+              <Button type="submit" disabled={saving || preparingImage} className="sm:min-w-56 sm:text-base">{t(saving ? "Saving…" : editing ? "Save draft" : "Create competition")}</Button>
             </div>
           </form>
         </dialog>

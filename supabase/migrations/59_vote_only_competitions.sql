@@ -202,7 +202,14 @@ set search_path = ''
 as $$
 declare
   target public.competitions%rowtype;
+  uploader text;
 begin
+  -- Account deletion lists the uploader's unused pictures and then removes
+  -- them, so one of those must not be put to use in between.
+  select coalesce(object.owner_id, object.owner::text) into uploader
+    from storage.objects as object
+    where object.bucket_id = 'competition-submissions' and object.name = p_image_key;
+  perform pg_advisory_xact_lock(hashtextextended(uploader, 35));
   select competition.* into target
     from public.competitions as competition
     where competition.id = p_competition_id
@@ -218,6 +225,8 @@ begin
      or not exists (
        select 1 from storage.objects as object
        where object.bucket_id = 'competition-submissions' and object.name = p_image_key
+     ) or exists (
+       select 1 from public.account_deletion_requests as request where request.user_id::text = uploader
      ) then
     raise exception 'The picture has not been uploaded' using errcode = '22023';
   end if;
@@ -273,6 +282,7 @@ begin
   if actor is null then
     raise exception 'Authentication required' using errcode = '42501';
   end if;
+  perform public.require_visible_competition(p_competition_id);
   select competition.* into target
     from public.competitions as competition
     where competition.id = p_competition_id
@@ -320,8 +330,8 @@ end;
 $$;
 
 -- Options by points. The score is an option's share of all points, in
--- percent: point totals would tell members how many voted, which only admins
--- see. vote_count is how many picked the option.
+-- percent, which reads the same however many voted. vote_count is how many
+-- picked the option, which only admins see.
 create function public.rank_vote_options(p_competition_id uuid)
 returns table (entry_id uuid, entry_number integer, title text, rank integer, score numeric, vote_count integer)
 language sql

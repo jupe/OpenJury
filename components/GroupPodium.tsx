@@ -7,7 +7,7 @@ import Podium from "@/components/Podium";
 import { useLocale } from "@/lib/i18n";
 import { podiumDetail } from "@/lib/podium";
 
-type Result = { rank: number; score: number | null; creator_id: string; creator_name: string; is_disqualified: boolean };
+type Result = { rank: number; score: number | null; creator_id: string | null; creator_name: string; is_disqualified: boolean };
 type Winner = { id: string; name: string; gold: number; silver: number; bronze: number; points: number };
 
 const PLACES = [
@@ -21,7 +21,8 @@ export function topWinners(results: Result[][]): Winner[] {
   const winners = new Map<string, Winner>();
   for (const competition of results) {
     for (const result of competition) {
-      if (result.is_disqualified || result.rank < 1 || result.rank > 3) continue;
+      // A vote-only competition ranks options, which nobody submitted.
+      if (!result.creator_id || result.is_disqualified || result.rank < 1 || result.rank > 3) continue;
       const winner = winners.get(result.creator_id) ?? { id: result.creator_id, name: result.creator_name, gold: 0, silver: 0, bronze: 0, points: 0 };
       winner[PLACES[result.rank - 1].key] += 1;
       winner.points += PLACES[result.rank - 1].weight;
