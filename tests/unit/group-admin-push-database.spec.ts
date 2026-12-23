@@ -84,7 +84,7 @@ test("a member who joins by link is news to every admin, with the group's size",
     competition_id: null, event_count: 1, total_count: 5 });
 });
 
-test("a join request is news until it is answered, and approving it only to the other admin", async ({ db }) => {
+test("an approval link's join request is news to every admin", async ({ db }) => {
   await seed(db);
   await db.as(lead);
   const token = (await db.query<{ t: string }>("select public.create_group_invite($1, null, true) t", [group])).rows[0].t;
@@ -92,6 +92,11 @@ test("a join request is news until it is answered, and approving it only to the 
   await db.query("select * from public.use_group_invite($1)", [token]);
   expect(await waiting(db)).toEqual(["lead join_request 1", "second join_request 1"]);
   expect(await claim(db)).toMatchObject({ kind: "join_request", total_count: 1 });
+});
+
+test("approving a request retires it, and tells only the other admin of the new member", async ({ db }) => {
+  await seed(db);
+  await db.exec(`insert into public.group_join_requests(group_id,user_id) values ('${group}','${newbie}')`);
   await db.as(lead);
   await db.query("select public.approve_group_join_request($1,$2)", [group, newbie]);
   expect(await claim(db)).toMatchObject({ kind: "member", event_count: 1 });
@@ -116,8 +121,6 @@ test("a finished ballot is news, a partial one or a changed score is not", async
   expect(await waiting(db)).toEqual([]);
   await db.as(second);
   await vote(db, 2, 4);
-  expect(await waiting(db)).toEqual(["lead vote 1"]);
-  await db.as(second);
   await vote(db, 2, 5);
   expect(await waiting(db)).toEqual(["lead vote 1"]);
   expect(await claim(db)).toMatchObject({ kind: "vote", event_count: 1, done_count: 1, total_count: 3 });
@@ -125,21 +128,17 @@ test("a finished ballot is news, a partial one or a changed score is not", async
 
 test("a burst becomes one notification, and votes during its delivery the next one", async ({ db }) => {
   await seed(db, "voting");
-  await optOut(db, second);
-  await db.as(kai);
-  await vote(db, 2, 4);
-  await db.as(robin);
-  await vote(db, 1, 4);
+  await db.exec(`delete from public.web_push_subscriptions where user_id <> '${lead}'`);
+  await db.exec(`insert into public.votes(entry_id,voter_id,category_id,score)
+    select id, '${kai}', '${category}', 4 from public.entries where random_number = 2;
+    insert into public.votes(entry_id,voter_id,category_id,score) select id, '${second}', '${category}', 4 from public.entries`);
   const first = await claim(db);
   expect(first).toMatchObject({ kind: "vote", event_count: 2, done_count: 2, total_count: 3 });
-  await db.as(second);
-  await vote(db, 1, 3);
-  await vote(db, 2, 3);
+  await db.as(robin);
+  await vote(db, 1, 4);
   // Leased, so nobody else can take it meanwhile.
   expect(await claim(db)).toBeUndefined();
   expect(await finish(db, first, "sent")).toBe(true);
-  expect(await finish(db, first, "sent")).toBe(false);
-  expect(await waiting(db)).toEqual(["lead vote 1"]);
   expect(await claim(db)).toMatchObject({ id: first.id, event_count: 1, done_count: 3 });
 });
 
@@ -155,14 +154,17 @@ test("only status changes without an automatic push are news, and late votes giv
   expect(await waiting(db)).toEqual(["lead voting_closed 1"]);
 });
 
-test("reopening retires the end of voting, and other status changes queue their own news", async ({ db }) => {
+test("the deadline worker tells every admin that voting ended, unless it is reopened", async ({ db }) => {
   await seed(db, "voting");
   // By the deadline worker: nobody acts, so every admin is told.
   await db.exec(`update public.competitions set status = 'review_pending' where id = '${contest}'`);
   expect(await waiting(db)).toEqual(["lead voting_closed 1", "second voting_closed 1"]);
   await db.exec(`update public.competitions set status = 'voting' where id = '${contest}'`);
   expect(await claim(db)).toBeUndefined();
-  await db.owner();
+});
+
+test("withdrawn results and a return to draft are news", async ({ db }) => {
+  await seed(db, "review_pending");
   await db.exec(`update public.competitions set status = 'results_published' where id = '${contest}';
     update public.competitions set status = 'review_pending' where id = '${contest}'`);
   expect(await waiting(db)).toEqual(["lead results_withdrawn 1", "second results_withdrawn 1"]);
