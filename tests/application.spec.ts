@@ -28,10 +28,12 @@ test("What's new marks updates read on this device and preserves the public page
   await expect(page).toHaveURL(/\/whats-new$/);
   await expect(page.getByRole("heading", { name: "What's new", exact: true })).toBeVisible();
   await expect(page.locator("article").first()).toBeVisible();
-  await expect(page.getByRole("link", { name: "What's new", exact: true })).toBeVisible();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("openjury:whats-new-seen") || "[]")))
     .toContain("future-update-from-another-tab");
-  await page.reload();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Home" })).toHaveAttribute("href", "/");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("link", { name: "Back to home" }).click();
+  await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("link", { name: "What's new", exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
@@ -130,6 +132,12 @@ test("About dialog is accessible and localized @mobile", async ({ page }) => {
   await trigger.click();
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
+  await trigger.click();
+  // Tapping inside keeps the dialog open; tapping beside it closes it.
+  await dialog.getByRole("heading").click();
+  await expect(dialog).toBeVisible();
+  await page.mouse.click(5, 5);
+  await expect(dialog).toBeHidden();
   await page.evaluate(() => localStorage.setItem("openjury:locale", "fi"));
   await page.goto("/dashboard");
   await page.getByRole("button", { name: "Tietoa OpenJurysta" }).click();
@@ -141,20 +149,25 @@ test("About dialog is accessible and localized @mobile", async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test("About dialog is available in demo mode @mobile", async ({ page }) => {
+test("the account menu holds What's new and the About dialog @mobile", async ({ page }) => {
   await page.route("**/runtime-config.js", (route) => route.fulfill({
     contentType: "application/javascript",
     body: "window.__OPENJURY_CONFIG__ = {};",
   }));
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto("/");
-  await expect(page.getByRole("button", { name: /^Account/ })).toBeVisible({ timeout: 60_000 });
+  const account = page.getByRole("button", { name: /^Account .* — unread updates$/ });
+  await expect(account).toBeVisible({ timeout: 60_000 });
   const updates = page.getByRole("link", { name: "What's new — unread updates" });
-  await expect(updates).toBeVisible();
+  const about = page.getByRole("button", { name: "About OpenJury" });
+  // The header itself stays free of both.
+  await expect(updates).toHaveCount(0);
+  await expect(about).toHaveCount(0);
+  await account.click();
   for (const width of [320, 360, 375, 414, 480, 640, 768, 1024]) {
     await page.setViewportSize({ width, height: 700 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `width ${width}`).toBe(true);
-    for (const control of [updates, page.getByRole("button", { name: /^Account/ })]) {
+    for (const control of [account, updates, about]) {
       const box = await control.boundingBox();
       expect(box).not.toBeNull();
       expect(box!.width).toBeGreaterThanOrEqual(44);
@@ -163,12 +176,18 @@ test("About dialog is available in demo mode @mobile", async ({ page }) => {
       expect(box!.x + box!.width).toBeLessThanOrEqual(width);
     }
   }
-  await page.setViewportSize({ width: 320, height: 700 });
-  await page.getByRole("button", { name: "About OpenJury" }).click();
-  await expect(page.getByRole("dialog", { name: "About OpenJury" })).toBeVisible();
-  const account = await page.getByRole("button", { name: /^Account/ }).boundingBox();
-  expect(account).not.toBeNull();
-  expect(account!.x + account!.width).toBeLessThanOrEqual(320);
+  await about.click();
+  const dialog = page.getByRole("dialog", { name: "About OpenJury" });
+  await expect(dialog).toBeVisible();
+  await expect(about).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(account).toBeFocused();
+  await account.click();
+  await updates.click();
+  await expect(page).toHaveURL(/\/whats-new$/);
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /^Account \([^)]*\)$/ })).toBeVisible({ timeout: 60_000 });
 });
 
 test("shared theme is present on public and sign-in screens @mobile", async ({ page, isMobile }) => {

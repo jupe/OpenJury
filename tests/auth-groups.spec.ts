@@ -2371,6 +2371,19 @@ test("each main section highlights its tab, and four tabs fit small phones @mobi
   await expectPhoneLayout(page);
 });
 
+test("the account menu scrolls on a phone held sideways, clear of the tab bar", async ({ page }) => {
+  await configure(page, true);
+  await page.setViewportSize({ width: 568, height: 320 });
+  await page.goto("/dashboard");
+  await page.getByRole("button", { name: /^Account \(/ }).click();
+  const about = page.getByRole("button", { name: "About OpenJury" });
+  await about.scrollIntoViewIfNeeded();
+  const [item, tabs] = [await about.boundingBox(), await page.getByRole("navigation", { name: "Mobile navigation" }).boundingBox()];
+  expect(item!.y + item!.height).toBeLessThanOrEqual(tabs!.y);
+  await about.click();
+  await expect(page.getByRole("dialog", { name: "About OpenJury" })).toBeVisible();
+});
+
 test("wider screens show the main sections in the header instead of a tab bar", async ({ page }) => {
   await configure(page, true);
   await page.setViewportSize({ width: 1024, height: 800 });
