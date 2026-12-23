@@ -243,6 +243,96 @@ export async function drainMembershipPush(
   return !complete.error && complete.data === true;
 }
 
+/** What has happened since the last notification, and the totals now, as claim_group_admin_push reports them. */
+export type GroupAdminNews = {
+  id: string; kind: string; locale: string; group_id: string; group_name?: string | null;
+  competition_id?: string | null; competition_name?: string | null;
+  event_count: number; done_count?: number | null; total_count?: number | null;
+};
+
+/** News for a group's admins: totals only, never who did something. */
+export function groupAdminNotification(news: GroupAdminNews) {
+  const fi = news.locale === "fi";
+  const about = news.competition_id;
+  const ofGroup = news.kind === "member" || news.kind === "join_request";
+  if (!uuidPattern.test(news.id) || !uuidPattern.test(news.group_id)
+    || (ofGroup ? !!about : !about || !uuidPattern.test(about))) throw new Error("Invalid notification");
+  const count = news.event_count;
+  const total = news.total_count ?? 0;
+  const done = news.done_count ?? 0;
+  const missing = Math.max(0, total - done);
+  const left = (all: string) => total <= 0 ? "" : missing ? `, ${missing}/${total} ${fi ? "puuttuu" : "missing"}` : `, ${all}`;
+  const messages: Record<string, () => string> = {
+    member: () => fi
+      ? `${count > 1 ? `${count} uutta jäsentä` : "uusi jäsen"} liittyi, jäseniä nyt ${total}.`
+      : `${count > 1 ? `${count} new members` : "a new member"} joined, ${total} members now.`,
+    join_request: () => fi
+      ? `${total} ${total === 1 ? "liittymispyyntö" : "liittymispyyntöä"} odottaa hyväksyntää.`
+      : `${total} ${total === 1 ? "join request is" : "join requests are"} waiting for approval.`,
+    entry: () => fi
+      ? `${count > 1 ? `${count} uutta ehdotusta` : "uusi ehdotus"}${left("kaikki ehdotukset saatu")}.`
+      : `${count > 1 ? `${count} new entries` : "new entry"}${left("all entries are in")}.`,
+    vote: () => fi
+      ? `${count > 1 ? `${count} uutta ääntä` : "uusi ääni"} annettu${left("kaikki ovat äänestäneet")}.`
+      : `${count > 1 ? `${count} new votes` : "new vote"}${left("everyone has voted")}.`,
+    voting_closed: () => fi
+      ? `äänestys päättyi${total ? `, ${done}/${total} äänesti` : ""}. Tarkista tulokset.`
+      : `voting has ended${total ? `, ${done}/${total} voted` : ""}. Review the results.`,
+    results_withdrawn: () => fi ? "tulokset palautettiin tarkistettavaksi." : "the results were taken back for review.",
+    returned_to_draft: () => fi ? "kilpailu palautettiin luonnokseksi." : "the competition was returned to draft.",
+  };
+  if (!Object.hasOwn(messages, news.kind)) throw new Error("Invalid notification");
+  const name = Array.from(((ofGroup ? news.group_name : news.competition_name) || "").replace(/\s+/g, " ").trim());
+  const subject = !name.length ? (ofGroup ? (fi ? "Ryhmä" : "Group") : (fi ? "Kilpailu" : "Competition"))
+    : name.length > 80 ? `${name.slice(0, 79).join("")}…` : name.join("");
+  return {
+    title: "OpenJury", body: `${subject}: ${messages[news.kind]()}`,
+    url: ofGroup ? `/group/${news.group_id}` : `/competition/${about}`,
+    // The same row reports on the same subject, so newer totals replace older ones and still alert.
+    tag: `openjury-admin-${news.id}`, renotify: true,
+  };
+}
+
+/** Delivers queued news to group admins; same lease, revision and pruning rules as competitions. */
+export async function drainGroupAdminPush(
+  service: ReturnType<typeof pushClient>,
+  vapidDetails: NonNullable<ReturnType<typeof vapidConfiguration>>,
+  budget: { deadline: number; remaining: number },
+) {
+  while (budget.remaining > 0 && budget.deadline - Date.now() > 6_000) {
+    budget.remaining--;
+    const claim = await service.rpc("claim_group_admin_push");
+    if (claim.error) return false;
+    const row = claim.data?.[0] as GroupAdminNews & { claim_token: string; subscription: PushSubscription } | undefined;
+    if (!row) break;
+    let outcome = "expired";
+    if (validSubscription(row.subscription)) {
+      const active = await service.rpc("group_admin_push_claim_active", { p_id: row.id, p_claim_token: row.claim_token });
+      if (active.error) return false;
+      outcome = active.data === true ? "retry" : "skipped";
+      if (active.data === true) {
+        try {
+          await pushSender.sendNotification(row.subscription, JSON.stringify(groupAdminNotification(row)), {
+            vapidDetails, TTL: 86_400, urgency: "normal", timeout: Math.min(5_000, budget.deadline - Date.now() - 1_000),
+            // A phone that was off gets only the newest totals of each subject.
+            topic: row.id.replaceAll("-", ""),
+          });
+          outcome = "sent";
+        } catch (error) {
+          const status = (error as { statusCode?: number }).statusCode;
+          if (status === 404 || status === 410) outcome = "expired";
+        }
+      }
+    }
+    const ack = await service.rpc("finish_group_admin_push", {
+      p_id: row.id, p_claim_token: row.claim_token, p_outcome: outcome,
+    });
+    if (ack.error || ack.data !== true || outcome === "retry") return false;
+  }
+  const complete = await service.rpc("all_group_admin_push_sent");
+  return !complete.error && complete.data === true;
+}
+
 export async function drainCompetitionPush(
   service: ReturnType<typeof pushClient>,
   competitionId: string,

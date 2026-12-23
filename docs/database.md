@@ -487,6 +487,37 @@ last device of a recipient turns out to be gone, the reminder becomes an email.
 Admins call only `get_competition_reminder_status()` and
 `queue_competition_reminder()`; claiming and finishing are service-only.
 
+Migration `57_group_admin_push.sql` adds pushes that keep a group's admins up to
+date. Triggers queue them in `group_admin_push_queue`:
+
+| Kind | Queued when | Collected for |
+| --- | --- | --- |
+| `member` | someone becomes a member, any way in | 2 minutes |
+| `join_request` | an approval link is used | sent at once |
+| `entry` | an entry is saved for the first time | 2 minutes |
+| `vote` | a new score completes a voter's ballot | 2 minutes |
+| `voting_closed` | voting moves to review | sent at once |
+| `results_withdrawn` | published results go back to review | sent at once |
+| `returned_to_draft` | a competition goes back to draft | sent at once |
+
+Opening submissions, opening voting and publishing results already notify every
+member through the competition outbox. Edits never notify, and neither the person
+who acts nor the person an event is about is told of it.
+
+The queue keeps one row per device, kind and group or competition. `event_count`
+counts what has happened since the last delivery, so a burst becomes one
+notification, and events during a delivery wait for the next. The service-only
+`claim_group_admin_push()` returns totals as of the claim, from
+`competition_participation_counts()`. It drops news that is no longer true or
+wanted: the recipient is no longer an admin or has opted out, the last join
+request was answered, or the competition has left the phase. Leases, backoff and
+404/410 pruning work as for competition pushes.
+
+Admins opt out per group with `set_my_group_admin_push(group, enabled)`, stored in
+`group_admin_push_opt_outs`; `get_my_group_admin_push(group)` reads it. The default
+is on. The table is separate because changes to `group_members` are broadcast to
+the whole group.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is
