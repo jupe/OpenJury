@@ -3,7 +3,13 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "@/components/IconButton";
 
-export type TabItem<T extends string> = { id: T; label: string; count?: number; icon?: IconName };
+export type TabItem<T extends string> = { id: T; label: string; count?: number; /** What the count means, when it is not simply how many the tab holds. */ countLabel?: string; icon?: IconName };
+
+/** " (5)", or " – Wants to join (2)" when the count needs explaining. */
+function countText({ count, countLabel }: TabItem<string>) {
+  if (count === undefined) return "";
+  return countLabel ? ` – ${countLabel}` : ` (${count})`;
+}
 
 /**
  * WAI-ARIA tabs with automatic activation: arrow keys, Home and End move the
@@ -51,7 +57,7 @@ export function TabList<T extends string>({ label, idPrefix, tabs, selected, onS
             aria-selected={active}
             aria-controls={`${idPrefix}-panel-${tab.id}`}
             tabIndex={active ? 0 : -1}
-            title={tab.count === undefined ? tab.label : `${tab.label} (${tab.count})`}
+            title={tab.label + countText(tab)}
             className={tab.icon ? "tab tab-with-icon" : "tab"}
             onClick={() => onSelect(tab.id)}
             onKeyDown={(event) => onKeyDown(event, index)}
@@ -65,7 +71,7 @@ export function TabList<T extends string>({ label, idPrefix, tabs, selected, onS
             <span className="tab-label">
               {tab.label}
               {/* The space keeps the accessible name readable: "Entries (5)". */}
-              {tab.count !== undefined && <span className="tab-count">{` (${tab.count})`}</span>}
+              {tab.count !== undefined && <span className="tab-count">{countText(tab)}</span>}
             </span>
           </button>
         );
@@ -74,20 +80,23 @@ export function TabList<T extends string>({ label, idPrefix, tabs, selected, onS
   );
 }
 
-/** A tab's content. Hidden panels stay mounted, so a half-filled form survives a tab switch. */
-export function TabPanel({ idPrefix, id, selected, children }: {
+/**
+ * A tab's content. Hidden panels stay mounted, so a half-filled form survives a tab switch.
+ * `standalone` is for content that a viewer without tabs sees too: the same
+ * element, so it keeps its state, but not announced as a tab panel.
+ */
+export function TabPanel({ idPrefix, id, selected, standalone = false, children }: {
   idPrefix: string;
   id: string;
   selected: boolean;
+  standalone?: boolean;
   children: ReactNode;
 }) {
   return (
     <div
-      role="tabpanel"
+      {...(!standalone && { role: "tabpanel", "aria-labelledby": `${idPrefix}-tab-${id}`, tabIndex: 0 })}
       id={`${idPrefix}-panel-${id}`}
-      aria-labelledby={`${idPrefix}-tab-${id}`}
       hidden={!selected}
-      tabIndex={0}
       className="tab-panel space-y-6"
     >
       {children}

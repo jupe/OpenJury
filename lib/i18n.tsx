@@ -829,6 +829,7 @@ const finnish: Record<string, string> = {
   "Manage {name}": "Hallinnoi kilpailua {name}",
   "Manage competition": "Hallinnoi kilpailua",
   "Competition admin sections": "Kilpailun hallinnan osiot",
+  "Group admin sections": "Ryhmän hallinnan osiot",
   "Overview": "Yleiskatsaus",
   "Results": "Tulokset",
   "Settings": "Asetukset",

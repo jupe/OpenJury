@@ -232,7 +232,12 @@ type InviteLink = {
   max_uses?: number | null; use_count?: number; requires_approval?: boolean;
 };
 
-export function GroupMembers({ groupId, groupName }: { groupId: string; groupName?: string }) {
+export function GroupMembers({ groupId, groupName, onJoinRequests }: {
+  groupId: string;
+  groupName?: string;
+  /** Told how many people wait for approval, each time the members load. Must be stable. */
+  onJoinRequests?: (count: number) => void;
+}) {
   const { t, formatDateTime } = useLocale();
   const { client, session } = useAuth();
   const platformAdmin = usePlatformAdminStatus() === "authorized";
@@ -280,7 +285,9 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
         setMembers((memberResult.data || []) as Member[]);
         setEmailInvites((emailResult.data || []) as EmailInvite[]);
         setLinks((linkResult.data || []) as InviteLink[]);
-        setRequests(!requestResult.error && Array.isArray(requestResult.data) ? requestResult.data as JoinRequest[] : []);
+        const waiting = !requestResult.error && Array.isArray(requestResult.data) ? requestResult.data as JoinRequest[] : [];
+        setRequests(waiting);
+        onJoinRequests?.(waiting.length);
       } catch {
         if (active) setError(t("Unable to load members. Please try again."));
       } finally {
@@ -288,7 +295,7 @@ export function GroupMembers({ groupId, groupName }: { groupId: string; groupNam
       }
     })();
     return () => { active = false; };
-  }, [client, groupId, attempt, translate, session.user.user_metadata.display_name]);
+  }, [client, groupId, attempt, translate, onJoinRequests, session.user.user_metadata.display_name]);
 
   async function act(key: string, label: string, run: () => PromiseLike<{ error: unknown }>) {
     if (working) return;
