@@ -1,5 +1,18 @@
 [
   {
+    "id": "2026-12-23-deadlines-in-details",
+    "date": "2026-12-23",
+    "notify": false,
+    "en": {
+      "title": "Deadlines are part of the competition details",
+      "body": "Group admins now see a competition's deadlines and results publication time in the Competition details card on the Settings tab. The pencil lets you change them along with the other details, and each time has its own button for removing it."
+    },
+    "fi": {
+      "title": "Määräajat näkyvät kilpailun tiedoissa",
+      "body": "Ryhmän ylläpitäjä näkee nyt kilpailun määräajat ja tulosten julkaisuajan Asetukset-välilehden Kilpailun tiedot -kortissa. Kynästä voit muuttaa niitä muiden tietojen ohella, ja jokaisen ajan voi poistaa omalla painikkeellaan."
+    }
+  },
+  {
     "id": "2026-12-23-group-admin-notifications",
     "date": "2026-12-23",
     "notify": false,
