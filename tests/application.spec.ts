@@ -254,6 +254,50 @@ test("demo personas vote on fictional data saved in the browser", async ({ page 
     .toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
 });
 
+test("a vote-only competition goes from a picture and options to results", async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto("/dashboard");
+  const demo = page.getByRole("complementary", { name: "Demo mode" });
+  const isDemo = await demo.waitFor({ timeout: 60_000 }).then(() => true, () => false);
+  test.skip(!isDemo, "Supabase is configured");
+  await page.getByRole("link", { name: "Northside Makers", exact: true }).click({ timeout: 60_000 });
+
+  page.on("dialog", (dialog) => dialog.accept());
+
+  // Setup asks for a picture and options, and nothing about entries or scoring.
+  await page.getByRole("button", { name: "New competition" }).click();
+  const form = page.getByRole("dialog");
+  await form.getByLabel("Competition name").fill("Best chocolate");
+  await form.getByLabel("Submission format").selectOption({ label: "Vote only" });
+  await expect(form.getByRole("group", { name: "Scoring categories" })).toHaveCount(0);
+  await form.getByLabel("Picture", { exact: true }).setInputFiles("public/demo/lake-sunrise.jpg");
+  await form.getByLabel("Options, one per line").fill("Mint\nToffee\nNougat\nOrange");
+  await expect(form.getByText("4 options.")).toBeVisible();
+  await form.getByRole("button", { name: "Create competition" }).click();
+  await demoExpect(form).toBeHidden();
+
+  await page.getByRole("link", { name: "Best chocolate", exact: true }).click();
+  await page.getByRole("link", { name: "Manage competition" }).click();
+  await page.getByRole("button", { name: "Open voting" }).click();
+  await demoExpect(page.getByRole("button", { name: "Close voting" })).toBeVisible();
+
+  // The vote saves once every place is taken, in the order tapped.
+  await page.getByRole("link", { name: "Best chocolate", exact: true }).click();
+  await demoExpect(page.getByRole("img", { name: /Picture of Best chocolate/ })).toBeVisible();
+  for (const option of ["Toffee", "Mint", "Orange"]) await page.getByRole("button", { name: option }).click();
+  await demoExpect(page.getByRole("status").filter({ hasText: "Vote saved" })).toBeVisible();
+  // Reload only once the refresh after the vote is done: the demo may not have stored it before.
+  await demoExpect(page.getByText("Voted 1/4")).toBeVisible();
+  await page.reload();
+  await demoExpect(page.getByRole("button", { name: "Toffee, place 1" })).toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
+
+  await page.getByRole("link", { name: "Manage competition" }).click();
+  await page.getByRole("button", { name: "Close voting" }).click();
+  await page.getByRole("button", { name: "Publish final results" }).click({ timeout: 30_000 });
+  await page.getByRole("link", { name: "Best chocolate", exact: true }).click();
+  await demoExpect(page.getByText("50% of points")).toBeVisible();
+});
+
 test("database identifiers stay hidden but are preserved by navigation links", async ({ page }) => {
   test.setTimeout(120_000);
   const id = "db68a1af-c7e9-437b-99bf-2641263c498e";

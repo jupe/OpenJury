@@ -43,11 +43,7 @@ export function StatusBadge({ status, compact = false }: { status: string; compa
   );
 }
 
-/**
- * The admin's next manual step in the lifecycle enforced by
- * transition_competition. Review is finished by publishing results instead.
- */
-export const nextTransition: Record<string, { target: string; action: string; label: string; icon: IconName; hint: string; confirm: string; error: string }> = {
+const nextTransition: Record<string, { target: string; action: string; label: string; icon: IconName; hint: string; confirm: string; error: string }> = {
   draft: {
     target: "submission",
     action: "Open submissions",
@@ -78,7 +74,7 @@ export const nextTransition: Record<string, { target: string; action: string; la
   },
 };
 
-export const previousTransition: Record<string, { target: string; action: string; confirm: string; error: string }> = {
+const previousTransition: Record<string, { target: string; action: string; confirm: string; error: string }> = {
   submission: {
     target: "draft",
     action: "Return to draft",
@@ -104,3 +100,30 @@ export const previousTransition: Record<string, { target: string; action: string
     confirm: "Return to review? Published results will no longer be visible and their snapshots will be removed.",
   },
 };
+
+/**
+ * The admin's next manual step in the lifecycle enforced by
+ * transition_competition. Review is finished by publishing results instead.
+ * A vote-only competition has no submissions, so its draft opens voting.
+ */
+export function nextTransitionOf(status: string, voteOnly: boolean): (typeof nextTransition)[string] | undefined {
+  return voteOnly && status === "draft" ? {
+    target: "voting",
+    action: "Open voting",
+    label: "Open voting",
+    icon: "play",
+    hint: "Group members can then vote, and the picture and options can no longer be changed.",
+    error: "Unable to open voting: {error}",
+    confirm: "Open voting? Group members can then vote, and the picture and options can no longer be changed.",
+  } : nextTransition[status];
+}
+
+/** The admin's step back, where the lifecycle allows one. */
+export function previousTransitionOf(status: string, voteOnly: boolean): (typeof previousTransition)[string] | undefined {
+  return voteOnly && status === "voting" ? {
+    target: "draft",
+    action: "Return to draft",
+    error: "Unable to return competition to draft: {error}",
+    confirm: "Return this competition to draft? This is only available before anyone has voted.",
+  } : previousTransition[status];
+}

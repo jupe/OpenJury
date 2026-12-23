@@ -1,5 +1,18 @@
 [
   {
+    "id": "2026-12-23-vote-only-competitions",
+    "date": "2026-12-23",
+    "notify": false,
+    "en": {
+      "title": "Vote on a picture and a list of options",
+      "body": "Group admins can now create a competition where nobody submits anything: add one picture and list the options, such as every flavour in a box of chocolates. Each group member picks their three favourites in order, and the results show which option won. Choose Vote only as the submission format when you create the competition."
+    },
+    "fi": {
+      "title": "Äänestä kuvasta ja valmiista vaihtoehdoista",
+      "body": "Ryhmän ylläpitäjä voi nyt luoda kilpailun, johon kukaan ei lähetä ehdotuksia: lisää yksi kuva ja luettele vaihtoehdot, esimerkiksi konvehtirasian jokainen maku. Jokainen ryhmän jäsen valitsee kolme suosikkiaan järjestyksessä, ja tulokset kertovat, mikä vaihtoehto voitti. Valitse kilpailua luodessasi osallistumisen muodoksi Vain äänestys."
+    }
+  },
+  {
     "id": "2026-12-23-deadlines-in-details",
     "date": "2026-12-23",
     "notify": false,

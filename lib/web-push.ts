@@ -181,7 +181,7 @@ export function membershipNotification(outboxId: string, groupId: string, kind: 
   // What a newcomer can do now: join the one open competition, or see them all.
   const invitation = !offers ? "" : single
     ? (open.status === "voting"
-      ? { en: `Voting is open in ${competition}: join the audience to vote.`, fi: `Kilpailun ${competition} äänestys on käynnissä: liity yleisöön ja äänestä.` }
+      ? { en: `Voting is open in ${competition}: come and vote.`, fi: `Kilpailun ${competition} äänestys on käynnissä: tule äänestämään.` }
       : { en: `${competition} in ${group} is open for entries: take part or join the audience.`, fi: `Kilpailu ${competition} ryhmässä ${group} on avoinna: osallistu tai liity yleisöön.` })[language]
     : { en: `${open.count} competitions are open in ${group}: take part.`, fi: `Ryhmässä ${group} on ${open.count} avointa kilpailua: osallistu mukaan.` }[language];
   const body = kind === "competitions_open" ? invitation

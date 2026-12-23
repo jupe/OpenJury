@@ -1,13 +1,13 @@
 "use client";
 
 import EmptyState from "@/components/EmptyState";
-import Image from "next/image";
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
-import { failureMessage } from "@/lib/errors";
+import { acceptedImage, fitImage, uploadImage } from "@/lib/media";
+import { favouriteCount } from "@/lib/favourites";
 import { noteInstallTrigger } from "@/lib/install-timing";
 import AttendeeRoster from "@/components/AttendeeRoster";
 import TopicBanner from "@/components/TopicBanner";
@@ -17,16 +17,18 @@ import { placeMessage } from "@/lib/placing";
 import DateTimeInput from "@/components/DateTimeInput";
 import ThemeSelect from "@/components/ThemeSelect";
 import { topicOf, type Topic } from "@/lib/topics";
+import type { SubmissionType } from "@/components/CompetitionCard";
 import Breadcrumbs, { type Crumb } from "@/components/Breadcrumbs";
 import Button, { ButtonLink } from "@/components/Button";
 import Card from "@/components/Card";
 import Podium, { PlaceRosette, type PodiumPlace } from "@/components/Podium";
 import Rosette from "@/components/Rosette";
 import IconButton, { Icon, IconLink, type IconName } from "@/components/IconButton";
-import ImageLightbox from "@/components/ImageLightbox";
+import MediaGallery from "@/components/MediaGallery";
+import { FavouriteBallot, OptionList, VotePicture, type VoteOption } from "@/components/VoteOnly";
 import CompetitionReminders from "@/components/CompetitionReminders";
 import Toast, { type ToastMessage } from "@/components/Toast";
-import { StatusBadge, nextTransition, previousTransition } from "@/components/CompetitionStatus";
+import { StatusBadge, nextTransitionOf, previousTransitionOf } from "@/components/CompetitionStatus";
 import { accountLabel } from "@/lib/usernames";
 import { CompetitionRole, competitionRoleHelp, type CompetitionRoleName } from "@/components/Membership";
 import { useContextLocale, useLocale } from "@/lib/i18n";
@@ -49,70 +51,27 @@ function ErrorText({ error }: { error: string | LocalizedError }) {
   return <>{typeof error === "string" ? t(error) : t(error.message, { error: t(error.error ?? "Please try again.") })}</>;
 }
 
+/** A vote-only option's share of all points. */
+const formatShare = (score: number, locale: string) => new Intl.NumberFormat(
+  locale === "fi" ? "fi-FI" : "en",
+  { style: "percent", maximumFractionDigits: 1 },
+).format(score / 100);
+
 const formatPoints = (score: number, locale: string) => new Intl.NumberFormat(
   locale === "fi" ? "fi-FI" : "en",
   { maximumFractionDigits: 4 },
 ).format(score);
 
 const MAX_MEDIA_FILES = 5;
-const MAX_MEDIA_SIZE = 10 * 1024 * 1024;
-const NO_PENDING_FILES: File[] = [];
-const MEDIA_TYPES = new Map([
-  ["image/jpeg", "jpg"],
-  ["image/png", "png"],
-  ["image/webp", "webp"],
-  ["image/heic", "heic"],
-  ["image/heif", "heif"],
-]);
-const EXTENSION_TYPES: Record<string, string> = {
-  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", heic: "image/heic", heif: "image/heif",
-};
-
-/**
- * The file's image type. Some Android pickers and camera apps hand over
- * photos with no type (or a generic one), so the file name decides then.
- */
-function mediaType(file: File) {
-  if (MEDIA_TYPES.has(file.type)) return file.type;
-  if (file.type && file.type !== "application/octet-stream") return file.type;
-  return EXTENSION_TYPES[file.name.split(".").pop()?.toLowerCase() ?? ""] ?? file.type;
-}
-
-/**
- * A photo over the size limit, scaled down to fit when the browser can decode
- * it (phone cameras save 50 MB+ shots). Anything else is returned unchanged
- * and checked by the caller.
- */
-async function fitImage(file: File): Promise<File> {
-  if (file.size <= MAX_MEDIA_SIZE || !MEDIA_TYPES.has(mediaType(file)) || !("createImageBitmap" in window)) return file;
-  try {
-    const bitmap = await createImageBitmap(file);
-    for (const longest of [4096, 3072, 2048]) {
-      const scale = Math.min(1, longest / Math.max(bitmap.width, bitmap.height));
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.round(bitmap.width * scale);
-      canvas.height = Math.round(bitmap.height * scale);
-      canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
-      if (blob && blob.size <= MAX_MEDIA_SIZE) {
-        bitmap.close();
-        return new File([blob], file.name.replace(/\.[^.]*$/, "") + ".jpg", { type: "image/jpeg" });
-      }
-    }
-    bitmap.close();
-  } catch {
-    // HEIC and the like do not decode in most browsers: the size check explains.
-  }
-  return file;
-}
-
 type Competition = {
   id: string;
   name: string;
   description: string | null;
   rules: string | null;
   max_submission_images?: number;
-  submission_type?: "photo" | "text";
+  submission_type?: SubmissionType;
+  /** A vote-only competition's picture. */
+  vote_image_key?: string | null;
   allow_participant_voting: boolean;
   status: string;
   topic?: string | null;
@@ -194,7 +153,7 @@ function StoredDeadlines({ competition }: { competition: Competition }) {
       <h3 className="font-semibold">{t("Deadlines")}</h3>
       <dl className="space-y-1">
         {[
-          { label: "Submission deadline", at: competition.submission_deadline },
+          ...(competition.submission_type === "vote_only" ? [] : [{ label: "Submission deadline", at: competition.submission_deadline }]),
           { label: "Voting deadline", at: competition.voting_deadline },
           { label: "Results publication time", at: competition.results_publish_at },
         ].map(({ label, at }) => (
@@ -290,7 +249,7 @@ function SubmissionText({ text }: { text?: string | null }) {
 
 type Submission = { id: string; title: string; media_keys: string[]; submission_text?: string | null };
 type BlindEntry = { entry_number: number; media_keys: string[]; submission_text?: string | null };
-type AdminEntry = { id: string; creator_id: string; title: string; media_keys: string[]; submission_text?: string | null };
+type AdminEntry = { id: string; creator_id: string | null; title: string; media_keys: string[]; submission_text?: string | null };
 type CompetitionAttendee = {
   user_id: string;
   display_name: string;
@@ -313,7 +272,8 @@ type PublishedResult = {
   /** Null for members: only group admins learn how many ballots an entry got. */
   vote_count: number | null;
   title: string;
-  creator_id: string;
+  /** Null for a vote-only option. */
+  creator_id: string | null;
   creator_name: string;
   is_disqualified: boolean;
   media_keys?: string[] | null;
@@ -398,229 +358,6 @@ function WinnerCover({ client, mediaKey, title }: {
   );
 }
 
-function MediaGallery({
-  client,
-  mediaKeys,
-  label,
-  removeLabel,
-  onRemove,
-  pendingFiles = NO_PENDING_FILES,
-  onRemovePending,
-  featured = false,
-  thumb = false,
-}: {
-  client: ReturnType<typeof useAuth>["client"];
-  mediaKeys: string[];
-  label: string;
-  /** With onRemove, each image gets a remove button with this accessible name. */
-  removeLabel?: (key: string) => string;
-  onRemove?: (key: string) => void;
-  pendingFiles?: File[];
-  onRemovePending?: (index: number) => void;
-  /** For judging: the first photo spans the full width; the rest follow as thumbnails. */
-  featured?: boolean;
-  /**
-   * One small square of the first photo, with a count of the rest; it opens
-   * them all. "decorative" when the same photos are listed nearby.
-   */
-  thumb?: boolean | "decorative";
-}) {
-  const { t } = useLocale();
-  const [images, setImages] = useState<Array<{ key: string; url: string }>>([]);
-  const [pendingImages, setPendingImages] = useState<Array<{ key: string; url: string; fileIndex: number }>>([]);
-  const [error, setError] = useState("");
-  const [visible, setVisible] = useState(false);
-  const [openAt, setOpenAt] = useState<number | null>(null);
-  const gallery = useRef<HTMLDivElement>(null);
-  const keyList = (thumb === "decorative" ? mediaKeys.slice(0, 1) : mediaKeys).join("\n");
-
-  useEffect(() => {
-    const element = gallery.current;
-    if (!element) return;
-    if (!("IntersectionObserver" in window)) {
-      void Promise.resolve().then(() => setVisible(true));
-      return;
-    }
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        setVisible(true);
-        observer.disconnect();
-      }
-    }, { rootMargin: "200px" });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    if (!visible) return;
-    let active = true;
-    const urls: string[] = [];
-    void (async () => {
-      try {
-        await Promise.resolve();
-        if (!active) return;
-        setError("");
-        setImages([]);
-        for (const key of keyList ? keyList.split("\n") : []) {
-          const { data, error: downloadError } = await client.storage
-            .from("competition-submissions")
-            .download(key);
-          if (!active) return;
-          if (downloadError) throw downloadError;
-          const url = URL.createObjectURL(data);
-          urls.push(url);
-          setImages((current) => [...current, { key, url }]);
-        }
-      } catch {
-        if (active) setError("Some private media could not be loaded.");
-      }
-    })();
-    return () => {
-      active = false;
-      for (const url of urls) URL.revokeObjectURL(url);
-    };
-  }, [client, keyList, visible]);
-
-  useEffect(() => {
-    let active = true;
-    const urls: string[] = [];
-    void Promise.resolve().then(() => {
-      if (!active) return;
-      setPendingImages(pendingFiles.map((file, fileIndex) => {
-        const url = URL.createObjectURL(file);
-        urls.push(url);
-        return {
-          key: `pending:${fileIndex}:${file.name}`,
-          url,
-          fileIndex,
-        };
-      }));
-    });
-    return () => {
-      active = false;
-      urls.forEach((url) => URL.revokeObjectURL(url));
-    };
-  }, [pendingFiles]);
-
-  const shown: Array<{ key: string; url: string; fileIndex?: number }> = [
-    ...images.filter(({ key }) => mediaKeys.includes(key)),
-    ...pendingImages,
-  ];
-  const [lead, ...rest] = featured ? shown : [];
-  if (thumb) {
-    return (
-      <div ref={gallery} className="relative size-14 shrink-0 overflow-hidden rounded-lg bg-slate-100">
-        {shown[0] && thumb === "decorative" && (
-          <Image src={shown[0].url} alt="" width={112} height={112} unoptimized className="size-full object-cover" />
-        )}
-        {shown[0] && thumb !== "decorative" && (
-          <button type="button" title={t("Open gallery")} onClick={() => setOpenAt(0)} className="block size-full cursor-zoom-in">
-            <Image src={shown[0].url} alt={`${label} 1`} width={112} height={112} unoptimized className="size-full object-cover" />
-          </button>
-        )}
-        {mediaKeys.length > 1 && (
-          <span aria-hidden className="pointer-events-none absolute right-0.5 bottom-0.5 rounded-full bg-slate-900/75 px-1.5 text-xs font-semibold text-white">+{mediaKeys.length - 1}</span>
-        )}
-        {error && <span role="alert" className="sr-only">{t(error)}</span>}
-        {openAt !== null && shown.length > 0 && (
-          <ImageLightbox images={shown} label={label} start={Math.min(openAt, shown.length - 1)} onClose={() => setOpenAt(null)} />
-        )}
-      </div>
-    );
-  }
-  return (
-    <div ref={gallery} className={featured && mediaKeys.length ? "space-y-2" : mediaKeys.length || pendingFiles.length ? "min-h-24 sm:min-h-28" : ""}>
-      {error && mediaKeys.length > 0 && <p role="alert">{t(error)}</p>}
-      {featured && mediaKeys.length > 0 && (
-        // The space is held while the photo loads, so the ballot below doesn't jump.
-        <div className="featured-photo aspect-[4/3] w-full overflow-hidden rounded-xl bg-slate-100">
-          {lead && (
-            <button
-              type="button"
-              title={t("Open gallery")}
-              onClick={() => setOpenAt(0)}
-              className="block size-full cursor-zoom-in"
-            >
-              <Image
-                src={lead.url}
-                alt={`${label} 1`}
-                width={1200}
-                height={900}
-                unoptimized
-                className="size-full object-contain"
-              />
-            </button>
-          )}
-        </div>
-      )}
-      {featured && mediaKeys.length > 1 && (
-        // Held before any download finishes: thumbnail, its 1 px border each side, and pb-1.
-        // No scrollbar, which would add its own height once many photos overflow;
-        // the row still scrolls by swipe, wheel and keyboard focus.
-        <ul className="flex min-h-[4.375rem] snap-x gap-2 overflow-x-auto pb-1 [scrollbar-width:none] sm:min-h-[5.375rem] [&::-webkit-scrollbar]:hidden">
-          {rest.map((image, index) => (
-            <li key={image.key} className="shrink-0 snap-start">
-              <button
-                type="button"
-                title={t("Open gallery")}
-                onClick={() => setOpenAt(index + 1)}
-                className="block cursor-zoom-in overflow-hidden rounded-lg border border-slate-200 hover:border-indigo-400"
-              >
-                <Image src={image.url} alt={`${label} ${index + 2}`} width={160} height={160} unoptimized className="h-16 w-16 object-cover sm:h-20 sm:w-20" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {!featured && shown.length > 0 && (
-        <ul className="flex snap-x gap-2 overflow-x-auto pb-1">
-          {shown.map((image, index) => (
-            <li key={image.key} className="relative shrink-0 snap-start">
-              <button
-                type="button"
-                title={t("Open gallery")}
-                onClick={() => setOpenAt(index)}
-                className="block cursor-zoom-in overflow-hidden rounded-lg border border-slate-200 hover:border-indigo-400"
-              >
-                <Image
-                  src={image.url}
-                  alt={`${label} ${index + 1}`}
-                  width={224}
-                  height={224}
-                  unoptimized
-                  className="h-24 w-24 object-cover sm:h-28 sm:w-28"
-                />
-              </button>
-              {onRemove && (removeLabel || onRemovePending) && (
-                <button
-                  type="button"
-                  aria-label={image.fileIndex !== undefined
-                    ? t("Remove image {number}", { number: mediaKeys.length + image.fileIndex + 1 })
-                    : removeLabel?.(image.key)}
-                  title={image.fileIndex !== undefined
-                    ? t("Remove image {number}", { number: mediaKeys.length + image.fileIndex + 1 })
-                    : removeLabel?.(image.key)}
-                  onClick={() => image.fileIndex !== undefined
-                    ? onRemovePending?.(image.fileIndex)
-                    : onRemove(image.key)}
-                  className="absolute top-0 right-0 flex size-11 cursor-pointer items-start justify-end p-1"
-                >
-                  <span className="flex size-6 items-center justify-center rounded-full bg-slate-900/75 text-white hover:bg-red-700">
-                    <Icon name="cancel" className="size-4" />
-                  </span>
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-      {openAt !== null && shown.length > 0 && (
-        <ImageLightbox images={shown} label={label} start={Math.min(openAt, shown.length - 1)} onClose={() => setOpenAt(null)} />
-      )}
-    </div>
-  );
-}
-
 /**
  * The current phase's deadline as time left: "Voting closes in 5 days", with
  * the exact time beside it from 640 px up. Once it has passed it leaves the
@@ -644,6 +381,18 @@ function Deadline({ at, upcoming }: { at: string; upcoming: string }) {
   );
 }
 
+/** What starting the competition with emails did. */
+function startMessage(voteOnly: boolean, pending: boolean) {
+  if (voteOnly) {
+    return pending
+      ? "Voting is open, but some emails could not be sent. Retry notifications."
+      : "Voting is open. Notification emails sent.";
+  }
+  return pending
+    ? "Submissions are open, but some emails could not be sent. Retry notifications."
+    : "Submissions are open. Notification emails sent.";
+}
+
 type NextStep = { heading?: string; message: string; values?: Record<string, string | number>; href?: string; action?: string };
 
 /**
@@ -651,8 +400,9 @@ type NextStep = { heading?: string; message: string; values?: Record<string, str
  * title so it needs no scrolling; the deadlines are right above it. Null when
  * the page below already says it.
  */
-function memberNextStep({ status, role, submissionOpen, votingOpen, canVote, hasEntry, voted, total }: {
+function memberNextStep({ status, voteOnly, role, submissionOpen, votingOpen, canVote, hasEntry, voted, total }: {
   status: string;
+  voteOnly: boolean;
   role: CompetitionRoleName | null;
   submissionOpen: boolean;
   votingOpen: boolean;
@@ -672,6 +422,11 @@ function memberNextStep({ status, role, submissionOpen, votingOpen, canVote, has
   }
   if (status === "voting" && !votingOpen) {
     return { heading: "Voting closed", message: "The voting deadline has passed. Preliminary results are not available to members." };
+  }
+  if (status === "voting" && voteOnly) {
+    return voted
+      ? { heading: "You have voted", message: "You can change your vote until voting closes.", href: "#ballot", action: "See your vote" }
+      : { message: "Choose your favourites in order.", href: "#ballot", action: "Vote now" };
   }
   if (status === "voting") {
     if (!role) return { message: "Join as audience to vote on the entries.", href: "#take-part", action: "Take part" };
@@ -742,6 +497,8 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const [role, setRole] = useState<CompetitionRoleName | null>(null);
   const [submission, setSubmission] = useState<Submission | null>(null);
   const [blindEntries, setBlindEntries] = useState<BlindEntry[]>([]);
+  /** A vote-only competition's options, while its voting is open. */
+  const [voteOptions, setVoteOptions] = useState<VoteOption[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [ballotScores, setBallotScores] = useState<Record<number, Record<string, string>>>({});
   // Scores as last saved on the server; an entry listed here has been voted on.
@@ -810,6 +567,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       setGroupRole(null);
       setSubmission(null);
       setBlindEntries([]);
+      setVoteOptions([]);
       setCategories([]);
       setBallotScores({});
       setSavedBallots({});
@@ -818,7 +576,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     }
     try {
       const result = await client.from("competitions")
-        .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name,default_locale),competition_participants(role)")
+        .select("id,group_id,name,description,rules,max_submission_images,submission_type,vote_image_key,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name,default_locale),competition_participants(role)")
         .eq("id", competitionId)
         .maybeSingle();
       if (result.error || !result.data) {
@@ -830,6 +588,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           setCompetition(null);
           setSubmission(null);
           setBlindEntries([]);
+          setVoteOptions([]);
           setPublishedResults([]);
           setPublishedCategoryResults([]);
           setEditingId(null);
@@ -851,9 +610,10 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       setVotingOpen(isVotingOpen);
       const myRole = result.data.competition_participants?.[0]?.role ?? null;
       setRole(myRole);
-      const isBallotOpen = isVotingOpen && (myRole === "audience"
+      const voteOnly = result.data.submission_type === "vote_only";
+      const isBallotOpen = !voteOnly && isVotingOpen && (myRole === "audience"
         || (myRole === "participant" && result.data.allow_participant_voting));
-      const [membership, mine, blind, categoryResult, savedBallot, finalResults, finalCategories] = await Promise.all([
+      const [membership, mine, blind, categoryResult, savedBallot, finalResults, finalCategories, options] = await Promise.all([
         client.from("group_members").select("role")
           .eq("group_id", result.data.group_id).eq("user_id", session.user.id).maybeSingle(),
         client.rpc("get_my_submission", { p_competition_id: competitionId }),
@@ -870,6 +630,9 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           : Promise.resolve({ data: [], error: null }),
         result.data.status === "results_published"
           ? client.rpc("get_published_competition_category_results", { p_competition_id: competitionId })
+          : Promise.resolve({ data: [], error: null }),
+        voteOnly && isVotingOpen
+          ? client.rpc("get_vote_options", { p_competition_id: competitionId })
           : Promise.resolve({ data: [], error: null }),
       ]);
       // Only decides whether to offer the admin page; the server enforces access.
@@ -904,6 +667,11 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         setError(localizedFailure("Unable to load published category winners: {error}", finalCategories.error));
         return;
       }
+      if (options.error) {
+        setError(localizedFailure("Unable to load the options: {error}", options.error));
+        return;
+      }
+      setVoteOptions((options.data || []) as VoteOption[]);
       setBlindEntries((blind.data || []) as BlindEntry[]);
       setCategories((categoryResult.data || []) as Category[]);
       setPublishedResults((finalResults.data || []) as PublishedResult[]);
@@ -1014,7 +782,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
     setEditing(false);
     requestAnimationFrame(() => editButton.current?.focus());
   }
-  const canVote = role === "audience" || (role === "participant" && competition?.allow_participant_voting);
+  const canVote = competition?.submission_type !== "vote_only" && (role === "audience" || (role === "participant" && competition?.allow_participant_voting));
   const activeMedia = (submission?.media_keys || []).filter((key) => !removedKeys.includes(key));
   const maxSubmissionImages = competition?.max_submission_images ?? MAX_MEDIA_FILES;
 
@@ -1040,7 +808,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       if (!append) setNewFiles([]);
       return;
     }
-    if (selected.some((file) => !MEDIA_TYPES.has(mediaType(file)) || file.size < 1 || file.size > MAX_MEDIA_SIZE)) {
+    if (!selected.every(acceptedImage)) {
       setError(t("Choose JPEG, PNG, WebP, HEIC, or HEIF images no larger than 10 MB each."));
       if (!append) setNewFiles([]);
       return;
@@ -1117,20 +885,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       }
 
       for (const file of newFiles) {
-        const type = mediaType(file);
-        const extension = MEDIA_TYPES.get(type);
-        if (!extension) throw new Error(t("Choose a supported image type."));
-        const key = `${competitionId}/${savedEntryId}/${crypto.randomUUID()}.${extension}`;
-        const { error: uploadError } = await client.storage
-          .from("competition-submissions")
-          // Storage reads the type from the file itself (sent as a form part),
-          // so a file that came without one gets it set here.
-          .upload(key, file.type === type ? file : new File([file], file.name, { type }), {
-            cacheControl: "0",
-            contentType: type,
-            upsert: false,
-          });
-        if (uploadError) throw uploadError;
+        const key = await uploadImage(client, `${competitionId}/${savedEntryId}`, file);
         uploaded.push(key);
       }
 
@@ -1340,6 +1095,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   if (loading) return <>{pageHeading}<p role="status">{t("Loading competition…")}</p></>;
   if (!competition) return <>{pageHeading}<p role="alert"><ErrorText error={error || { message: "Competition is unavailable." }} /></p></>;
 
+  const voteOnly = competition.submission_type === "vote_only";
   // Entries this member can vote on, and how many already hold a recorded vote.
   // A vote counts once a complete ballot is saved, even while it is being revised.
   const votedCount = blindEntries.filter((entry) => {
@@ -1348,17 +1104,18 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   }).length;
   const step = memberNextStep({
     status: competition.status,
+    voteOnly,
     role,
     submissionOpen,
     votingOpen,
     canVote: !!canVote,
     hasEntry: !!submission,
-    voted: votedCount,
+    voted: voteOnly ? voteOptions.filter((option) => option.choice !== null).length : votedCount,
     total: blindEntries.length,
   });
-  const hasInfo = !!(competition.description || competition.rules || categories.length > 0
+  const hasInfo = !!(competition.description || competition.rules || (!voteOnly && categories.length > 0)
     || competition.submission_deadline || competition.voting_deadline || competition.results_publish_at
-    || (role && ["draft", "submission", "voting"].includes(competition.status)));
+    || (role && !voteOnly && ["draft", "submission", "voting"].includes(competition.status)));
 
   // The member's own entry, as the first thing they look for once it is in.
   const ownEntry = submission && role === "participant" && ["submission", "voting"].includes(competition.status) && !showForm && (
@@ -1470,7 +1227,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
             </div>
           )}
           {competition.status === "voting" && ownEntry}
-          {role && ["draft", "submission", "voting"].includes(competition.status) && (
+          {role && !voteOnly && ["draft", "submission", "voting"].includes(competition.status) && (
             <CompetitionRole
               inline
               competitionId={competitionId}
@@ -1482,11 +1239,15 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
             />
           )}
         </section>
+        {/* While voting is open the picture is above the options instead. */}
+        {competition.vote_image_key && !(competition.status === "voting" && votingOpen) && (
+          <VotePicture imageKey={competition.vote_image_key} name={competition.name} />
+        )}
         {hasInfo && (
           <CompetitionInfo
             competition={competition}
-            categories={categories}
-            roleHelp={role && ["draft", "submission", "voting"].includes(competition.status)
+            categories={voteOnly ? [] : categories}
+            roleHelp={role && !voteOnly && ["draft", "submission", "voting"].includes(competition.status)
               ? competitionRoleHelp({ status: competition.status, role, hasEntry: !!submission, allowParticipantVoting: competition.allow_participant_voting })
               : null}
             open={infoOpen}
@@ -1496,7 +1257,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         )}
       </Card>
 
-      {!role && ["draft", "submission", "voting"].includes(competition.status) && (
+      {!role && !voteOnly && ["draft", "submission", "voting"].includes(competition.status) && (
         <CompetitionRole
           competitionId={competitionId}
           status={competition.status}
@@ -1624,6 +1385,17 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         <Button disabled={saving} onClick={() => void retryCleanup()}>{t("Retry media cleanup")}</Button>
       )}
 
+      {voteOnly && competition.status === "voting" && votingOpen && voteOptions.length > 0 && (
+        <Card id="ballot" title={t(favouriteCount(voteOptions.length) === 1 ? "Choose your favourite" : "Choose your {count} favourites", { count: favouriteCount(voteOptions.length) })}>
+          {competition.vote_image_key && <VotePicture imageKey={competition.vote_image_key} name={competition.name} />}
+          <FavouriteBallot
+            key={competitionId}
+            competitionId={competitionId}
+            options={voteOptions}
+            onSaved={() => { noteInstallTrigger("voted"); void load(); }}
+          />
+        </Card>
+      )}
       {competition.status === "voting" && votingOpen && canVote && (
         <Card id="ballot" title={t("Anonymous entries")}>
           <p className="text-sm text-slate-600">
@@ -1764,10 +1536,10 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
             <section className="mb-6">
               <h2 className="sr-only">{t("Top 3 winners")}</h2>
               <Podium label={t("Top 3 winners")} spots={podium.map((result) => ({
-                key: `${result.rank}:${result.creator_id}`,
+                key: `${result.rank}:${result.creator_id ?? result.title}`,
                 place: result.rank as PodiumPlace,
                 name: result.title,
-                detail: <>
+                detail: voteOnly ? <span className="block">{t("{share} of points", { share: formatShare(result.score ?? 0, locale) })}</span> : <>
                   <span className="block">{accountLabel(result.creator_name) || t("Participant")}</span>
                   {result.score !== null && <span className="block">{formatPoints(result.score, locale)} {t(result.score === 1 ? "point" : "points")}</span>}
                 </>,
@@ -1777,21 +1549,26 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
           {publishedResults.length ? (
             <ol className="space-y-3">
               {publishedResults.map((result) => (
-                <li key={`${result.rank}:${result.creator_id}`} className={`space-y-2 rounded-xl border border-slate-200 p-4 ${result.rank === 1 && !result.is_disqualified ? "winner-result" : ""}`}>
+                <li key={`${result.rank}:${result.creator_id ?? result.title}`} className={`space-y-2 rounded-xl border border-slate-200 p-4 ${result.rank === 1 && !result.is_disqualified ? "winner-result" : ""}`}>
                   <div className="flex items-start gap-3">
                     {!result.is_disqualified && result.rank >= 1 && result.rank <= 3 && (
                       <PlaceRosette place={result.rank as PodiumPlace} className="h-12 w-10" />
                     )}
                     <div className="min-w-0 flex-1 space-y-1">
                       <h2 className="font-semibold">{t("Rank {rank}: {title}", { rank: result.rank, title: result.title })}</h2>
-                      <p>{t("Submitted by {name}", { name: accountLabel(result.creator_name) || t("Participant") })}</p>
+                      {!voteOnly && <p>{t("Submitted by {name}", { name: accountLabel(result.creator_name) || t("Participant") })}</p>}
                     </div>
                   </div>
                   {result.media_keys && result.media_keys.length > 0 && (
                     <MediaGallery client={client} mediaKeys={result.media_keys} label={`${result.title} image`} />
                   )}
                   <SubmissionText text={result.submission_text} />
-                  {result.is_disqualified
+                  {voteOnly ? (
+                    <p>
+                      <span className="result-score text-slate-900">{t("{share} of points", { share: formatShare(result.score ?? 0, locale) })}</span>
+                      {isAdmin && result.vote_count !== null && <> · {t("Chosen by {count}", { count: result.vote_count })}</>}
+                    </p>
+                  ) : result.is_disqualified
                     ? <p>{t("Disqualified")}</p>
                     : <p><span className="result-score text-slate-900">{result.score === null ? "—" : `${formatPoints(result.score, locale)} ${t(result.score === 1 ? "point" : "points")}`}</span>
                       {/* How many voted is participation, which only admins follow. */}
@@ -1904,7 +1681,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         const [submissionResult, competitionResult, attendeeResult, participationResult, roleResult, notificationResult, pushResult, categoryResult] = await Promise.all([
           client.rpc("get_admin_submissions", { p_competition_id: competitionId }),
           client.from("competitions")
-            .select("id,group_id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name,default_locale)")
+            .select("id,group_id,name,description,rules,max_submission_images,submission_type,vote_image_key,allow_participant_voting,status,topic,submission_deadline,voting_deadline,results_publish_at,groups(name,default_locale)")
             .eq("id", competitionId).maybeSingle(),
           client.rpc("get_admin_competition_attendees", { p_competition_id: competitionId }),
           client.rpc("get_admin_competition_participation_progress", { p_competition_id: competitionId }),
@@ -1963,7 +1740,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         if (!notificationResult.error) {
           setNotificationsPending(notificationResult.data === true);
           if (notificationResult.data === true) {
-            setNotificationMessage("Submissions are open, but some emails could not be sent. Retry notifications.");
+            setNotificationMessage(startMessage(competitionResult.data.submission_type === "vote_only", true));
           }
         }
         if (competitionResult.data.status === "review_pending") {
@@ -2063,9 +1840,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
     }
     const pending = result.notificationsSent !== true;
     setNotificationsPending(pending);
-    setNotificationMessage(pending
-      ? "Submissions are open, but some emails could not be sent. Retry notifications."
-      : "Submissions are open. Notification emails sent.");
+    setNotificationMessage(startMessage(competition?.submission_type === "vote_only", pending));
   }
 
   async function retryStartNotifications() {
@@ -2104,7 +1879,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   }
 
   async function advance() {
-    const step = nextTransition[competitionStatus];
+    const step = nextTransitionOf(competitionStatus, competition?.submission_type === "vote_only");
     if (!step || transitioning || !window.confirm(t(step.confirm))) return;
     setTransitioning(true);
     setTransitionError(null);
@@ -2130,7 +1905,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   }
 
   async function revert() {
-    const step = previousTransition[competitionStatus];
+    const step = previousTransitionOf(competitionStatus, competition?.submission_type === "vote_only");
     if (!step || transitioning || !window.confirm(t(step.confirm))) return;
     setTransitioning(true);
     setTransitionError(null);
@@ -2275,10 +2050,11 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
     );
   }
   if (error && !competition) return <p role="alert"><ErrorText error={error} /></p>;
-  const step = nextTransition[competitionStatus];
-  const previousStep = previousTransition[competitionStatus];
+  const voteOnly = competition?.submission_type === "vote_only";
+  const step = nextTransitionOf(competitionStatus, voteOnly);
+  const previousStep = previousTransitionOf(competitionStatus, voteOnly);
 
-  const attendeeName = (userId: string) =>
+  const attendeeName = (userId: string | null) =>
     attendees.find((attendee) => attendee.user_id === userId)?.display_name || t("Participant");
 
   const tabs = availableAdminTabs(competitionStatus);
@@ -2288,7 +2064,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const tabLabels: Record<AdminTab, { label: string; count?: number; icon: IconName }> = {
     overview: { label: t("Overview"), icon: "gauge" },
     attendees: { label: t("Attendees"), count: attendees.length, icon: "people" },
-    entries: { label: t("Entries"), count: entries.length, icon: "images" },
+    entries: { label: t(voteOnly ? "Options" : "Entries"), count: entries.length, icon: voteOnly ? "ballot" : "images" },
     results: { label: t("Results"), icon: "trophy" },
     settings: { label: t("Settings"), icon: "settings" },
   };
@@ -2329,7 +2105,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                   onChange={(event) => setNotifyMembers(event.target.checked)}
                   className="h-11 w-11 shrink-0 accent-indigo-600"
                 />
-                {t("Email existing group members when submissions open")}
+                {t(voteOnly ? "Email existing group members when voting opens" : "Email existing group members when submissions open")}
               </label>
             )}
             <p className="text-sm text-slate-600">
@@ -2381,20 +2157,23 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
       {panel("overview", (
         <Card title={t("Progress")}>
           {competition && <Deadlines competition={competition} />}
-          <dl className="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-3">
-            {[
+          <dl className={`grid gap-2 rounded-xl bg-slate-50 p-3 ${voteOnly ? "grid-cols-2" : "grid-cols-3"}`}>
+            {(voteOnly ? [
+              { label: "Options", count: entries.length },
+              { label: "Has voted", count: participationProgress?.complete_ballot_count ?? 0 },
+            ] : [
               { label: "Joined", count: participationProgress?.joined_count ?? 0 },
               { label: "Submitted", count: attendees.filter((attendee) => attendee.has_submission).length },
               { label: "Has voted", count: attendees.filter((attendee) => attendee.has_voted).length },
-            ].map(({ label, count }) => (
+            ]).map(({ label, count }) => (
               <div key={label} className="min-w-0">
                 <dt className="text-xs font-medium">{t(label)}</dt>
                 <dd className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">{count}</dd>
               </div>
             ))}
           </dl>
-          <div className="grid gap-3 rounded-xl border border-slate-200 p-3 sm:grid-cols-2">
-            <div>
+          <div className={`grid gap-3 rounded-xl border border-slate-200 p-3 ${voteOnly ? "" : "sm:grid-cols-2"}`}>
+            {!voteOnly && <div>
               <p className="text-sm font-medium">
                 {t(participationProgress?.participant_count === 1 ? "Submission completion: {complete} of {expected} participant" : "Submission completion: {complete} of {expected} participants", {
                   complete: participationProgress?.submitted_count ?? 0,
@@ -2410,7 +2189,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                 max={Math.max(participationProgress?.participant_count ?? 0, 1)}
                 className="mt-1 h-2 w-full accent-indigo-600"
               />
-            </div>
+            </div>}
             <div>
               <p className="text-sm font-medium">
                 {t(participationProgress?.eligible_voter_count === 1 ? "Complete ballots: {complete} of {eligible} eligible voter" : "Complete ballots: {complete} of {eligible} eligible voters", {
@@ -2451,7 +2230,11 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         <Card title={t("Competition attendees")}>
           {attendees.length ? (
             <AttendeeRoster
-              attendees={attendees.map((attendee) => ({ ...attendee, takesPartAs: competitionRoles[attendee.user_id] }))}
+              attendees={attendees.map((attendee) => ({
+                ...attendee,
+                // Every group member may vote, with or without a saved role.
+                takesPartAs: voteOnly && attendee.role !== "former member" ? "audience" : competitionRoles[attendee.user_id],
+              }))}
               status={competitionStatus}
               participantsVote={!!competition?.allow_participant_voting}
               textEntries={competition?.submission_type === "text"}
@@ -2461,7 +2244,14 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
       ))}
 
       {panel("entries", (
-        <Card title={t("Private submission review")}>
+        voteOnly ? (
+          <Card title={t("Options")}>
+            {competition?.vote_image_key
+              ? <VotePicture imageKey={competition.vote_image_key} name={competition.name} />
+              : <p>{t("Add a picture by editing the draft. Voting cannot open without one.")}</p>}
+            <OptionList competitionId={competitionId} version={attempt} />
+          </Card>
+        ) : <Card title={t("Private submission review")}>
           {entries.length ? (
             <ul className="grid gap-4 md:grid-cols-2">
               {entries.map((entry) => (
@@ -2497,15 +2287,19 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
           {reviewResults && (
             <Card title={t("Preliminary rankings (admins only)")}>
               <p>{t("Review the preliminary rankings below, then publish the final results.")}</p>
-              <p>{t("Scores average absolute points across categories equally. Ties share a rank; only complete ballots count.")}</p>
+              <p>{t(voteOnly
+                ? "A favourite gives 3 points, the second 2 and the third 1. Ties share a rank."
+                : "Scores average absolute points across categories equally. Ties share a rank; only complete ballots count.")}</p>
               <ul className="space-y-4">
                 {reviewResults.map((entry) => (
                   <li key={entry.entry_id} className="rounded border border-slate-200 p-4">
                     <h3 className="break-words font-semibold">
                       {entry.rank === null ? t("Not ranked") : t("Rank {rank}", { rank: entry.rank })}: {entry.title}
                     </h3>
-                    <p className="break-words text-sm text-slate-600">{t("Submitted by {name}", { name: attendeeName(entry.creator_id) })}</p>
-                    {!entry.is_disqualified && (
+                    {!voteOnly && <p className="break-words text-sm text-slate-600">{t("Submitted by {name}", { name: attendeeName(entry.creator_id) })}</p>}
+                    {voteOnly ? (
+                      <p>{t("{share} of points", { share: formatShare(entry.score ?? 0, locale) })} · {t("Chosen by {count}", { count: entry.vote_count })}</p>
+                    ) : !entry.is_disqualified && (
                       <p>{entry.score === null ? t("No complete ballots") : `${formatPoints(entry.score, locale)} ${t(entry.score === 1 ? "point" : "points")}`}
                         {" · "}{t(entry.vote_count === 1 ? "1 complete ballot" : "{count} complete ballots", { count: entry.vote_count })}</p>
                     )}
@@ -2539,7 +2333,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                     {pendingMediaCleanup[entry.entry_id]?.length > 0 && (
                       <IconButton icon="retry" aria-label={t("Retry private image cleanup")} onClick={() => void retryMediaCleanup(entry.entry_id)} />
                     )}
-                    {!entry.is_disqualified && (
+                    {!voteOnly && !entry.is_disqualified && (
                       <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,14rem)_auto]">
                         <label className="col-span-2 min-w-0 sm:col-span-1">{t("Disqualification reason")}
                           <input
@@ -2577,7 +2371,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                   </li>
                 ))}
               </ul>
-              {reviewCategories.filter((category) => category.rank === 1).length > 0 && (
+              {!voteOnly && reviewCategories.filter((category) => category.rank === 1).length > 0 && (
                 <section className="mt-6 space-y-2">
                   <h3 className="text-lg font-semibold">{t("Preliminary category winners")}</h3>
                   {reviewCategories.filter((category) => category.rank === 1).map((winner) => (
@@ -2641,7 +2435,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
           )}
         >
           {competitionStatus === "draft" && (
-            <p>{t("Edit scoring categories, event type, and deadlines before opening submissions.")}</p>
+            <p>{t(voteOnly ? "Edit the picture, options, and deadline before opening voting." : "Edit scoring categories, event type, and deadlines before opening submissions.")}</p>
           )}
           {detailsDraft ? (
             <form onSubmit={saveDetails} className="space-y-4" aria-busy={savingDetails}>
@@ -2656,7 +2450,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                 <label className="block">{t("Rules (optional)")}
                   <textarea maxLength={10000} rows={4} value={detailsDraft.rules} onChange={(event) => setDetailsDraft({ ...detailsDraft, rules: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
                 </label>
-                {competition.submission_type !== "text" && (
+                {!voteOnly && competition.submission_type !== "text" && (
                   <label className="block">{t("Maximum photos per entry")}
                     <input type="number" inputMode="numeric" required min={1} max={20} value={detailsDraft.maxSubmissionImages} onChange={(event) => setDetailsDraft({ ...detailsDraft, maxSubmissionImages: Number(event.target.value) })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
                   </label>
@@ -2668,7 +2462,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                       { key: "submission", label: "Submission deadline", clear: "Remove submission deadline" },
                       { key: "voting", label: "Voting deadline", clear: "Remove voting deadline" },
                       { key: "publish", label: "Results publication time", clear: "Remove results publication time" },
-                    ] as const).map(({ key, label, clear }) => (
+                    ] as const).filter(({ key }) => !voteOnly || key !== "submission").map(({ key, label, clear }) => (
                       <div key={key}>
                         <label htmlFor={`competition-schedule-${key}`}>{t(label)}</label>
                         <DateTimeInput
@@ -2680,7 +2474,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                         />
                       </div>
                     ))}
-                    <p className="text-sm text-slate-600">{t(competition.status === "submission"
+                    <p className="text-sm text-slate-600">{t(competition.status === "submission" || voteOnly
                       ? "Without a deadline, you close the phase yourself."
                       : "Submissions have closed, so their deadline can only be removed. Without a voting deadline, you close voting yourself.")}</p>
                   </fieldset>
@@ -2697,7 +2491,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
             </form>
           ) : (
             <>
-              <CompetitionDetails competition={competition} categories={competitionCategories} />
+              <CompetitionDetails competition={competition} categories={voteOnly ? [] : competitionCategories} />
               {!competition.description && !competition.rules && (
                 <p className="text-sm">{t("Description and rules have not been added yet.")}</p>
               )}

@@ -212,6 +212,9 @@ stored size, MIME/extension match, and ownership before attaching any media.
 Participants can remove already-submitted images while submissions are open:
 remove the image and save the submission to persist the removal and delete the
 unreferenced Storage object. Referenced images cannot be deleted directly.
+The picture of a vote-only competition (migration 59) can be written only by the
+group's admins and only while the competition is a draft. Members can read it
+once voting opens.
 
 Run `supabase/tests/group_access.sql`,
 `supabase/tests/group_management.sql`,

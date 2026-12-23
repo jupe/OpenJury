@@ -10,11 +10,15 @@ import { relativeTime } from "@/lib/relativeTime";
 import { PlaceRosette } from "@/components/Podium";
 import { placeMessage, type MyResult } from "@/lib/placing";
 
+/** What members do: submit photos or text, or only vote on the options an admin listed. */
+export type SubmissionType = "photo" | "text" | "vote_only";
+
 /** What a competition card needs; the group page, Home and the Competitions page each load more. */
 export type CardCompetition = {
   id: string;
   name: string;
   status: string;
+  submission_type?: SubmissionType;
   submission_deadline: string | null;
   voting_deadline: string | null;
   /** Picks the illustrated banner; missing or unknown shows "other". */
@@ -135,6 +139,8 @@ function CompetitionSummary({ competition, progress, now }: { competition: CardC
   const deadline = phaseDeadline(competition);
   const until = deadline ? Date.parse(deadline) - now : Infinity;
   const entries = (count: number) => t(count === 1 ? "1 entry" : "{count} entries", { count });
+  // Vote-only options are not entries anyone submitted.
+  const voteOnly = competition.submission_type === "vote_only";
   let stats: ReactNode = null;
   if (progress && competition.status === "submission") {
     stats = (
@@ -152,7 +158,7 @@ function CompetitionSummary({ competition, progress, now }: { competition: CardC
   } else if (progress && (competition.status === "voting" || competition.status === "review_pending")) {
     stats = (
       <>
-        <span className="tabular-nums">{entries(progress.submitted_count)}</span>
+        {!voteOnly && <span className="tabular-nums">{entries(progress.submitted_count)}</span>}
         {progress.eligible_voter_count > 0 && (
           <ProgressMeter
             label={t("{done} of {total} voted", { done: progress.complete_ballot_count, total: progress.eligible_voter_count })}
@@ -165,7 +171,7 @@ function CompetitionSummary({ competition, progress, now }: { competition: CardC
   } else if (progress && competition.status === "results_published") {
     stats = (
       <span className="tabular-nums">
-        {entries(progress.submitted_count)} · {t(progress.complete_ballot_count === 1 ? "1 voted" : "{count} voted", { count: progress.complete_ballot_count })}
+        {!voteOnly && <>{entries(progress.submitted_count)} · </>}{t(progress.complete_ballot_count === 1 ? "1 voted" : "{count} voted", { count: progress.complete_ballot_count })}
       </span>
     );
   }
