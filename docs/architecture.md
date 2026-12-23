@@ -122,6 +122,11 @@ competition opened from a group page still highlights Competitions; its
 breadcrumb (Groups › group › competition) leads back to the group. New
 competitions are created from their group's page.
 
+Group admins see the group page as three tabs: **Competitions** (first, and the
+default), **Members**, and **Settings**. `?tab=members` and `?tab=settings` open
+the others. A badge on Members counts join requests waiting for an answer.
+Members see the competitions without tabs.
+
 ## Roles
 
 | Role | Who | Can |
@@ -154,7 +159,7 @@ the database. When Supabase is not configured, `/dashboard`, `/group/demo`,
 views with fictional data. Demo interactions are disabled and never reach
 Supabase.
 
-Group admins can expand **Invite people** on the group page to create invite
+Group admins can expand **Invite people** in the group page's Members tab to create invite
 links and show a QR code for each link. Scanning opens the same `/invite/[token]`
 sign-in and joining flow as the copied link. QR codes are generated locally in
 the browser; invite tokens are not sent to an external QR service. Revoking a

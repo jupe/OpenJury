@@ -1,5 +1,18 @@
 [
   {
+    "id": "2026-12-23-group-admin-tabs",
+    "date": "2026-12-23",
+    "notify": false,
+    "en": {
+      "title": "Group management in tabs",
+      "body": "If you're a group admin, your group's page now has three tabs: Competitions, Members and Settings. Competitions open first, and a number on the Members tab shows how many people are waiting for you to approve them."
+    },
+    "fi": {
+      "title": "Ryhmän hallinta välilehdillä",
+      "body": "Jos olet ryhmän ylläpitäjä, ryhmäsi sivulla on nyt kolme välilehteä: Kilpailut, Jäsenet ja Asetukset. Kilpailut näkyvät ensimmäisenä, ja Jäsenet-välilehden numero kertoo, kuinka moni odottaa hyväksyntääsi."
+    }
+  },
+  {
     "id": "2026-12-23-competition-reminders",
     "date": "2026-12-23",
     "notify": false,

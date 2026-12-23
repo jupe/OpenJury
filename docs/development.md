@@ -218,7 +218,7 @@ existing published result snapshots.
 The interface supports Finnish and English through `lib/i18n.tsx`. Finnish is the
 default. Choose the language from the account menu; that explicit choice is stored
 in the browser and always wins. Without one, a group's pages, its competitions and
-its invite links use the group's language, which its admins set in Group settings
+its invite links use the group's language, which its admins set in the group's Settings tab
 (migration 49); everywhere else uses Finnish. Server-sent emails are in Finnish and
 English (`lib/email-text.ts`): group emails use the group's language, and the
 account email code uses the language the app shows.

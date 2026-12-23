@@ -223,8 +223,8 @@ test("social login and linking labels are translated into Finnish @mobile", asyn
 
 /** Opens a section of a competition's admin page, e.g. "Results"; counts in tab names are ignored. */
 async function openAdminTab(page: Page, name: string) {
-  const tab = page.getByRole("tablist", { name: /^(Competition admin sections|Kilpailun hallinnan osiot)$/ })
-    .getByRole("tab", { name: new RegExp(`^${name}( \\(\\d+\\))?$`) });
+  const tab = page.getByRole("tablist", { name: /^(Competition admin sections|Kilpailun hallinnan osiot|Group admin sections)$/ })
+    .getByRole("tab", { name: new RegExp(`^${name}( \\(\\d+\\)| – .*)?$`) });
   await tab.click();
   await expect(tab).toHaveAttribute("aria-selected", "true");
 }
@@ -1025,7 +1025,7 @@ test("users save and clear only their own name from the profile page @mobile", a
   for (const rpc of ["get_group_email_invites", "get_group_invite_links"]) {
     await page.route(`${supabaseURL}/rest/v1/rpc/${rpc}`, (route) => route.fulfill({ json: [] }));
   }
-  await page.goto(`/group/${groupId}`);
+  await page.goto(`/group/${groupId}?tab=members`);
   const members = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Name / email" }) });
   await expect(members.getByRole("cell", { name: "Friend friend@example.com", exact: true })).toBeVisible();
   await expect(members.getByRole("textbox")).toHaveCount(0);
@@ -1058,6 +1058,7 @@ test("users save and clear only their own name from the profile page @mobile", a
     // The tab bar on phones and the header on wider screens: only one is visible.
     await page.getByRole("link", { name: "Groups", exact: true }).click();
     await page.getByRole("link", { name: "Baking club" }).click();
+    await openAdminTab(page, "Members");
   };
   const openProfile = async () => {
     await page.getByRole("button", { name: "Account (member@example.com)" }).click();
@@ -1326,7 +1327,7 @@ test("group admins can rename and remove groups", async ({ page }) => {
     await route.fulfill({ status: 204 });
   });
 
-  await page.goto(`/group/${groupId}`);
+  await page.goto(`/group/${groupId}?tab=settings`);
   await page.getByRole("button", { name: "Rename group" }).click();
   const groupName = page.getByRole("textbox", { name: "Group name" });
   await expect(groupName).toHaveValue("Baking club");
@@ -1370,7 +1371,7 @@ test("group admins choose the group language @mobile", async ({ page }) => {
   await page.route(`${supabaseURL}/rest/v1/groups**`, (route) => route.fulfill({
     json: { id: groupId, name: "Baking club", default_locale: "fi" },
   }));
-  await page.goto(`/group/${groupId}`);
+  await page.goto(`/group/${groupId}?tab=settings`);
   const settings = page.locator("section").filter({ has: page.getByRole("heading", { name: "Group settings" }) });
   const language = settings.getByRole("combobox", { name: "Group language" });
   await expect(language).toHaveValue("fi");
@@ -1562,7 +1563,7 @@ test.describe("without a saved language choice", () => {
     const sent = (path: string) => [...counts].filter(([key]) => key.startsWith(`${path}?`)).map(([, count]) => count);
 
     // The group page loads the group, the membership, the overview and the members once.
-    await page.goto(`/group/${groupId}`);
+    await page.goto(`/group/${groupId}?tab=settings`);
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(page.getByRole("heading", { name: "Group settings" })).toBeVisible();
     await page.waitForLoadState("networkidle");
@@ -1619,13 +1620,36 @@ test.describe("with Finnish as the saved choice", () => {
     await page.route(`${supabaseURL}/rest/v1/groups**`, (route) => route.fulfill({
       json: { id: groupId, name: "Baking club", default_locale: "en" },
     }));
-    await page.goto(`/group/${groupId}`);
+    await page.goto(`/group/${groupId}?tab=settings`);
     // Loaded: the admin's settings show the group's English language.
     await expect(page.getByRole("combobox", { name: "Ryhmän kieli" })).toHaveValue("en");
     await expect(page.getByRole("button", { name: /^Tili \(/ })).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("lang", "fi");
     await expectPhoneLayout(page);
   });
+});
+
+test("the group admin page opens on Competitions and keeps the chosen tab @mobile", async ({ page }) => {
+  await configure(page, true);
+  await page.goto(`/group/${groupId}`);
+  const tabs = page.getByRole("tablist", { name: "Group admin sections" }).getByRole("tab");
+  await expect(tabs).toHaveText(["Competitions", "Members", "Settings"]);
+  await expect(page.getByRole("heading", { level: 1, name: "Baking club" })).toBeVisible();
+  await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel")).toHaveAccessibleName("Competitions");
+  await expect(page.getByRole("heading", { name: "Group settings" })).toBeHidden();
+  await expectPhoneLayout(page);
+
+  await openAdminTab(page, "Settings");
+  await expect(page).toHaveURL(/\?tab=settings$/);
+  await expect(page.getByRole("heading", { name: "Group settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Competitions" })).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Group settings" })).toBeVisible();
+  await tabs.nth(2).press("ArrowLeft");
+  await expect(tabs.nth(1)).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
+  await expectPhoneLayout(page);
 });
 
 test("ordinary group members cannot manage group settings", async ({ page }) => {
@@ -1637,6 +1661,8 @@ test("ordinary group members cannot manage group settings", async ({ page }) => 
   await page.goto(`/group/${groupId}`);
   await expect(page.getByRole("heading", { name: "Group settings" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Remove group" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Competitions" })).toBeVisible();
+  await expect(page.getByRole("tablist")).toHaveCount(0);
 });
 
 test("phone sign-in controls support zoom and comfortable touch targets @mobile @android", async ({ page }) => {
@@ -5351,7 +5377,7 @@ test("group admins manage members, email invites, and invite links", async ({ pa
     return route.fulfill({ status: 204 });
   });
 
-  await page.goto(`/group/${groupId}`);
+  await page.goto(`/group/${groupId}?tab=members`);
   await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
   await expect(page.getByText("member@example.com (you)")).toBeVisible();
   // The only admin can neither step down nor be removed, so neither button is offered.
@@ -5399,7 +5425,7 @@ test("email delivery errors stay visible and preserve the address for retry", as
       : responseMode === "already-member" ? { error: "This person is already a member of this group." }
         : { invited: true, emailSent: true },
   }));
-  await page.goto(`/group/${groupId}`);
+  await page.goto(`/group/${groupId}?tab=members`);
   await page.getByText("Invite people").click();
   const address = page.getByRole("textbox", { name: "Email address" });
   await address.fill("retry@example.com");
@@ -5445,7 +5471,7 @@ for (const locale of ["en", "fi"] as const) {
       return route.fulfill({ json: [] });
     });
 
-    await page.goto(`/group/${groupId}`);
+    await page.goto(`/group/${groupId}?tab=members`);
     await page.getByText(labels.invite, { exact: true }).click();
     const codes = page.getByRole("img", { name: labels.qr });
     await expect(codes).toHaveCount(0);
@@ -5582,7 +5608,7 @@ test("the install tip is not offered inside the installed app", async ({ page })
   await configureAppMode(page);
   await configure(page, true);
   await page.addInitScript(() => localStorage.setItem("openjury:install-tip", "robin"));
-  await page.goto(`/group/${groupId}`);
+  await page.goto(`/group/${groupId}?tab=members`);
   await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Use OpenJury as an app" })).toHaveCount(0);
 });
@@ -5774,7 +5800,7 @@ test("invite links can be shared and show when they expire", async ({ page }) =>
     ] });
     return route.fulfill({ json: [] });
   });
-  await page.goto(`/group/${groupId}`);
+  await page.goto(`/group/${groupId}?tab=members`);
   await expect(page.getByText("@robin")).toBeVisible();
   // The only admin can neither step down nor be removed, so neither button is offered.
   await expect(page.getByRole("button", { name: "Remove group admin role from member@example.com" })).toHaveCount(0);
@@ -5818,7 +5844,7 @@ test("platform admins add an existing account to a group by exact username or em
     }
     return route.fulfill({ json: [] });
   });
-  await page.goto(`/group/${groupId}`);
+  await page.goto(`/group/${groupId}?tab=members`);
   const box = page.getByRole("textbox", { name: "Username or email" });
   await box.fill("rob");
   await page.getByRole("button", { name: "Find", exact: true }).click();
@@ -5913,6 +5939,10 @@ test("group admins create limited or approval links, see their use, and decide o
     return route.fulfill({ json: [] });
   });
   await page.goto(`/group/${groupId}`);
+  // Competitions show first; the Members tab says that someone waits for an answer.
+  await expect(page.getByRole("heading", { name: "Competitions" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Members – Wants to join (1)", exact: true })).toBeVisible();
+  await openAdminTab(page, "Members");
   await expect(page.getByText(/Joined via a link created .*no longer active/)).toBeVisible();
   await expect(page.getByText("Wants to join").first()).toBeVisible();
   // Requests waiting on an admin come right after the joined members.
@@ -5920,6 +5950,7 @@ test("group admins create limited or approval links, see their use, and decide o
     .toHaveText(["Joined (2)", "Wants to join (1)"]);
   await page.getByRole("button", { name: "Approve Robin Park" }).click();
   await expect(page.getByRole("button", { name: "Approve Robin Park" })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Members", exact: true })).toBeVisible();
   expect(decisions).toEqual([{ name: "approve_group_join_request", body: { p_group_id: groupId, p_user_id: requester } }]);
 
   await page.getByText("Invite people").click();
@@ -6269,18 +6300,23 @@ test("platform admins switch to member view and back instantly, without reloadin
   page.on("request", (request) => { if (request.url().includes("/rest/v1/group_members")) membershipChecks++; });
   await page.goto(`/group/${groupId}`);
   const adminTools = [
-    page.getByRole("heading", { name: "Add an existing account" }),
-    page.getByRole("button", { name: "Rename group" }),
+    page.getByRole("tablist", { name: "Group admin sections" }),
     page.getByRole("button", { name: "New competition" }),
     page.getByRole("link", { name: "Manage Autumn bake-off" }),
+  ];
+  // In the other tabs: mounted, but hidden until opened.
+  const otherTabs = [
     page.getByText("Invite people"),
+    page.getByLabel("Group language"),
   ];
   for (const tool of adminTools) await expect(tool).toBeVisible();
+  for (const tool of otherTabs) await expect(tool).toBeHidden();
   await expectPhoneLayout(page);
   const checksBefore = membershipChecks;
 
   await switchView(page, "Platform administration", "View as member");
-  for (const tool of adminTools) await expect(tool).toHaveCount(0);
+  for (const tool of [...adminTools, ...otherTabs]) await expect(tool).toHaveCount(0);
+  await expect(page.getByRole("tabpanel")).toHaveCount(0);
   // What members see stays.
   await expect(page.getByRole("link", { name: "Autumn bake-off", exact: true })).toBeVisible();
   await expect(page.getByText("Open for entries")).toBeVisible();
@@ -6360,7 +6396,7 @@ test("a leftover member view setting changes nothing for accounts that are not p
   await configurePlatformGroupAdmin(page, false);
   await page.addInitScript(() => localStorage.setItem("openjury:view-as-member", "1"));
   await page.goto(`/group/${groupId}`);
-  await expect(page.getByRole("button", { name: "Rename group" })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Group admin sections" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Manage Autumn bake-off" })).toBeVisible();
   await expect(page.getByTitle("Member view", { exact: true })).toHaveCount(0);
   await expect(page.getByTitle("Platform administration", { exact: true })).toHaveCount(0);
