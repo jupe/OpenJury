@@ -458,6 +458,17 @@ finished_at is null`, the sort key of `claim_announcement_push`: a broadcast
 gives every recipient the same `next_attempt_at`, and each claim now reads the
 first due row in order instead of sorting the ties. Only indexes change.
 
+Migration `54_running_competition_schedule.sql` keeps deadlines editable once a
+competition is running. `transition_competition` clears expired submission and
+voting deadlines when an admin reopens submissions, in the same transaction, so
+`process_remote_competition_deadlines` no longer moves the competition straight
+back to voting. The new admin-only, row-locked `set_competition_deadlines` RPC
+changes the deadlines while submissions are open, during voting and in review;
+the submission deadline only while submissions are open. A changed deadline
+must lie in the future (an unchanged one may have passed), and voting must
+close after submissions. Moving the voting deadline in review lets an admin
+reopen voting after its original deadline.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is

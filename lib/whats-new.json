@@ -1,5 +1,18 @@
 [
   {
+    "id": "2026-12-23-running-competition-deadlines",
+    "date": "2026-12-23",
+    "notify": false,
+    "en": {
+      "title": "Change deadlines after a competition has started",
+      "body": "Admins can now move the submission and voting deadlines of a running competition in its Settings tab. Reopening submissions after a deadline has passed no longer closes them again straight away: the passed deadlines are cleared so you can set new ones."
+    },
+    "fi": {
+      "title": "Muuta määräaikoja kilpailun jo alettua",
+      "body": "Ylläpitäjät voivat nyt siirtää käynnissä olevan kilpailun osallistumisen ja äänestyksen määräaikoja kilpailun Asetukset-välilehdellä. Kun osallistuminen avataan uudelleen määräajan jo mentyä, se ei enää sulkeudu heti uudestaan: menneet määräajat poistetaan, jotta voit asettaa uudet."
+    }
+  },
+  {
     "id": "2026-12-20-whats-new",
     "date": "2026-12-20",
     "notify": false,
