@@ -9,6 +9,7 @@ import Button from "@/components/Button";
 import Card from "@/components/Card";
 import IconButton, { IconLink } from "@/components/IconButton";
 import { CompetitionCard, type Progress } from "@/components/CompetitionCard";
+import DateTimeInput from "@/components/DateTimeInput";
 import ThemeSelect from "@/components/ThemeSelect";
 import { topicOf, type Topic } from "@/lib/topics";
 import type { MyResult } from "@/lib/placing";
@@ -571,8 +572,8 @@ export function CompetitionManager({ groupId, visible = true }: {
                 <input id="competition-participant-voting" type="checkbox" checked={draft.allowParticipantVoting} onChange={(event) => setDraft({ ...draft, allowParticipantVoting: event.target.checked })} className="h-5 w-5" />
               </SetupLabel>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-[minmax(8rem,10rem)_minmax(0,1fr)_minmax(0,1fr)]">
-              <div className="sm:col-span-2 md:col-span-1">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
                 <SetupLabel label="Event type" htmlFor="competition-event-type" help="Remote competitions can advance automatically at their deadlines when scheduled processing is configured. Live competitions are advanced by an admin. Both use blind voting." />
                 <select id="competition-event-type" value={draft.eventType} onChange={(event) => setDraft({ ...draft, eventType: event.target.value as "live" | "remote" })} className="mt-1 block w-full rounded border border-slate-300 p-2">
                   <option value="remote">{t("Remote")}</option>
@@ -581,15 +582,16 @@ export function CompetitionManager({ groupId, visible = true }: {
               </div>
               <div>
                 <SetupLabel label="Submission deadline" htmlFor="competition-submission-deadline" help="Optional. Set the last time members can submit or edit an entry, in your local time zone. Leave blank to close submissions manually." />
-                <input id="competition-submission-deadline" type="datetime-local" value={draft.submissionDeadline} onChange={(event) => setDraft({ ...draft, submissionDeadline: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
+                <DateTimeInput id="competition-submission-deadline" value={draft.submissionDeadline} onChange={(submissionDeadline) => setDraft({ ...draft, submissionDeadline })} clearLabel={t("Remove submission deadline")} />
               </div>
               <div>
                 <SetupLabel label="Voting deadline" htmlFor="competition-voting-deadline" help="Optional. Set the last time voters can save or revise scores, in your local time zone. It must be after the submission deadline if both are set. Results are reviewed before publication." />
-                <input id="competition-voting-deadline" type="datetime-local" value={draft.votingDeadline} onChange={(event) => setDraft({ ...draft, votingDeadline: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
+                <DateTimeInput id="competition-voting-deadline" value={draft.votingDeadline} onChange={(votingDeadline) => setDraft({ ...draft, votingDeadline })} clearLabel={t("Remove voting deadline")} />
               </div>
-              <label className="block sm:col-span-2 md:col-span-3">{t("Results publication time (optional)")}
-                <input type="datetime-local" value={draft.resultsPublishAt} onChange={(event) => setDraft({ ...draft, resultsPublishAt: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
-              </label>
+              <div className="sm:col-span-2">
+                <label htmlFor="competition-results-publish-at">{t("Results publication time (optional)")}</label>
+                <DateTimeInput id="competition-results-publish-at" value={draft.resultsPublishAt} onChange={(resultsPublishAt) => setDraft({ ...draft, resultsPublishAt })} clearLabel={t("Remove results publication time")} />
+              </div>
             </div>
             <p className="text-sm text-slate-600">{t("The scheduled publication time is used after voting closes and review is complete. You can change it during review.")}</p>
             <fieldset className="space-y-3">

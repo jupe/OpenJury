@@ -529,6 +529,19 @@ Admins opt out per group with `set_my_group_admin_push(group, enabled)`, stored 
 is on. The table is separate because changes to `group_members` are broadcast to
 the whole group.
 
+Migration `58_competition_details_schedule.sql` adds the admin-only
+`save_competition_details_and_schedule` RPC, which saves a running competition's
+details, deadlines and results publication time in one transaction. The rules of
+migration 54 apply, with two additions: the publication time can be set or
+removed while submissions or voting are open, and the submission deadline can
+be removed (not moved) after submissions close. The caller passes all three
+times its form opened with. `set_competition_deadlines` stays for pages opened
+before the release and leaves the publication time alone. Both use
+`set_competition_schedule`, which the form calls directly when only the times
+changed, so untouched details cannot overwrite another admin's change. A
+publication time needs a voting deadline before it while submissions or voting
+are open.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is

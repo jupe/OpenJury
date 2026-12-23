@@ -101,3 +101,43 @@ test("voting cannot be extended past a scheduled results publication", async ({ 
     .rejects.toThrow("Voting must close before the scheduled results publication");
   await setDeadlines(db, "now() - interval '1 hour'", "now() + interval '12 hours'");
 });
+
+/** Saves the details form, opened with the stored times. */
+const saveForm = (db: TestDatabase, submission: string, voting: string, publish: string, name = "Bake-off") =>
+  db.query(`select public.save_competition_details_and_schedule('${contest}', '${name}', null, null, 5, null,
+    ${submission}, ${voting}, ${publish}, c.submission_deadline, c.voting_deadline, c.results_publish_at)
+    from public.competitions c where c.id = '${contest}'`);
+const stored = async (db: TestDatabase) => {
+  await db.owner();
+  return (await db.query(`select name, submission_deadline, voting_deadline, results_publish_at
+    from public.competitions where id = '${contest}'`)).rows[0];
+};
+
+test("an admin removes every time of a competition in voting, together with other details", async ({ db }) => {
+  await seed(db, "voting", "now() - interval '1 hour'", "now() + interval '1 hour'");
+  await db.exec(`update public.competitions set results_publish_at = now() + interval '1 day' where id = '${contest}'`);
+  await db.as(lead);
+  await saveForm(db, "null", "null", "null", "Cake-off");
+  expect(await stored(db)).toEqual({ name: "Cake-off", submission_deadline: null, voting_deadline: null, results_publish_at: null });
+});
+
+test("a refused schedule saves none of the details", async ({ db }) => {
+  await seed(db, "voting", "null", "now() + interval '1 hour'");
+  await db.as(lead);
+  await expect(saveForm(db, "null", "now() + interval '2 days'", "now() + interval '1 day'", "Cake-off"))
+    .rejects.toThrow("Voting must close before the scheduled results publication");
+  expect(await stored(db)).toMatchObject({ name: "Bake-off", results_publish_at: null });
+});
+
+test("results cannot be scheduled while voting has no deadline", async ({ db }) => {
+  await seed(db, "voting");
+  await db.as(lead);
+  await expect(saveForm(db, "null", "null", "now() + interval '1 day'"))
+    .rejects.toThrow("Voting must close before the scheduled results publication");
+});
+
+test("only admins save the schedule with the details", async ({ db }) => {
+  await seed(db, "submission");
+  await db.as(ana);
+  await expect(saveForm(db, "null", "null", "null")).rejects.toThrow("Competition administrator access required");
+});
