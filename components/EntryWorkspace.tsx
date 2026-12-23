@@ -1843,7 +1843,13 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<LocalizedError | null>(null);
   const [detailsMessage, setDetailsMessage] = useState("");
-  const [scheduleDraft, setScheduleDraft] = useState<{ submission: string; voting: string } | null>(null);
+  const [scheduleDraft, setScheduleDraft] = useState<{
+    submission: string;
+    voting: string;
+    // The fields as the form opened, and the stored times behind them.
+    opened: { submission: string; voting: string };
+    stored: { submission: string | null; voting: string | null };
+  } | null>(null);
   const [savingDeadlines, setSavingDeadlines] = useState(false);
   const [deadlinesError, setDeadlinesError] = useState<LocalizedError | null>(null);
   const [deadlinesMessage, setDeadlinesMessage] = useState("");
@@ -1982,23 +1988,19 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   async function saveDeadlines(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!scheduleDraft || savingDeadlines) return;
-    if (scheduleDraft.submission && scheduleDraft.voting
-      && new Date(scheduleDraft.voting) <= new Date(scheduleDraft.submission)) {
-      setDeadlinesError({ message: "Voting deadline must be after the submission deadline." });
-      return;
-    }
+    // A field left as it opened keeps the exact stored time; the database checks the order.
+    const resolve = (value: string, opened: string, stored: string | null) =>
+      value === opened ? stored : value ? new Date(value).toISOString() : null;
     setSavingDeadlines(true);
     setDeadlinesError(null);
     try {
       const { error: saveError } = await client.rpc("set_competition_deadlines", {
         p_competition_id: competitionId,
-        // An unchanged field sends the stored value, so its exact time is kept.
-        p_submission_deadline: scheduleDraft.submission === localDateTime(competition?.submission_deadline ?? null)
-          ? competition?.submission_deadline ?? null
-          : scheduleDraft.submission ? new Date(scheduleDraft.submission).toISOString() : null,
-        p_voting_deadline: scheduleDraft.voting === localDateTime(competition?.voting_deadline ?? null)
-          ? competition?.voting_deadline ?? null
-          : scheduleDraft.voting ? new Date(scheduleDraft.voting).toISOString() : null,
+        p_submission_deadline: resolve(scheduleDraft.submission, scheduleDraft.opened.submission, scheduleDraft.stored.submission),
+        p_voting_deadline: resolve(scheduleDraft.voting, scheduleDraft.opened.voting, scheduleDraft.stored.voting),
+        // What the form opened with, so a save cannot undo another admin's change.
+        p_expected_submission_deadline: scheduleDraft.stored.submission,
+        p_expected_voting_deadline: scheduleDraft.stored.voting,
       });
       if (saveError) throw saveError;
       setScheduleDraft(null);
@@ -2651,7 +2653,8 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
           title={t("Deadlines")}
           action={!scheduleDraft && (
             <IconButton icon="edit" aria-label={t("Edit deadlines")} onClick={() => {
-              setScheduleDraft({ submission: localDateTime(competition.submission_deadline), voting: localDateTime(competition.voting_deadline) });
+              const opened = { submission: localDateTime(competition.submission_deadline), voting: localDateTime(competition.voting_deadline) };
+              setScheduleDraft({ ...opened, opened, stored: { submission: competition.submission_deadline, voting: competition.voting_deadline } });
               setDeadlinesError(null);
               setDeadlinesMessage("");
             }} />

@@ -30,8 +30,11 @@ const runDeadlineWorker = async (db: TestDatabase) => {
   await db.owner();
   await db.query("select public.process_remote_competition_deadlines()");
 };
+/** Sets deadlines from a form that opened with the stored ones. */
 const setDeadlines = (db: TestDatabase, submission: string, voting: string) =>
-  db.query(`select public.set_competition_deadlines('${contest}', ${submission}, ${voting})`);
+  db.query(`select public.set_competition_deadlines('${contest}', ${submission}, ${voting},
+    (select submission_deadline from public.competitions where id = '${contest}'),
+    (select voting_deadline from public.competitions where id = '${contest}'))`);
 
 test("reopening submissions after the deadline worker closed them clears expired deadlines, so the worker does not close them again", async ({ db }) => {
   await seed(db, "voting", "now() - interval '2 hours'", "now() - interval '1 hour'");
@@ -79,4 +82,22 @@ test("deadlines are checked: admins only, a new deadline in the future, voting a
   await db.as(lead);
   await expect(setDeadlines(db, "now() + interval '2 days'", "now() + interval '1 day'"))
     .rejects.toThrow("Voting deadline must be after the submission deadline");
+});
+
+test("a save from a form opened before another admin's change is refused", async ({ db }) => {
+  await seed(db, "submission", "now() + interval '1 hour'", "now() + interval '2 hours'");
+  await db.as(lead);
+  await expect(db.query(`select public.set_competition_deadlines('${contest}',
+    now() + interval '1 hour', now() + interval '1 day', now() + interval '1 minute', now() + interval '2 hours')`))
+    .rejects.toThrow("The deadlines were changed meanwhile");
+});
+
+test("voting cannot be extended past a scheduled results publication", async ({ db }) => {
+  await seed(db, "voting", "now() - interval '1 hour'", "now() + interval '1 hour'");
+  await db.owner();
+  await db.exec(`update public.competitions set results_publish_at = now() + interval '1 day' where id = '${contest}'`);
+  await db.as(lead);
+  await expect(setDeadlines(db, "now() - interval '1 hour'", "now() + interval '2 days'"))
+    .rejects.toThrow("Voting must close before the scheduled results publication");
+  await setDeadlines(db, "now() - interval '1 hour'", "now() + interval '12 hours'");
 });

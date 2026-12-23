@@ -465,8 +465,10 @@ voting deadlines when an admin reopens submissions, in the same transaction, so
 back to voting. The new admin-only, row-locked `set_competition_deadlines` RPC
 changes the deadlines while submissions are open, during voting and in review;
 the submission deadline only while submissions are open. A changed deadline
-must lie in the future (an unchanged one may have passed), and voting must
-close after submissions. Moving the voting deadline in review lets an admin
+must lie in the future (an unchanged one may have passed), voting must close
+after submissions, and while results are scheduled for publication voting must
+close before that time. The caller passes the deadlines its form opened with;
+if another admin has changed them since, the save is refused. Moving the voting deadline in review lets an admin
 reopen voting after its original deadline.
 
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.

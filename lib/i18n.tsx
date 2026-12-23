@@ -815,6 +815,8 @@ const finnish: Record<string, string> = {
   "Leave a deadline blank to close that phase yourself.": "Jätä määräaika tyhjäksi, jos haluat päättää vaiheen itse.",
   "The submission deadline can only be changed while submissions are open. Leave the voting deadline blank to close voting yourself.": "Osallistumisen määräaikaa voi muuttaa vain osallistumisen ollessa auki. Jätä äänestyksen määräaika tyhjäksi, jos haluat päättää äänestyksen itse.",
   "No deadlines are set. Phases change only when you change them.": "Määräaikoja ei ole asetettu. Vaihe vaihtuu vain, kun vaihdat sen itse.",
+  "The deadlines were changed meanwhile. Reload and try again.": "Määräaikoja muutettiin sillä välin. Lataa sivu uudelleen ja yritä uudestaan.",
+  "Voting must close before the scheduled results publication": "Äänestyksen on päätyttävä ennen ajastettua tulosten julkaisua.",
   "Deadlines must be in the future": "Määräaikojen on oltava tulevaisuudessa.",
   "The submission deadline can only be changed while submissions are open": "Osallistumisen määräaikaa voi muuttaa vain osallistumisen ollessa auki.",
   "Deadlines can only be changed while the competition is running": "Määräaikoja voi muuttaa vain käynnissä olevassa kilpailussa.",

@@ -131,10 +131,15 @@ begin
 end;
 $$;
 
+-- The expected values are the deadlines the admin's form opened with: a save
+-- based on deadlines another admin has changed since is refused, so it cannot
+-- silently undo that change.
 create function public.set_competition_deadlines(
   p_competition_id uuid,
   p_submission_deadline timestamptz,
-  p_voting_deadline timestamptz
+  p_voting_deadline timestamptz,
+  p_expected_submission_deadline timestamptz,
+  p_expected_voting_deadline timestamptz
 )
 returns void
 language plpgsql
@@ -170,6 +175,12 @@ begin
       using errcode = '55000';
   end if;
 
+  if target.submission_deadline is distinct from p_expected_submission_deadline
+     or target.voting_deadline is distinct from p_expected_voting_deadline then
+    raise exception 'The deadlines were changed meanwhile. Reload and try again.'
+      using errcode = '40001';
+  end if;
+
   if p_submission_deadline is distinct from target.submission_deadline
      and target.status <> 'submission' then
     raise exception 'The submission deadline can only be changed while submissions are open'
@@ -191,6 +202,16 @@ begin
       using errcode = '22023';
   end if;
 
+  -- Results scheduled for publication must not come out before voting closes
+  -- and the admin has reviewed them.
+  if target.results_publish_at is not null
+     and target.status in ('submission', 'voting')
+     and p_voting_deadline is distinct from target.voting_deadline
+     and (p_voting_deadline is null or p_voting_deadline >= target.results_publish_at) then
+    raise exception 'Voting must close before the scheduled results publication'
+      using errcode = '22023';
+  end if;
+
   -- Every competition update is broadcast to members, so skip a no-op one.
   update public.competitions
     set submission_deadline = p_submission_deadline,
@@ -201,9 +222,9 @@ begin
 end;
 $$;
 
-revoke all on function public.set_competition_deadlines(uuid, timestamptz, timestamptz)
+revoke all on function public.set_competition_deadlines(uuid, timestamptz, timestamptz, timestamptz, timestamptz)
   from public, anon, authenticated, service_role;
-grant execute on function public.set_competition_deadlines(uuid, timestamptz, timestamptz)
+grant execute on function public.set_competition_deadlines(uuid, timestamptz, timestamptz, timestamptz, timestamptz)
   to authenticated;
 
 commit;
