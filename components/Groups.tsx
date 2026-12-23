@@ -3,14 +3,15 @@
 import EmptyState from "@/components/EmptyState";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { CompetitionManager } from "@/components/Competitions";
 import GroupPodium from "@/components/GroupPodium";
 import { GroupMembers } from "@/components/Membership";
 import Button from "@/components/Button";
-import IconButton, { Icon } from "@/components/IconButton";
+import IconButton, { Icon, type IconName } from "@/components/IconButton";
+import { TabList, TabPanel } from "@/components/Tabs";
 import Card from "@/components/Card";
 import { StatusBadge } from "@/components/CompetitionStatus";
 import { useNow } from "@/components/CompetitionCard";
@@ -20,6 +21,7 @@ import { failureMessage } from "@/lib/errors";
 import { useEffectiveGroupRole, useMemberView } from "@/components/PlatformAdmin";
 import { effectiveGroupRole } from "@/lib/view-mode";
 import { accountLabel } from "@/lib/usernames";
+import { groupTabQuery, groupTabs, resolveGroupTab, type GroupTab } from "@/lib/group-tabs";
 
 type Group = { id: string; name: string; default_locale?: Locale };
 type Invitation = { group_id: string; group_name: string; invited_by_name: string | null; created_at: string };
@@ -378,6 +380,10 @@ export function GroupDetails({ id }: { id: string }) {
   const [removeError, setRemoveError] = useState("");
   const [editing, setEditing] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // Join requests wait in the Members tab, so its badge shows them from the other tabs.
+  const [joinRequests, setJoinRequests] = useState(0);
+  // The URL decides the tab, so a reload or a shared link shows the same one.
+  const tab = resolveGroupTab(useSearchParams());
   const removeDialog = useRef<HTMLDialogElement>(null);
   const refresh = useCallback(() => {
     setLoading(true);
@@ -507,59 +513,81 @@ export function GroupDetails({ id }: { id: string }) {
   if (loading) return <p role="status">{t("Loading group…")}</p>;
   if (error) return <Card title={t("Group unavailable")}><p role="alert">{error}</p><Button onClick={() => { setLoading(true); setGroup(null); setError(""); setAttempt((value) => value + 1); }}>{t("Retry group")}</Button></Card>;
   if (!group) return <Card title={t("Group not found or access denied")}><p>{t("This group does not exist, or you are not a member.")}</p><Link href="/dashboard" className="underline">{t("Back to your groups")}</Link></Card>;
+  const tabItems: Record<GroupTab, { label: string; icon: IconName; count?: number; countLabel?: string }> = {
+    competitions: { label: t("Competitions"), icon: "trophy" },
+    members: {
+      label: t("Members"), icon: "people",
+      ...(joinRequests > 0 && { count: joinRequests, countLabel: t("Wants to join ({count})", { count: joinRequests }) }),
+    },
+    settings: { label: t("Settings"), icon: "settings" },
+  };
+  function selectTab(next: GroupTab) {
+    // As on the competition admin page: replace, so tabs do not fill the Back
+    // button's history, with a null state so Next.js syncs useSearchParams.
+    window.history.replaceState(null, "", groupTabQuery(window.location.search, next));
+  }
+
   return (
     <>
       <InstallTip />
+      {isAdmin && <h1 className="text-3xl font-bold break-words">{group.name}</h1>}
       {overview && <GroupStats overview={overview} memberView={memberView} />}
       {isAdmin && (
-        <>
-          <Card title={t("Group settings")}>
-            {editing ? (
-              <form onSubmit={renameGroup} onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} className="flex items-center gap-1" aria-busy={saving}>
-                <input aria-label={t("Group name")} autoFocus required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} className="block min-h-12 min-w-0 flex-1 rounded border border-slate-300 p-2" />
-                <IconButton type="submit" icon="save" tone="primary" aria-label={t(saving ? "Saving…" : "Save group name")} disabled={saving || !name.trim() || name.trim() === group.name} />
-                <IconButton icon="cancel" aria-label={t("Cancel")} disabled={saving} onClick={cancelEditing} />
-              </form>
-            ) : (
-              <div className="flex items-center gap-1">
-                <p className="min-w-0 flex-1 break-words font-semibold text-slate-900">{group.name}</p>
-                <IconButton icon="edit" aria-label={t("Rename group")} disabled={saving} onClick={startEditing} />
-                <IconButton icon="remove" tone="danger" aria-label={t("Remove group")} disabled={saving} onClick={openRemoveDialog} />
-              </div>
-            )}
-            <div className="space-y-1 border-t border-slate-100 pt-4">
-              <label className="block font-semibold text-slate-900">{t("Group language")}
-                <select value={group.default_locale ?? "fi"} disabled={saving} aria-describedby="group-language-help"
-                  onChange={(event) => void changeGroupLocale(event.target.value as Locale)}
-                  className="mt-1 block min-h-12 w-full cursor-pointer rounded border border-slate-300 p-2 font-normal sm:w-auto">
-                  <option value="fi" lang="fi">Suomi</option>
-                  <option value="en" lang="en">English</option>
-                </select>
-              </label>
-              <p id="group-language-help" className="text-sm text-slate-600">{t("Members who haven't chosen their own language see the group's pages in this language. Group emails use it too.")}</p>
-            </div>
-            {saveError && <p role="alert">{saveError}</p>}
-            {saveMessage && <p role="status">{t(saveMessage)}</p>}
-          </Card>
-          <dialog ref={removeDialog} aria-labelledby="remove-group-title" onClose={() => setRemoveError("")} className="app-dialog m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl p-5 shadow-xl">
-            <div className="space-y-4" aria-busy={saving}>
-              <h2 id="remove-group-title" className="text-lg font-semibold">{t("Remove “{name}”?", { name: group.name })}</h2>
-              <p className="text-slate-600">{t("Removing a group permanently deletes its competitions and other group data. Groups with disqualification audit records cannot be removed.")}</p>
-              <p className="text-slate-600">{t("This cannot be undone.")}</p>
-              {removeError && <p role="alert">{removeError}</p>}
-              <div className="flex flex-wrap justify-end gap-3">
-                <button type="button" onClick={() => removeDialog.current?.close()} className="min-h-12 cursor-pointer rounded-xl px-4 text-sm font-semibold text-slate-700 hover:bg-slate-100">{t("Cancel")}</button>
-                <Button className="bg-red-700 hover:bg-red-800 active:bg-red-900" disabled={saving} onClick={deleteGroup}>
-                  {t(saving ? "Working…" : "Remove group")}
-                </Button>
-              </div>
-            </div>
-          </dialog>
-        </>
+        <TabList label={t("Group admin sections")} idPrefix="group-admin" selected={tab} onSelect={selectTab}
+          tabs={groupTabs.map((tabId) => ({ id: tabId, ...tabItems[tabId] }))} />
       )}
-      <GroupPodium groupId={id} />
-      {isAdmin && <GroupMembers groupId={id} groupName={group?.name} />}
-      <CompetitionManager groupId={id} />
+      {/* Members see only this, without tabs. One element for both, so member view switches without reloading. */}
+      <TabPanel idPrefix="group-admin" id="competitions" selected={!isAdmin || tab === "competitions"} standalone={!isAdmin}>
+        <GroupPodium groupId={id} />
+        <CompetitionManager groupId={id} />
+      </TabPanel>
+      {isAdmin && <TabPanel idPrefix="group-admin" id="members" selected={tab === "members"}>
+        <GroupMembers groupId={id} groupName={group.name} onJoinRequests={setJoinRequests} />
+      </TabPanel>}
+      {isAdmin && <TabPanel idPrefix="group-admin" id="settings" selected={tab === "settings"}>
+        <Card title={t("Group settings")}>
+          {editing ? (
+            <form onSubmit={renameGroup} onKeyDown={(event) => { if (event.key === "Escape") cancelEditing(); }} className="flex items-center gap-1" aria-busy={saving}>
+              <input aria-label={t("Group name")} autoFocus required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} className="block min-h-12 min-w-0 flex-1 rounded border border-slate-300 p-2" />
+              <IconButton type="submit" icon="save" tone="primary" aria-label={t(saving ? "Saving…" : "Save group name")} disabled={saving || !name.trim() || name.trim() === group.name} />
+              <IconButton icon="cancel" aria-label={t("Cancel")} disabled={saving} onClick={cancelEditing} />
+            </form>
+          ) : (
+            <div className="flex items-center gap-1">
+              <p className="min-w-0 flex-1 break-words font-semibold text-slate-900">{group.name}</p>
+              <IconButton icon="edit" aria-label={t("Rename group")} disabled={saving} onClick={startEditing} />
+              <IconButton icon="remove" tone="danger" aria-label={t("Remove group")} disabled={saving} onClick={openRemoveDialog} />
+            </div>
+          )}
+          <div className="space-y-1 border-t border-slate-100 pt-4">
+            <label className="block font-semibold text-slate-900">{t("Group language")}
+              <select value={group.default_locale ?? "fi"} disabled={saving} aria-describedby="group-language-help"
+                onChange={(event) => void changeGroupLocale(event.target.value as Locale)}
+                className="mt-1 block min-h-12 w-full cursor-pointer rounded border border-slate-300 p-2 font-normal sm:w-auto">
+                <option value="fi" lang="fi">Suomi</option>
+                <option value="en" lang="en">English</option>
+              </select>
+            </label>
+            <p id="group-language-help" className="text-sm text-slate-600">{t("Members who haven't chosen their own language see the group's pages in this language. Group emails use it too.")}</p>
+          </div>
+          {saveError && <p role="alert">{saveError}</p>}
+          {saveMessage && <p role="status">{t(saveMessage)}</p>}
+        </Card>
+        <dialog ref={removeDialog} aria-labelledby="remove-group-title" onClose={() => setRemoveError("")} className="app-dialog m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl p-5 shadow-xl">
+          <div className="space-y-4" aria-busy={saving}>
+            <h2 id="remove-group-title" className="text-lg font-semibold">{t("Remove “{name}”?", { name: group.name })}</h2>
+            <p className="text-slate-600">{t("Removing a group permanently deletes its competitions and other group data. Groups with disqualification audit records cannot be removed.")}</p>
+            <p className="text-slate-600">{t("This cannot be undone.")}</p>
+            {removeError && <p role="alert">{removeError}</p>}
+            <div className="flex flex-wrap justify-end gap-3">
+              <button type="button" onClick={() => removeDialog.current?.close()} className="min-h-12 cursor-pointer rounded-xl px-4 text-sm font-semibold text-slate-700 hover:bg-slate-100">{t("Cancel")}</button>
+              <Button className="bg-red-700 hover:bg-red-800 active:bg-red-900" disabled={saving} onClick={deleteGroup}>
+                {t(saving ? "Working…" : "Remove group")}
+              </Button>
+            </div>
+          </div>
+        </dialog>
+      </TabPanel>}
     </>
   );
 }

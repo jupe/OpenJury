@@ -28,6 +28,8 @@ const paths = {
   addImage: "M20 13v6H4V5h9M4 16l4.5-4.5 4 4 2-2L20 19M17 3v6m-3-3h6",
   signOut: "M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 16l-4-4 4-4M6 12h10",
   globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM3.5 9h17M3.5 15h17M12 3c2.3 2.5 3.5 5.5 3.5 9s-1.2 6.5-3.5 9c-2.3-2.5-3.5-5.5-3.5-9s1.2-6.5 3.5-9Z",
+  // A phone: OpenJury used as an installed app.
+  app: "M7 2.5h10v19H7ZM11 18h2",
   chevronRight: "m9 6 6 6-6 6",
   addLink: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-.8.8M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l.8-.8",
   advance: "M4 12h16m-6-6 6 6-6 6",
