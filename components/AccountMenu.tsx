@@ -65,7 +65,7 @@ export default function AccountMenu({ displayName, email, signingOut, onSignOut 
         </svg>
       </button>
       {open && (
-        <div id={panelId} className="absolute top-full right-0 z-40 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 bg-white p-2 shadow-xl">
+        <div id={panelId} className="account-panel absolute top-full right-0 z-40 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 bg-white p-2 shadow-xl">
           <div className="flex items-center gap-3 px-2 py-2">
             <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-full bg-indigo-100 font-semibold text-indigo-700">
               {initial}

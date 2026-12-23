@@ -836,6 +836,31 @@ html[data-theme="dark"] .desktop-section[aria-current="page"] {
   }
 }
 
+/* On short screens, such as a phone on its side, the account menu scrolls: it
+   hangs from the sticky header, so scrolling the page cannot reveal its end.
+   It ends above whatever is fixed to the bottom of the screen. */
+.account-panel {
+  --below-panel: 0rem;
+  max-height: calc(100dvh - 6rem - var(--below-panel) - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.demo-mode .account-panel {
+  --below-panel: 3.5rem;
+}
+
+@media (max-width: 639px) {
+  .account-panel {
+    --below-panel: 4.25rem;
+    max-height: calc(100dvh - 4.5rem - var(--below-panel) - env(safe-area-inset-bottom));
+  }
+
+  .demo-mode .account-panel {
+    --below-panel: 7.75rem;
+  }
+}
+
 .app-dialog::backdrop {
   background: rgb(23 26 43 / 45%);
 }
