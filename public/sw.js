@@ -13,6 +13,8 @@ self.addEventListener("push", (event) => {
     body: typeof payload.body === "string" ? payload.body : "Open OpenJury to see competition updates.",
     icon: "/apple-icon",
     tag: typeof payload.tag === "string" ? payload.tag : "openjury",
+    // Alert again when newer totals replace a notification still on screen.
+    renotify: payload.renotify === true,
     data: { path },
   }));
 });

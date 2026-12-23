@@ -1,9 +1,9 @@
 import { drainReminderEmails, reminderMailConfiguration } from "@/lib/reminder-email";
-import { backendConfiguration, dispatchAuthorized, drainAnnouncementPush, drainCompetitionPush, drainMembershipPush, json, pushClient, uuidPattern, vapidConfiguration } from "@/lib/web-push";
+import { backendConfiguration, dispatchAuthorized, drainAnnouncementPush, drainCompetitionPush, drainGroupAdminPush, drainMembershipPush, json, pushClient, uuidPattern, vapidConfiguration } from "@/lib/web-push";
 
 export const runtime = "nodejs";
 
-/** Delivers queued competition, membership and announcement pushes; returns whether none are left. */
+/** Delivers queued competition, membership, group admin and announcement pushes; returns whether none are left. */
 async function drainPushes(
   service: ReturnType<typeof pushClient>,
   vapidDetails: NonNullable<ReturnType<typeof vapidConfiguration>>,
@@ -21,9 +21,10 @@ async function drainPushes(
   }
   // Membership news (added to / invited to a group) shares the same budget.
   const membershipSent = await drainMembershipPush(service, vapidDetails, budget);
+  const adminsSent = await drainGroupAdminPush(service, vapidDetails, budget);
   const announcementsSent = await drainAnnouncementPush(service, vapidDetails, budget);
   const remaining = await service.rpc("all_competition_push_sent");
-  return complete && membershipSent && announcementsSent && !remaining.error && remaining.data === true;
+  return complete && membershipSent && adminsSent && announcementsSent && !remaining.error && remaining.data === true;
 }
 
 export async function POST(request: Request) {

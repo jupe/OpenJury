@@ -1,5 +1,18 @@
 [
   {
+    "id": "2026-12-23-group-admin-notifications",
+    "date": "2026-12-23",
+    "notify": false,
+    "en": {
+      "title": "Follow your group from your phone",
+      "body": "Group admins now get a notification when someone joins or asks to join, a new entry arrives, someone finishes voting, or voting ends. It shows only totals, such as how many votes are still missing. It works on devices where you have allowed notifications in Profile, and you can turn it off for each group in the group's Settings tab."
+    },
+    "fi": {
+      "title": "Seuraa ryhmäsi tapahtumia puhelimesta",
+      "body": "Ryhmän ylläpitäjä saa nyt ilmoituksen, kun joku liittyy ryhmään tai pyytää päästä siihen, uusi ehdotus saapuu, joku saa äänestyksensä valmiiksi tai äänestys päättyy. Ilmoitus kertoo vain yhteenvedon, esimerkiksi kuinka moni ääni vielä puuttuu. Se toimii laitteilla, joilla olet sallinut ilmoitukset profiilissasi, ja sen voi kytkeä pois ryhmäkohtaisesti ryhmän Asetukset-välilehdellä."
+    }
+  },
+  {
     "id": "2026-12-23-group-admin-tabs",
     "date": "2026-12-23",
     "notify": false,

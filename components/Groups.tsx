@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { CompetitionManager } from "@/components/Competitions";
+import GroupAdminPush from "@/components/GroupAdminPush";
 import GroupPodium from "@/components/GroupPodium";
 import { GroupMembers } from "@/components/Membership";
 import Button from "@/components/Button";
@@ -570,6 +571,7 @@ export function GroupDetails({ id }: { id: string }) {
             </label>
             <p id="group-language-help" className="text-sm text-slate-600">{t("Members who haven't chosen their own language see the group's pages in this language. Group emails use it too.")}</p>
           </div>
+          <GroupAdminPush groupId={group.id} />
           {saveError && <p role="alert">{saveError}</p>}
           {saveMessage && <p role="status">{t(saveMessage)}</p>}
         </Card>

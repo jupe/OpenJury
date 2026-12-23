@@ -4,7 +4,7 @@ import { POST as drain } from "../../app/api/competitions/[competitionId]/push/r
 import { POST as dispatch } from "../../app/api/push/dispatch/route";
 import { POST as publishUpdates } from "../../app/api/announcements/publish/route";
 import { updateNotes } from "../../lib/whats-new";
-import { membershipNotification, notification, pushSender, validEndpoint, validSubscription } from "../../lib/web-push";
+import { groupAdminNotification, membershipNotification, notification, pushSender, validEndpoint, validSubscription } from "../../lib/web-push";
 
 test.describe.configure({ mode: "serial" });
 const competitionId = "11111111-1111-4111-8111-111111111111";
@@ -41,6 +41,8 @@ let membershipQueued: number;
 let membershipActive: boolean;
 let membershipFinished: string[];
 let membershipRow: Record<string, unknown>;
+let adminRow: Record<string, unknown> | null;
+let adminFinished: string[];
 let announcementQueued: boolean;
 let announcementFinished: string[];
 let publicationFails: boolean;
@@ -53,6 +55,7 @@ function mock() {
   extraClaims = 0; clockOffset = 0; originalNow = Date.now;
   scheduled = false; dispatcherListCalls = 0;
   membershipQueued = 0; membershipActive = true; membershipFinished = []; membershipRow = {};
+  adminRow = null; adminFinished = [];
   announcementQueued = false; announcementFinished = []; publicationFails = false;
   originalSend = pushSender.sendNotification;
   pushSender.sendNotification = async (sub, body, options) => {
@@ -100,6 +103,18 @@ function mock() {
       return Response.json(true);
     }
     if (rpc === "all_membership_push_sent") return Response.json(membershipQueued === 0);
+    if (rpc === "claim_group_admin_push") {
+      expect(call.headers.get("apikey")).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
+      const row = adminRow;
+      adminRow = null;
+      return Response.json(row ? [{ id, claim_token: id, locale: "fi", subscription, group_id: id, group_name: "Leipojat", ...row }] : []);
+    }
+    if (rpc === "group_admin_push_claim_active") return Response.json(active);
+    if (rpc === "finish_group_admin_push") {
+      adminFinished.push(String(call.body.p_outcome));
+      return Response.json(true);
+    }
+    if (rpc === "all_group_admin_push_sent") return Response.json(true);
     if (rpc === "publish_app_announcement") {
       expect(call.headers.get("apikey")).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
       return publicationFails ? Response.json({ code: "XX000", message: "Private detail" }, { status: 500 }) : Response.json(true);
@@ -502,4 +517,60 @@ test("membership notifications open the group or the dashboard in the subscriber
   expect(membershipNotification(id, competitionId, "added", "fi", "x".repeat(100)).body).toMatch(/^Sinut lisättiin ryhmään “x{79}…”\.$/);
   expect(() => membershipNotification(id, competitionId, "removed", "en")).toThrow();
   expect(() => membershipNotification("not-an-id", competitionId, "added", "en")).toThrow();
+});
+
+test("scheduled dispatcher tells group admins how many votes are missing", async () => {
+  adminRow = { kind: "vote", competition_id: competitionId, competition_name: "Joulukakku", event_count: 1, done_count: 3, total_count: 8 };
+  expect(await (await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET))).json()).toEqual({ notificationsSent: true });
+  expect(payload).toEqual({
+    title: "OpenJury", body: "Joulukakku: uusi ääni annettu, 5/8 puuttuu.",
+    url: `/competition/${competitionId}`, tag: `openjury-admin-${id}`, renotify: true,
+  });
+  expect(adminFinished).toEqual(["sent"]);
+});
+
+test("group admin news that is stale, fails or meets a dead device is settled accordingly", async () => {
+  const row = { kind: "member", event_count: 1, total_count: 12 };
+  // The competition push of the same run is claimed already, so only the admin's one is delivered.
+  claimed = true;
+  adminRow = row; active = false;
+  await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  expect(deliveries).toBe(0);
+  active = true;
+  for (providerStatus of [503, 410]) {
+    adminRow = row;
+    await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  }
+  expect(adminFinished).toEqual(["skipped", "retry", "expired"]);
+});
+
+test("group admin notifications summarize what happened in the admin's language", () => {
+  const group = { id, group_id: competitionId, group_name: " Leipojat ", event_count: 1 };
+  const competition = { ...group, competition_id: competitionId, competition_name: "Joulukakku", done_count: 5, total_count: 8 };
+  const both = (news: Omit<Parameters<typeof groupAdminNotification>[0], "locale">) =>
+    ["fi", "en"].map((locale) => groupAdminNotification({ ...news, locale }).body);
+  expect(both({ ...group, kind: "member", total_count: 12 })).toEqual([
+    "Leipojat: uusi jäsen liittyi, jäseniä nyt 12.", "Leipojat: a new member joined, 12 members now."]);
+  expect(both({ ...group, kind: "member", event_count: 3, total_count: 12 })).toEqual([
+    "Leipojat: 3 uutta jäsentä liittyi, jäseniä nyt 12.", "Leipojat: 3 new members joined, 12 members now."]);
+  expect(both({ ...group, kind: "join_request", total_count: 1 })).toEqual([
+    "Leipojat: 1 liittymispyyntö odottaa hyväksyntää.", "Leipojat: 1 join request is waiting for approval."]);
+  expect(both({ ...group, kind: "join_request", total_count: 2 })).toEqual([
+    "Leipojat: 2 liittymispyyntöä odottaa hyväksyntää.", "Leipojat: 2 join requests are waiting for approval."]);
+  expect(both({ ...competition, kind: "entry" })).toEqual([
+    "Joulukakku: uusi ehdotus, 3/8 puuttuu.", "Joulukakku: new entry, 3/8 missing."]);
+  expect(both({ ...competition, kind: "entry", event_count: 2, done_count: 8 })).toEqual([
+    "Joulukakku: 2 uutta ehdotusta, kaikki ehdotukset saatu.", "Joulukakku: 2 new entries, all entries are in."]);
+  expect(both({ ...competition, kind: "vote", event_count: 3, done_count: 6 })).toEqual([
+    "Joulukakku: 3 uutta ääntä annettu, 2/8 puuttuu.", "Joulukakku: 3 new votes, 2/8 missing."]);
+  expect(both({ ...competition, kind: "vote", done_count: 8 })).toEqual([
+    "Joulukakku: uusi ääni annettu, kaikki ovat äänestäneet.", "Joulukakku: new vote, everyone has voted."]);
+  expect(both({ ...competition, kind: "voting_closed" })).toEqual([
+    "Joulukakku: äänestys päättyi, 5/8 äänesti. Tarkista tulokset.", "Joulukakku: voting has ended, 5/8 voted. Review the results."]);
+  expect(both({ ...competition, kind: "results_withdrawn" })[0]).toBe("Joulukakku: tulokset palautettiin tarkistettavaksi.");
+  expect(both({ ...competition, kind: "returned_to_draft" })[0]).toBe("Joulukakku: kilpailu palautettiin luonnokseksi.");
+  expect(groupAdminNotification({ ...group, kind: "member", locale: "fi" }).url).toBe(`/group/${competitionId}`);
+  for (const invalid of [{ ...group, kind: "vote" }, { ...competition, kind: "member" }, { ...competition, kind: "constructor" }, { ...competition, kind: "vote", id: "x" }]) {
+    expect(() => groupAdminNotification({ ...invalid, locale: "fi" })).toThrow();
+  }
 });

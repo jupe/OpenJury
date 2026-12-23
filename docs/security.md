@@ -183,6 +183,11 @@ Reminders (migration 55) show the admin only how many people they reach by push,
 by email, or not at all, never who or at which address. The email address is read
 when the service-role claim runs, and is not logged.
 
+Group admin pushes (migration 57) name only the group or competition and carry
+totals the admin already sees in the app, never a person, an entry or a score.
+The admin role and the opt-out are checked again just before each delivery. The
+queue is readable by no client role, and admins can change only their own setting.
+
 A trusted scheduled service must invoke
 `process_scheduled_competition_publications()` periodically using the service-role
 credential; never expose that credential to the browser.

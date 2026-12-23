@@ -72,7 +72,7 @@ function mock() {
         competition_name: "Leivonta", group_name: "Leipurit", locale: "fi", phase: "voting" }] : []);
     }
     if (["queue_competition_reminder", "get_competition_reminder_status"].includes(rpc)) return Response.json([status]);
-    if (["pending_competition_push_dispatch", "claim_membership_push", "claim_announcement_push"].includes(rpc)) return Response.json([]);
+    if (["pending_competition_push_dispatch", "claim_membership_push", "claim_group_admin_push", "claim_announcement_push"].includes(rpc)) return Response.json([]);
     return Response.json(true);
   };
 }

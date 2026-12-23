@@ -1388,6 +1388,36 @@ test("group admins choose the group language @mobile", async ({ page }) => {
   await expectPhoneLayout(page);
 });
 
+test("group admins turn notifications about their group off and on @mobile", async ({ page }) => {
+  await configure(page, true);
+  const changes: unknown[] = [];
+  let failChange = true;
+  await page.route(`${supabaseURL}/rest/v1/rpc/get_my_group_admin_push`, (route) => route.fulfill({ json: true }));
+  await page.route(`${supabaseURL}/rest/v1/rpc/set_my_group_admin_push`, async (route) => {
+    if (failChange) {
+      failChange = false;
+      return route.fulfill({ status: 400, json: { message: "backend detail" } });
+    }
+    changes.push(route.request().postDataJSON());
+    await route.fulfill({ status: 204 });
+  });
+  await page.goto(`/group/${groupId}?tab=settings`);
+  const settings = page.locator("section").filter({ has: page.getByRole("heading", { name: "Group settings" }) });
+  const toggle = settings.getByRole("checkbox", { name: "Notify me about this group's activity" });
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toHaveAccessibleDescription(/Only totals, no names\./);
+  await toggle.click();
+  await expect(settings.getByRole("alert")).toHaveText("Unable to change notifications. Please try again.");
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(settings.getByRole("status")).toHaveText("Notifications about this group are off.");
+  await expect(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect(settings.getByRole("status")).toHaveText("Notifications about this group are on.");
+  expect(changes).toEqual([{ p_group_id: groupId, p_enabled: false }, { p_group_id: groupId, p_enabled: true }]);
+  await expectPhoneLayout(page);
+});
+
 test.describe("without a saved language choice", () => {
   test.use({ savedLocale: null });
 
