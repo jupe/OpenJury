@@ -552,7 +552,8 @@ and every group member votes.
   `set_competition_vote_image` attaches the picture (`competitions.vote_image_key`)
   and returns the key it replaced, for the client to delete.
 - The competition goes from draft straight to voting, which needs a picture. It
-  can return to draft only until someone votes. Publishing needs at least one vote.
+  can return to draft only until someone votes, and not once opening emails were
+  queued, as in the other formats. Publishing needs at least one vote.
 - `get_vote_options` returns the options and the caller's own choices;
   `save_favourites` replaces the caller's vote with their favourites, best first:
   three, or one fewer than there are options when there are fewer than four.

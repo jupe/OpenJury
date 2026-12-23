@@ -124,6 +124,6 @@ export function previousTransitionOf(status: string, voteOnly: boolean): (typeof
     target: "draft",
     action: "Return to draft",
     error: "Unable to return competition to draft: {error}",
-    confirm: "Return this competition to draft? This is only available before anyone has voted.",
+    confirm: "Return this competition to draft? This is only available before anyone has voted, and if no emails were sent when voting opened.",
   } : previousTransition[status];
 }

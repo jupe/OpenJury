@@ -57,6 +57,25 @@ export function acceptedImage(file: File) {
   return MEDIA_TYPES.has(mediaType(file)) && file.size >= 1 && file.size <= MAX_MEDIA_SIZE;
 }
 
+/**
+ * Uploads a vote-only draft's picture. The folder takes only a few unused
+ * pictures, so when that fails, ones left by earlier failures are removed and
+ * the upload is tried once more. Storage policies protect the one in use.
+ */
+export async function uploadVoteImage(client: SupabaseClient, competitionId: string, file: File, inUse: string | null) {
+  const folder = `${competitionId}/vote-image`;
+  try {
+    return await uploadImage(client, folder, file);
+  } catch (failure) {
+    const { data } = await client.storage.from(MEDIA_BUCKET).list(folder);
+    const unused = (data ?? []).map((object) => `${folder}/${object.name}`).filter((key) => key !== inUse);
+    if (!unused.length) throw failure;
+    const { error } = await client.storage.from(MEDIA_BUCKET).remove(unused);
+    if (error) throw failure;
+    return uploadImage(client, folder, file);
+  }
+}
+
 /** Uploads one image into the folder under a random name and returns its key. */
 export async function uploadImage(client: SupabaseClient, folder: string, file: File) {
   const type = mediaType(file);

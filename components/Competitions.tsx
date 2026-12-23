@@ -13,7 +13,7 @@ import MediaGallery from "@/components/MediaGallery";
 import DateTimeInput from "@/components/DateTimeInput";
 import ThemeSelect from "@/components/ThemeSelect";
 import { optionsProblem, parseOptions } from "@/lib/favourites";
-import { acceptedImage, fitImage, MEDIA_BUCKET, uploadImage } from "@/lib/media";
+import { acceptedImage, fitImage, MEDIA_BUCKET, uploadVoteImage } from "@/lib/media";
 import { topicOf, type Topic } from "@/lib/topics";
 import type { MyResult } from "@/lib/placing";
 import type { CompetitionRoleName } from "@/components/Membership";
@@ -444,7 +444,7 @@ export function CompetitionManager({ groupId, visible = true }: {
         ? client.storage.from(MEDIA_BUCKET).remove([key]).then(() => undefined, () => undefined) : undefined;
       if (voteOnly && draft.image) {
         try {
-          const key = await uploadImage(client, `${savedId}/vote-image`, draft.image);
+          const key = await uploadVoteImage(client, savedId as string, draft.image, draft.imageKey);
           const { data: replaced, error: imageError } = await client.rpc("set_competition_vote_image", {
             p_competition_id: savedId, p_image_key: key,
           });
