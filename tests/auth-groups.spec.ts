@@ -4769,9 +4769,21 @@ test("competition admins see all attendees, including non-submitters and former 
   await expect(page.getByRole("tab", { name: "Attendees (4)" })).toBeVisible();
   const roster = page.getByRole("heading", { name: "Competition attendees" }).locator("..");
   await expect(roster.getByRole("listitem")).toHaveCount(4);
-  await expect(roster.getByRole("listitem").filter({ hasText: "Voter only" })).toContainText("Member · Audience · No submission · Has voted");
-  await expect(roster.getByRole("listitem").filter({ hasText: "Not started" })).toContainText("Member · Not taking part · No submission · Has not voted");
-  await expect(roster.getByRole("listitem").filter({ hasText: "Former entrant" })).toContainText("Former member · Not taking part · Submitted");
+  const person = (group: string, name: string) => roster.getByRole("region", { name: group }).getByRole("listitem").filter({ hasText: name });
+  await expect(person("Participants", "Alex Baker").getByRole("img", { name: "Admin" })).toBeVisible();
+  await expect(person("Participants", "Alex Baker").getByRole("img", { name: "Submitted" })).toBeVisible();
+  await expect(person("Participants", "Former entrant").getByRole("img", { name: "Submitted" })).toBeVisible();
+  await expect(person("Audience", "Voter only").getByRole("img", { name: "Has voted" })).toBeVisible();
+  await expect(person("Not taking part", "Not started").getByRole("img")).toHaveCount(0);
+  // The key names each symbol, and opening a person spells out theirs, without hovering.
+  await expect(roster.getByRole("term")).toHaveText(["Submitted", "Has voted", "Admin"]);
+  const details = roster.getByText("Member · Audience · Has voted");
+  await expect(details).toBeHidden();
+  await person("Audience", "Voter only").getByText("Voter only").click();
+  await expect(details).toBeVisible();
+  await person("Participants", "Former entrant").getByText("Former entrant").click();
+  await expect(roster.getByText("Former member · Participant · Submitted")).toBeVisible();
+  await expectPhoneLayout(page);
   await openAdminTab(page, "Entries");
   await expect(page.getByText("Submitted by Alex Baker")).toBeVisible();
   await expect(page.locator("body")).not.toContainText(secondId);

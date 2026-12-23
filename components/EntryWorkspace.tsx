@@ -9,6 +9,7 @@ import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import { failureMessage } from "@/lib/errors";
 import { noteInstallTrigger } from "@/lib/install-timing";
+import AttendeeRoster from "@/components/AttendeeRoster";
 import TopicBanner from "@/components/TopicBanner";
 import { useNow } from "@/components/CompetitionCard";
 import { relativeTime } from "@/lib/relativeTime";
@@ -2380,22 +2381,13 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
 
       {panel("attendees", (
         <Card title={t("Competition attendees")}>
-          <p className="text-sm">{t("Group members and anyone who has submitted or voted, with how each takes part in this competition.")}</p>
           {attendees.length ? (
-            <ul className="grid gap-3 sm:grid-cols-2">
-              {attendees.map((attendee) => (
-                <li key={attendee.user_id} className="rounded border border-slate-200 p-3">
-                  <p className="break-words font-semibold">{attendee.display_name || t("Participant")}</p>
-                  <p className="text-sm text-slate-600">
-                    {t(attendee.role === "admin" ? "Admin" : attendee.role === "member" ? "Member" : "Former member")}
-                    {" · "}{t(competitionRoles[attendee.user_id] === "participant" ? "Participant"
-                      : competitionRoles[attendee.user_id] === "audience" ? "Audience" : "Not taking part")}
-                    {" · "}{t(attendee.has_submission ? "Submitted" : "No submission")}
-                    {" · "}{t(attendee.has_voted ? "Has voted" : "Has not voted")}
-                  </p>
-                </li>
-              ))}
-            </ul>
+            <AttendeeRoster
+              attendees={attendees.map((attendee) => ({ ...attendee, takesPartAs: competitionRoles[attendee.user_id] }))}
+              status={competitionStatus}
+              participantsVote={!!competition?.allow_participant_voting}
+              textEntries={competition?.submission_type === "text"}
+            />
           ) : <p>{t("No attendees are involved yet.")}</p>}
         </Card>
       ))}
