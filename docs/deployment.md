@@ -276,9 +276,14 @@ API contracts (all responses have `Cache-Control: no-store`):
   and scheduled publications, then drains eligible queues across up to ten
   competitions and the membership queue ("you were added to" / "you were
   invited to" a group, and newcomers' "a competition is open: take part")
-  using a shared 50-item/25-second budget. Returns
+  using a shared 50-item/25-second budget. Then it sends waiting reminder emails
+  in the time left. It runs with only SMTP or only VAPID configured. Returns
   `{notificationsSent:boolean}`; invalid secrets return 401 and absent/invalid
   configuration returns 503. Never pass this secret through a browser.
+
+- Bearer-authenticated `GET /api/competitions/<uuid>/remind` and
+  `POST /api/competitions/<uuid>/remind`: see
+  [Competition reminders](#competition-reminders).
 
 Subscription failures use 400 for invalid JSON/endpoint/keys/locale, 401 for
 missing or invalid sessions, 403 for denied access, 409 for an endpoint owned by
@@ -342,6 +347,35 @@ delivery; their transactions queue notifications via the status trigger.
 Monitor incomplete/unavailable dispatcher messages. Provider outages and active
 leases are retained for later intervals; `notificationsSent` does not guarantee
 device display.
+
+### Competition reminders
+
+Apply migration `55_competition_reminders.sql`. While submissions or voting are
+open, a group admin can remind the members who still have something to do, from
+the competition's admin page. Someone with a push subscription gets a push;
+others get an email if their address is confirmed. Username accounts without
+either cannot be reached, and the admin sees how many there are.
+
+Pushes need the VAPID settings above; emails need the SMTP settings and
+`APP_URL`, like [competition-start emails](#optional-competition-start-emails).
+With only one configured, everyone is reached through that channel where
+possible. With neither, the endpoints return 503. Both need
+`SUPABASE_SERVICE_ROLE_KEY`.
+
+- `GET` returns `{phase,push_count,email_count,unreachable_count,next_allowed_at,pending}`.
+  `phase` is null when nothing can be reminded of, for example after the deadline.
+- `POST {"phase":"submission"|"voting"}` sends a reminder and returns
+  `{queued:true,notificationsSent:boolean}`. It returns 429 within 24 hours of
+  the competition's previous reminder, whichever admin sent it, and 409 if the
+  phase has changed or nobody can be reached.
+- `POST {"retry":true}` delivers what is still queued without a new reminder.
+
+Each recipient is checked again just before sending. Emails are paced 600 ms
+apart, so one request sends about 40; the dispatcher sends the rest within
+minutes. Without `WEB_PUSH_DISPATCH_SECRET` the admin sends them with **Send
+waiting reminders**. Failed deliveries back off and stop after a day; an address
+the mail server refuses permanently is dropped at once. If the server accepted a
+message but its reply was lost, a retry can deliver it twice.
 
 ### Troubleshooting email delivery
 

@@ -1,5 +1,18 @@
 [
   {
+    "id": "2026-12-23-competition-reminders",
+    "date": "2026-12-23",
+    "notify": false,
+    "en": {
+      "title": "Remind members who haven't joined or voted",
+      "body": "Group admins can now send a reminder from a competition's admin page while submissions or voting are open. Only members who still have something to do get it: a push notification if they have notifications on, otherwise an email. One reminder a day can be sent per competition."
+    },
+    "fi": {
+      "title": "Muistuta jäseniä, jotka eivät ole ilmoittautuneet tai äänestäneet",
+      "body": "Ryhmän ylläpitäjä voi nyt lähettää muistutuksen kilpailun hallintasivulta, kun osallistuminen tai äänestys on käynnissä. Sen saavat vain jäsenet, joilta puuttuu vielä jotain: push-ilmoituksena, jos ilmoitukset ovat päällä, muuten sähköpostina. Kilpailua kohden voi lähettää yhden muistutuksen vuorokaudessa."
+    }
+  },
+  {
     "id": "2026-12-23-running-competition-deadlines",
     "date": "2026-12-23",
     "notify": false,
