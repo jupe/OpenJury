@@ -84,6 +84,22 @@ test("platform admins list users with their groups and last activity", async ({ 
   await expect(db.query("select * from public.get_platform_users(-1)")).rejects.toThrow("Invalid offset");
 });
 
+test("activity keeps the latest use of the app and of a browser apart", async ({ db }) => {
+  await seed(db);
+  await db.as(member);
+  await db.query("select public.record_my_activity(true)");
+  await db.query("select public.record_my_activity(false)");
+  // Clients from before modes were recorded: activity, but no mode.
+  await db.as(outsider);
+  await db.query("select public.record_my_activity()");
+  await db.as(admin);
+  const users = (await db.query<{ id: string; last_seen_at: Date | null; last_app_at: Date | null; last_browser_at: Date | null }>("select * from public.get_platform_users()")).rows;
+  const both = users.find((user) => user.id === member)!;
+  expect(both.last_app_at).toBeTruthy();
+  expect(both.last_browser_at).toEqual(both.last_seen_at);
+  expect(users.find((user) => user.id === outsider)).toMatchObject({ last_seen_at: expect.anything(), last_app_at: null, last_browser_at: null });
+});
+
 test("deletion blocks uploads and waits until the account's media is removed", async ({ db }) => {
   await seed(db);
   await db.as(member);
