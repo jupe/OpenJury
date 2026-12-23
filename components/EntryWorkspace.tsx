@@ -499,6 +499,8 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
   const [blindEntries, setBlindEntries] = useState<BlindEntry[]>([]);
   /** A vote-only competition's options, while its voting is open. */
   const [voteOptions, setVoteOptions] = useState<VoteOption[]>([]);
+  // Counts loads of the options and saved votes: an answer from before the latest is out of date.
+  const voteVersion = useRef(0);
   const [categories, setCategories] = useState<Category[]>([]);
   const [ballotScores, setBallotScores] = useState<Record<number, Record<string, string>>>({});
   // Scores as last saved on the server; an entry listed here has been voted on.
@@ -613,6 +615,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
       const voteOnly = result.data.submission_type === "vote_only";
       const isBallotOpen = !voteOnly && isVotingOpen && (myRole === "audience"
         || (myRole === "participant" && result.data.allow_participant_voting));
+      const version = ++voteVersion.current;
       const [membership, mine, blind, categoryResult, savedBallot, finalResults, finalCategories, options] = await Promise.all([
         client.from("group_members").select("role")
           .eq("group_id", result.data.group_id).eq("user_id", session.user.id).maybeSingle(),
@@ -671,7 +674,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
         setError(localizedFailure("Unable to load the options: {error}", options.error));
         return;
       }
-      setVoteOptions((options.data || []) as VoteOption[]);
+      if (version === voteVersion.current) setVoteOptions((options.data || []) as VoteOption[]);
       setBlindEntries((blind.data || []) as BlindEntry[]);
       setCategories((categoryResult.data || []) as Category[]);
       setPublishedResults((finalResults.data || []) as PublishedResult[]);
@@ -1394,6 +1397,7 @@ export function EntryWorkspace({ competitionId }: { competitionId: string }) {
             options={voteOptions}
             onSaved={(picks) => {
               noteInstallTrigger("voted");
+              voteVersion.current += 1;
               setVoteOptions((current) => current.map((option) => ({ ...option, choice: picks.indexOf(option.entry_number) + 1 || null })));
               void load();
             }}
