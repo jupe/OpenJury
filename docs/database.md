@@ -510,7 +510,8 @@ notification, and events during a delivery wait for the next. The service-only
 `claim_group_admin_push()` returns totals as of the claim, from
 `competition_participation_counts()`. It drops news that is no longer true or
 wanted: the recipient is no longer an admin or has opted out, the last join
-request was answered, or the competition has left the phase. Leases, backoff and
+request was answered, or the competition has left the phase. Every status change
+also retires the competition's earlier news, including active leases. Leases, backoff and
 404/410 pruning work as for competition pushes.
 
 Admins opt out per group with `set_my_group_admin_push(group, enabled)`, stored in

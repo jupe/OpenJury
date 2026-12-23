@@ -181,6 +181,13 @@ declare
     when new.status = 'draft' and old.status <> 'draft' then 'returned_to_draft'
   end;
 begin
+  if new.status is distinct from old.status then
+    -- Earlier news of the competition is void, even while being delivered:
+    -- returning to a status must not revive it.
+    update public.group_admin_push_queue as queue
+      set event_count = 0, claimed_count = 0, claim_token = null, claimed_until = null
+      where queue.competition_id = new.id and queue.event_count > 0;
+  end if;
   if change is not null then
     perform public.queue_group_admin_push(new.group_id, new.id, change, interval '0');
   end if;
@@ -322,7 +329,8 @@ begin
       attempts = case when p_outcome = 'retry' then queue.attempts else 0 end,
       next_attempt_at = clock_timestamp() + case when p_outcome = 'retry'
         then make_interval(secs => least(3600, (30 * power(2, least(target.attempts - 1, 7)))::integer))
-        else interval '2 minutes' end,
+        when target.kind in ('member', 'entry', 'vote') then interval '2 minutes'
+        else interval '0' end,
       claimed_count = 0, claimed_until = null, claim_token = null, claimed_revision = null
     where queue.id = target.id;
   return true;

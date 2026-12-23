@@ -148,10 +148,8 @@ test("only status changes without an automatic push are news, and late votes giv
   await vote(db, 2, 4);
   await db.as(second);
   await db.query("select public.transition_competition($1,'review_pending')", [contest]);
-  expect(await waiting(db)).toEqual(["lead vote 1", "lead voting_closed 1", "second vote 1"]);
-  expect(await claim(db)).toMatchObject({ kind: "voting_closed", done_count: 1, total_count: 3 });
-  expect(await claim(db)).toBeUndefined();
   expect(await waiting(db)).toEqual(["lead voting_closed 1"]);
+  expect(await claim(db)).toMatchObject({ kind: "voting_closed", done_count: 1, total_count: 3 });
 });
 
 test("the deadline worker tells every admin that voting ended, unless it is reopened", async ({ db }) => {
@@ -161,6 +159,34 @@ test("the deadline worker tells every admin that voting ended, unless it is reop
   expect(await waiting(db)).toEqual(["lead voting_closed 1", "second voting_closed 1"]);
   await db.exec(`update public.competitions set status = 'voting' where id = '${contest}'`);
   expect(await claim(db)).toBeUndefined();
+});
+
+test("closing voting again does not revive the first closing, even one being delivered", async ({ db }) => {
+  await seed(db, "voting");
+  await db.exec(`update public.competitions set status = 'review_pending' where id = '${contest}'`);
+  const first = await claim(db);
+  await db.owner();
+  await db.exec(`update public.competitions set status = 'voting' where id = '${contest}'`);
+  await db.as(second);
+  await db.query("select public.transition_competition($1,'review_pending')", [contest]);
+  expect(await finish(db, first, "sent")).toBe(false);
+  // The admin who closed it now is not told of the earlier closing.
+  expect(await waiting(db)).toEqual(["lead voting_closed 1"]);
+});
+
+test("a request that arrives during a delivery is due at once, a new member after the delay", async ({ db }) => {
+  await seed(db);
+  await db.exec(`delete from public.web_push_subscriptions where user_id <> '${lead}';
+    select public.queue_group_admin_push('${group}', null, kind, interval '0') from unnest(array['join_request', 'member']) kind;
+    insert into public.group_join_requests(group_id,user_id) values ('${group}','${newbie}')`);
+  for (const row of [await claim(db), await claim(db)]) {
+    await db.owner();
+    await db.query("select public.queue_group_admin_push($1, null, $2, interval '0')", [group, row.kind]);
+    expect(await finish(db, row, "sent")).toBe(true);
+  }
+  await db.owner();
+  expect((await db.query("select kind from public.group_admin_push_queue where event_count > 0 and next_attempt_at <= clock_timestamp()")).rows)
+    .toEqual([{ kind: "join_request" }]);
 });
 
 test("withdrawn results and a return to draft are news", async ({ db }) => {
