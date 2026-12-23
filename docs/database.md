@@ -536,8 +536,11 @@ migration 54 apply, with two additions: the publication time can be set or
 removed while submissions or voting are open, and the submission deadline can
 be removed (not moved) after submissions close. The caller passes all three
 times its form opened with. `set_competition_deadlines` stays for pages opened
-before the release and leaves the publication time alone; both use
-`set_competition_schedule`, callable by no client role.
+before the release and leaves the publication time alone. Both use
+`set_competition_schedule`, which the form calls directly when only the times
+changed, so untouched details cannot overwrite another admin's change. A
+publication time needs a voting deadline before it while submissions or voting
+are open.
 
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited

@@ -351,6 +351,7 @@ type AdminCategoryResult = {
   score: number;
 };
 
+type DetailsFields = { name: string; description: string; rules: string; maxSubmissionImages: number; topic: Topic };
 type ScheduleFields = { submission: string; voting: string; publish: string };
 
 function localDateTime(value: string | null) {
@@ -1869,7 +1870,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const [notificationsPending, setNotificationsPending] = useState(false);
   const [pushPending, setPushPending] = useState(false);
   const [sendingPush, setSendingPush] = useState(false);
-  const [detailsDraft, setDetailsDraft] = useState<{ name: string; description: string; rules: string; maxSubmissionImages: number; topic: Topic; openedTopic: Topic } | null>(null);
+  const [detailsDraft, setDetailsDraft] = useState<DetailsFields & { opened: DetailsFields } | null>(null);
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<LocalizedError | null>(null);
   const [detailsMessage, setDetailsMessage] = useState("");
@@ -1879,6 +1880,8 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
     opened: ScheduleFields;
     stored: Record<keyof ScheduleFields, string | null>;
   } | null>(null);
+  // The competition may leave the running phases while the form is open; the other edits stay.
+  const editedSchedule = competition && RUNNING.includes(competition.status) ? scheduleDraft : null;
   // The open tab lives in ?tab=, so links and reloads keep it; without one the status picks it.
   const searchParams = useSearchParams();
   const refresh = useCallback(() => {
@@ -1998,27 +2001,31 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
         p_rules: detailsDraft.rules.trim() || null,
         p_max_submission_images: detailsDraft.maxSubmissionImages,
         // Null keeps the stored theme, so an unchanged pick cannot undo another admin's change.
-        p_topic: detailsDraft.topic === detailsDraft.openedTopic ? null : detailsDraft.topic,
+        p_topic: detailsDraft.topic === detailsDraft.opened.topic ? null : detailsDraft.topic,
       };
-      const { fields, opened, stored } = scheduleDraft ?? {};
-      // An untouched schedule is left out, so it cannot undo or trip over another admin's change.
+      const detailsChanged = (Object.keys(detailsDraft.opened) as Array<keyof DetailsFields>)
+        .some((key) => detailsDraft[key] !== detailsDraft.opened[key]);
+      const { fields, opened, stored } = editedSchedule ?? {};
+      // Whichever part is untouched is left out, so it cannot undo or trip over another admin's change.
       const scheduleChanged = fields && opened && stored
         && (Object.keys(fields) as Array<keyof ScheduleFields>).some((key) => fields[key] !== opened[key]);
       // A field left as it opened keeps the exact stored time; the database checks the rest.
       const resolve = (key: keyof ScheduleFields) =>
         fields![key] === opened![key] ? stored![key] : fields![key] ? new Date(fields![key]).toISOString() : null;
-      const { error: saveError } = scheduleChanged
-        ? await client.rpc("save_competition_details_and_schedule", {
-          ...details,
-          p_submission_deadline: resolve("submission"),
-          p_voting_deadline: resolve("voting"),
-          p_results_publish_at: resolve("publish"),
-          // What the form opened with, so a save cannot undo another admin's change.
-          p_expected_submission_deadline: stored.submission,
-          p_expected_voting_deadline: stored.voting,
-          p_expected_results_publish_at: stored.publish,
-        })
-        : await client.rpc("save_competition_details", details);
+      const schedule = scheduleChanged && {
+        p_submission_deadline: resolve("submission"),
+        p_voting_deadline: resolve("voting"),
+        p_results_publish_at: resolve("publish"),
+        // What the form opened with, so a save cannot undo another admin's change.
+        p_expected_submission_deadline: stored.submission,
+        p_expected_voting_deadline: stored.voting,
+        p_expected_results_publish_at: stored.publish,
+      };
+      const { error: saveError } = !schedule
+        ? await client.rpc("save_competition_details", details)
+        : detailsChanged
+          ? await client.rpc("save_competition_details_and_schedule", { ...details, ...schedule })
+          : await client.rpc("set_competition_schedule", { p_competition_id: competitionId, ...schedule });
       if (saveError) throw saveError;
       setDetailsDraft(null);
       setScheduleDraft(null);
@@ -2616,7 +2623,8 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
             />
           ) : !detailsDraft && (
             <IconButton icon="edit" aria-label={t("Edit competition details")} onClick={() => {
-              setDetailsDraft({ name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES, topic: topicOf(competition.topic), openedTopic: topicOf(competition.topic) });
+              const details = { name: competition.name, description: competition.description ?? "", rules: competition.rules ?? "", maxSubmissionImages: competition.max_submission_images ?? MAX_MEDIA_FILES, topic: topicOf(competition.topic) };
+              setDetailsDraft({ ...details, opened: details });
               const opened = {
                 submission: localDateTime(competition.submission_deadline),
                 voting: localDateTime(competition.voting_deadline),
@@ -2653,7 +2661,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                     <input type="number" inputMode="numeric" required min={1} max={20} value={detailsDraft.maxSubmissionImages} onChange={(event) => setDetailsDraft({ ...detailsDraft, maxSubmissionImages: Number(event.target.value) })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
                   </label>
                 )}
-                {scheduleDraft && (
+                {editedSchedule && (
                   <fieldset className="space-y-4">
                     <legend className="font-semibold">{t("Deadlines")}</legend>
                     {([
@@ -2665,10 +2673,10 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
                         <label htmlFor={`competition-schedule-${key}`}>{t(label)}</label>
                         <DateTimeInput
                           id={`competition-schedule-${key}`}
-                          value={scheduleDraft.fields[key]}
+                          value={editedSchedule.fields[key]}
                           clearOnly={key === "submission" && competition.status !== "submission"}
                           clearLabel={t(clear)}
-                          onChange={(value) => setScheduleDraft({ ...scheduleDraft, fields: { ...scheduleDraft.fields, [key]: value } })}
+                          onChange={(value) => setScheduleDraft({ ...editedSchedule, fields: { ...editedSchedule.fields, [key]: value } })}
                         />
                       </div>
                     ))}

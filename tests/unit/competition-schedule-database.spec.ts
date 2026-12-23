@@ -129,6 +129,13 @@ test("a refused schedule saves none of the details", async ({ db }) => {
   expect(await stored(db)).toMatchObject({ name: "Bake-off", results_publish_at: null });
 });
 
+test("results cannot be scheduled while voting has no deadline", async ({ db }) => {
+  await seed(db, "voting");
+  await db.as(lead);
+  await expect(saveForm(db, "null", "null", "now() + interval '1 day'"))
+    .rejects.toThrow("Voting must close before the scheduled results publication");
+});
+
 test("only admins save the schedule with the details", async ({ db }) => {
   await seed(db, "submission");
   await db.as(ana);

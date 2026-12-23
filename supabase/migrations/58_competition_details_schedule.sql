@@ -9,8 +9,9 @@
 -- have closed.
 begin;
 
--- Internal: callers are the two functions below. The expected values are what
--- the admin's form opened with; see migration 54.
+-- Called directly when only the schedule changed, so that untouched details
+-- cannot overwrite another admin's change. The expected values are what the
+-- admin's form opened with; see migration 54.
 create function public.set_competition_schedule(
   p_competition_id uuid,
   p_submission_deadline timestamptz,
@@ -92,12 +93,9 @@ begin
   -- and the admin has reviewed them.
   if p_results_publish_at is not null
      and target.status in ('submission', 'voting')
-     and (
-       (p_voting_deadline is distinct from target.voting_deadline
-         and (p_voting_deadline is null or p_voting_deadline >= p_results_publish_at))
-       or (p_results_publish_at is distinct from target.results_publish_at
-         and p_voting_deadline >= p_results_publish_at)
-     ) then
+     and (p_voting_deadline is distinct from target.voting_deadline
+       or p_results_publish_at is distinct from target.results_publish_at)
+     and (p_voting_deadline is null or p_voting_deadline >= p_results_publish_at) then
     raise exception 'Voting must close before the scheduled results publication'
       using errcode = '22023';
   end if;
@@ -116,6 +114,8 @@ $$;
 
 revoke all on function public.set_competition_schedule(uuid, timestamptz, timestamptz, timestamptz, timestamptz, timestamptz, timestamptz)
   from public, anon, authenticated, service_role;
+grant execute on function public.set_competition_schedule(uuid, timestamptz, timestamptz, timestamptz, timestamptz, timestamptz, timestamptz)
+  to authenticated;
 
 -- Kept for pages opened before this release: the publication time stays as it is.
 create or replace function public.set_competition_deadlines(

@@ -3581,7 +3581,7 @@ test("competition details show the deadlines, and editing can change and remove 
   let saved: Record<string, unknown> | undefined;
   await page.route(`${supabaseURL}/rest/v1/competitions**`, (route) => route.fulfill({ json: [competition] }));
   await page.route(`${supabaseURL}/rest/v1/rpc/get_admin_submissions`, (route) => route.fulfill({ json: [] }));
-  await page.route(`${supabaseURL}/rest/v1/rpc/save_competition_details_and_schedule`, (route) => {
+  await page.route(`${supabaseURL}/rest/v1/rpc/{set_competition_schedule,save_competition_details_and_schedule}`, (route) => {
     saved = route.request().postDataJSON();
     Object.assign(competition, { submission_deadline: saved!.p_submission_deadline, voting_deadline: saved!.p_voting_deadline, results_publish_at: saved!.p_results_publish_at });
     return route.fulfill({ json: competitionId });
@@ -3601,18 +3601,25 @@ test("competition details show the deadlines, and editing can change and remove 
   await page.getByRole("button", { name: "Save details" }).click();
   await expect(page.getByRole("status")).toHaveText("Competition details saved.");
   await expect(times).toHaveText(["Not set", /2030/, /2030/]);
-  // An untouched time keeps its exact stored value, seconds included.
+  // Untouched details are not sent, and an untouched time keeps its exact stored value, seconds included.
   expect(saved).toEqual({
-    p_competition_id: competitionId, p_name: "Autumn bake-off", p_description: null, p_rules: null,
-    p_max_submission_images: 5, p_topic: null,
+    p_competition_id: competitionId,
     p_submission_deadline: null, p_voting_deadline: new Date("2030-12-13T12:00").toISOString(), p_results_publish_at: results_publish_at,
     p_expected_submission_deadline: submission_deadline, p_expected_voting_deadline: voting_deadline, p_expected_results_publish_at: results_publish_at,
   });
 
+  // Changing both saves them in one call.
+  await page.getByRole("button", { name: "Edit competition details" }).click();
+  await page.getByLabel("Competition name").fill("Winter bake-off");
+  await panel.getByRole("button", { name: "Remove results publication time" }).click();
+  await page.getByRole("button", { name: "Save details" }).click();
+  await expect(times).toHaveText(["Not set", /2030/, "Not set"]);
+  expect(saved).toMatchObject({ p_name: "Winter bake-off", p_results_publish_at: null, p_expected_results_publish_at: results_publish_at });
+
   // Published results freeze the times; they stay visible.
   competition.status = "results_published";
   await page.reload();
-  await expect(times).toHaveText(["Not set", /2030/, /2030/]);
+  await expect(times).toHaveText(["Not set", /2030/, "Not set"]);
   await page.getByRole("button", { name: "Edit competition details" }).click();
   await expect(page.getByText("Deadlines can no longer be changed because the results are published.")).toBeVisible();
   await expect(panel.getByLabel("Voting deadline", { exact: true })).toHaveCount(0);
