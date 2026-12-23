@@ -118,6 +118,7 @@ const finnish: Record<string, string> = {
   "Never": "Ei koskaan",
   "What's new": "Uutta",
   "What's new — unread updates": "Uutta — lukemattomia päivityksiä",
+  "unread updates": "lukemattomia päivityksiä",
   "Noteworthy improvements and fixes. Not every deployment needs an announcement.": "Tärkeät parannukset ja korjaukset. Kaikista päivityksistä ei tehdä ilmoitusta.",
   "No updates yet.": "Ei vielä päivityksiä.",
   "No answer to the notification request. Please try again.": "Ilmoituslupaan ei saatu vastausta. Yritä uudelleen.",

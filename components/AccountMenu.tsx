@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
+import AboutDialog from "@/components/AboutDialog";
 import IconButton, { Icon } from "@/components/IconButton";
 import LanguageSelect from "@/components/LanguageSelect";
+import { useUnreadUpdates } from "@/components/WhatsNew";
 import { useLocale } from "@/lib/i18n";
 import { useTheme, type Theme } from "@/lib/theme";
 
-/** Header account control: who is signed in, a link to their profile, language, and sign-out. */
+/** Header account control: who is signed in, their profile, language, theme, what's new, about, and sign-out. */
 export default function AccountMenu({ displayName, email, signingOut, onSignOut }: {
   displayName: string;
   email: string;
@@ -16,9 +18,11 @@ export default function AccountMenu({ displayName, email, signingOut, onSignOut 
 }) {
   const { t } = useLocale();
   const { theme, setTheme } = useTheme();
+  const unread = useUnreadUpdates();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const aboutDialog = useRef<HTMLDialogElement>(null);
   const panelId = useId();
   const initial = (displayName || email).charAt(0).toUpperCase() || "?";
 
@@ -45,14 +49,15 @@ export default function AccountMenu({ displayName, email, signingOut, onSignOut 
       <button
         ref={trigger}
         type="button"
-        aria-label={`${t("Account")} (${email})`}
+        aria-label={`${t("Account")} (${email})${unread ? ` — ${t("unread updates")}` : ""}`}
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
         className="flex min-h-12 cursor-pointer items-center gap-2 rounded-full py-1 pr-3 pl-1 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 max-[479px]:pr-1"
       >
-        <span aria-hidden className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-100 font-semibold text-indigo-700">
+        <span aria-hidden className="relative flex h-9 w-9 items-center justify-center rounded-full bg-indigo-100 font-semibold text-indigo-700">
           {initial}
+          {unread && <span className="absolute top-0 right-0 size-2.5 rounded-full border-2 border-white bg-indigo-600" />}
         </span>
         <span aria-hidden className="hidden text-sm font-semibold lg:inline">{t("Account")}</span>
         <svg aria-hidden viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={`h-4 w-4 shrink-0 text-slate-500 transition-transform max-[479px]:hidden ${open ? "rotate-180" : ""}`}>
@@ -101,8 +106,35 @@ export default function AccountMenu({ displayName, email, signingOut, onSignOut 
               </select>
             </label>
           </div>
+          <div className="mt-1 border-t border-slate-100 pt-1">
+            <Link
+              href="/whats-new"
+              aria-label={t(unread ? "What's new — unread updates" : "What's new")}
+              onClick={() => setOpen(false)}
+              className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold text-slate-800 hover:bg-slate-100"
+            >
+              <Icon name="text" className="size-5 text-slate-500" />
+              <span className="flex-1">{t("What's new")}</span>
+              {unread && <span aria-hidden className="size-2 rounded-full bg-indigo-600" />}
+              <Icon name="chevronRight" className="size-4 text-slate-400" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                // This item goes away with the menu: closing the dialog returns focus to the trigger.
+                trigger.current?.focus();
+                aboutDialog.current?.showModal();
+              }}
+              className="flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold text-slate-800 hover:bg-slate-100"
+            >
+              <Icon name="info" className="size-5 text-slate-500" />
+              <span className="flex-1">{t("About OpenJury")}</span>
+            </button>
+          </div>
         </div>
       )}
+      <AboutDialog ref={aboutDialog} />
     </div>
   );
 }

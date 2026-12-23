@@ -8,10 +8,10 @@ import { getEnabledSocialProviders, getSupabase, passwordSignInEnabled, type Soc
 import Button from "@/components/Button";
 import Card from "@/components/Card";
 import AccountMenu from "@/components/AccountMenu";
-import LanguageSelect from "@/components/LanguageSelect";
 import { PlatformAdminMenu, PlatformAdminProvider } from "@/components/PlatformAdmin";
 import DemoToolbar from "@/components/DemoToolbar";
 import SocialProviderIcon from "@/components/SocialProviderIcon";
+import VisitorMenu from "@/components/VisitorMenu";
 import { useLocale } from "@/lib/i18n";
 import { removePush } from "@/lib/push-coordinator";
 import { accountLabel, isValidUsername, normalizeUsername } from "@/lib/usernames";
@@ -380,18 +380,18 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
   // The account menu lives in the site header; a session only exists after hydration, so the slot is in the DOM.
   const accountSlot = (session || !loading) && typeof document !== "undefined" ? document.getElementById("account-menu-slot") : null;
   const banner = demo && <DemoToolbar userId={session?.user.id ?? null} />;
-  // Visitors choose their language where the account menu would be: when signed
-  // out, and on the screens below that show no account menu, even if signed in.
-  const languageChoice = accountSlot && createPortal(<LanguageSelect compact />, accountSlot);
-  const languageSelect = !session && languageChoice;
+  // Visitors find updates, information and the language choice where the account
+  // menu would be: when signed out, and on the screens below that show no
+  // account menu, even if signed in.
+  const visitorMenu = accountSlot && createPortal(<VisitorMenu />, accountSlot);
   if (loading) return <>{banner}<p role="status">{t(demo ? "Preparing the demo database…" : "Loading your session…")}</p></>;
   if (sessionError) {
-    return <>{banner}{languageChoice}<Card title={t("Session unavailable")}><p role="alert">
+    return <>{banner}{visitorMenu}<Card title={t("Session unavailable")}><p role="alert">
       {t("Unable to load your session: {error}", { error: t(sessionError.message ?? "Check the public Supabase configuration.") })}
     </p><Button onClick={() => window.location.reload()}>{t("Retry session")}</Button></Card></>;
   }
   if (linkToken) {
-    return <>{languageChoice}<Card title={t("Confirm sign-in")}>
+    return <>{visitorMenu}<Card title={t("Confirm sign-in")}>
       <p>{t("Continue to sign in to OpenJury. Email previews do not use your sign-in link.")}</p>
       <Button onClick={confirmLink} disabled={pending}>{t(pending ? "Signing in…" : "Continue to OpenJury")}</Button>
       {pending && <p role="status">{t("Signing in…")}</p>}
@@ -424,7 +424,7 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
         </AuthContext.Provider>
       ) : (
         <>
-        {languageSelect}
+        {visitorMenu}
         {(!appMode || signedOutInApp) && client && (typeof signedOut === "function" ? signedOut({ client, demo }) : signedOut)}
         <Card title={t("Sign in to OpenJury")}>
           {!appMode && <p>{t("Sign in with your email to view your groups. New accounts are welcome.")}</p>}

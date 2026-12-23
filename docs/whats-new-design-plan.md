@@ -8,7 +8,8 @@ change deserves a note, and whether it is important enough for a push.
 
 - A public **What's new** page contains noteworthy features, improvements, and
   fixes in English and Finnish.
-- A header link shows an unread dot. Read state is local to the browser/device,
+- An account menu link shows an unread dot, also on the menu button; signed-out
+  visitors get the link in the header. Read state is local to the browser/device,
   not synced across accounts or devices.
 - Most notes do not send a push. Especially important notes explicitly opt in.
 - Existing push subscribers are eligible; do not request new notification
@@ -32,9 +33,9 @@ before attempting those actions.
 | --- | --- |
 | `lib/whats-new.json` | Bilingual curated manifest; initial note has `notify: false` |
 | `lib/whats-new.ts` | Entry types, validation, date sorting, unread-ID comparison |
-| `components/WhatsNew.tsx` | Public feed, header link, browser-local read state |
+| `components/WhatsNew.tsx` | Public feed, visitors' header link, browser-local read state |
 | `app/whats-new/page.tsx` | Public page route |
-| `components/Layout.tsx` | Header entry point |
+| `components/AccountMenu.tsx`, `components/VisitorMenu.tsx` | Entry points, signed in and signed out |
 | `lib/i18n.tsx` | Finnish interface translations |
 | `supabase/migrations/50_app_announcements.sql` | Publication ledger, durable outbox, service-only RPCs |
 | `app/api/announcements/publish/route.ts` | Authenticated publication of the running image's manifest |
