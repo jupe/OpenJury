@@ -1843,6 +1843,16 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
   const [savingDetails, setSavingDetails] = useState(false);
   const [detailsError, setDetailsError] = useState<LocalizedError | null>(null);
   const [detailsMessage, setDetailsMessage] = useState("");
+  const [scheduleDraft, setScheduleDraft] = useState<{
+    submission: string;
+    voting: string;
+    // The fields as the form opened, and the stored times behind them.
+    opened: { submission: string; voting: string };
+    stored: { submission: string | null; voting: string | null };
+  } | null>(null);
+  const [savingDeadlines, setSavingDeadlines] = useState(false);
+  const [deadlinesError, setDeadlinesError] = useState<LocalizedError | null>(null);
+  const [deadlinesMessage, setDeadlinesMessage] = useState("");
   // The open tab lives in ?tab=, so links and reloads keep it; without one the status picks it.
   const searchParams = useSearchParams();
   const refresh = useCallback(() => {
@@ -1972,6 +1982,34 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
       setDetailsError(localizedFailure("Unable to save competition details: {error}", failure));
     } finally {
       setSavingDetails(false);
+    }
+  }
+
+  async function saveDeadlines(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!scheduleDraft || savingDeadlines) return;
+    // A field left as it opened keeps the exact stored time; the database checks the order.
+    const resolve = (value: string, opened: string, stored: string | null) =>
+      value === opened ? stored : value ? new Date(value).toISOString() : null;
+    setSavingDeadlines(true);
+    setDeadlinesError(null);
+    try {
+      const { error: saveError } = await client.rpc("set_competition_deadlines", {
+        p_competition_id: competitionId,
+        p_submission_deadline: resolve(scheduleDraft.submission, scheduleDraft.opened.submission, scheduleDraft.stored.submission),
+        p_voting_deadline: resolve(scheduleDraft.voting, scheduleDraft.opened.voting, scheduleDraft.stored.voting),
+        // What the form opened with, so a save cannot undo another admin's change.
+        p_expected_submission_deadline: scheduleDraft.stored.submission,
+        p_expected_voting_deadline: scheduleDraft.stored.voting,
+      });
+      if (saveError) throw saveError;
+      setScheduleDraft(null);
+      setDeadlinesMessage("Deadlines saved.");
+      refresh();
+    } catch (failure) {
+      setDeadlinesError(localizedFailure("Unable to save deadlines: {error}", failure));
+    } finally {
+      setSavingDeadlines(false);
     }
   }
 
@@ -2553,6 +2591,7 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
       ))}
 
       {panel("settings", competition && (
+        <>
         <Card
           title={t("Competition details")}
           action={!detailsDraft && competition.status === "draft" && groupId ? (
@@ -2607,6 +2646,59 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
           )}
           {detailsMessage && <p role="status">{t(detailsMessage)}</p>}
         </Card>
+
+        {/* A running competition's deadlines; a draft's are edited with the rest of the draft. */}
+        {["submission", "voting", "review_pending"].includes(competition.status) && (
+        <Card
+          title={t("Deadlines")}
+          action={!scheduleDraft && (
+            <IconButton icon="edit" aria-label={t("Edit deadlines")} onClick={() => {
+              const opened = { submission: localDateTime(competition.submission_deadline), voting: localDateTime(competition.voting_deadline) };
+              setScheduleDraft({ ...opened, opened, stored: { submission: competition.submission_deadline, voting: competition.voting_deadline } });
+              setDeadlinesError(null);
+              setDeadlinesMessage("");
+            }} />
+          )}
+        >
+          {scheduleDraft ? (
+            <form onSubmit={saveDeadlines} className="space-y-4" aria-busy={savingDeadlines}>
+              <fieldset disabled={savingDeadlines} className="space-y-4">
+                <label className="block">{t("Submission deadline")}
+                  <input
+                    type="datetime-local"
+                    value={scheduleDraft.submission}
+                    disabled={competition.status !== "submission"}
+                    onChange={(event) => setScheduleDraft({ ...scheduleDraft, submission: event.target.value })}
+                    className="mt-1 block w-full rounded border border-slate-300 p-2 disabled:bg-slate-50"
+                  />
+                </label>
+                <label className="block">{t("Voting deadline")}
+                  <input
+                    type="datetime-local"
+                    value={scheduleDraft.voting}
+                    onChange={(event) => setScheduleDraft({ ...scheduleDraft, voting: event.target.value })}
+                    className="mt-1 block w-full rounded border border-slate-300 p-2"
+                  />
+                </label>
+                <p className="text-sm text-slate-600">{t(competition.status === "submission"
+                  ? "Leave a deadline blank to close that phase yourself."
+                  : "The submission deadline can only be changed while submissions are open. Leave the voting deadline blank to close voting yourself.")}</p>
+                <div className="flex justify-end gap-2">
+                  <IconButton icon="cancel" aria-label={t("Cancel edit")} onClick={() => { setScheduleDraft(null); setDeadlinesError(null); }} />
+                  <IconButton type="submit" icon={savingDeadlines ? "pending" : "save"} tone="primary" aria-label={t(savingDeadlines ? "Saving…" : "Save deadlines")} />
+                </div>
+              </fieldset>
+              {deadlinesError && <p role="alert"><ErrorText error={deadlinesError} /></p>}
+            </form>
+          ) : competition.submission_deadline || competition.voting_deadline ? (
+            <Deadlines competition={competition} />
+          ) : (
+            <p className="text-sm">{t("No deadlines are set. Phases change only when you change them.")}</p>
+          )}
+          {deadlinesMessage && <p role="status">{t(deadlinesMessage)}</p>}
+        </Card>
+        )}
+        </>
       ))}
       {error && <p role="alert"><ErrorText error={error} /></p>}
     </div>
