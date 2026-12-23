@@ -487,6 +487,16 @@ last device of a recipient turns out to be gone, the reminder becomes an email.
 Admins call only `get_competition_reminder_status()` and
 `queue_competition_reminder()`; claiming and finishing are service-only.
 
+Migration `56_user_app_mode.sql` records how each account uses OpenJury.
+`record_my_activity(p_app default null)` takes whether the page runs as an
+installed app (standalone display mode) and stores the latest time of each mode
+in `user_activity`; no device details are stored. `get_platform_users` returns
+them as trailing `last_app_at` and `last_browser_at` columns. The platform users
+list shows an account as using the app until its latest browser use is 30 days
+newer than its latest app use (`lib/usage-mode.ts`); its details show both
+times. Both are null until the account is next active. Clients fall back to the
+call without a mode while the migration is not applied yet.
+
 Migration `57_group_admin_push.sql` adds pushes that keep a group's admins up to
 date. Triggers queue them in `group_admin_push_queue`:
 

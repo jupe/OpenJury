@@ -6,13 +6,14 @@ import { useAuth } from "@/components/AuthBoundary";
 import Button from "@/components/Button";
 import Card from "@/components/Card";
 import DeleteAccountDialog, { demoDeletionMessage } from "@/components/DeleteAccountDialog";
-import IconButton from "@/components/IconButton";
+import IconButton, { Icon } from "@/components/IconButton";
 import { useNow } from "@/components/CompetitionCard";
 import { usePlatformAdminStatus } from "@/components/PlatformAdmin";
 import { DisclosureName, detailsRowClass, summaryRowClass, useShortDate } from "@/components/PlatformTable";
 import SetPasswordDialog from "@/components/SetPasswordDialog";
 import { useLocale } from "@/lib/i18n";
 import { timeAgo } from "@/lib/relativeTime";
+import { usageMode } from "@/lib/usage-mode";
 import { accountLabel, usernameFromEmail } from "@/lib/usernames";
 
 type PlatformUser = {
@@ -26,6 +27,9 @@ type PlatformUser = {
   /** From migration 50: the latest sign-in, and the latest activity ping. */
   last_sign_in_at?: string | null;
   last_seen_at?: string | null;
+  /** From migration 56: the latest activity in the installed app, and in a browser. */
+  last_app_at?: string | null;
+  last_browser_at?: string | null;
 };
 
 const pageSize = 100;
@@ -131,11 +135,12 @@ export default function PlatformUsers() {
         <><p role="alert">{error}</p><Button onClick={() => refresh()}>{t("Retry users")}</Button></>
       ) : users.length ? (
         <table aria-label={t("All users (platform admin)")} className="platform-table w-full table-fixed text-left text-sm">
-          {/* Fixed column widths. Under 380 px Created stays in place as an invisible zero-width column, so the other cells keep their columns and an open details row (which spans all four) gives it no space. */}
+          {/* Fixed column widths. Under 480 px Created stays in place as an invisible zero-width column, so the other cells keep their columns and an open details row (which spans all five) gives it no space. */}
           <colgroup>
             <col />
-            <col className="w-11 sm:w-20" />
-            <col className="w-20 max-[379px]:w-0 sm:w-24" />
+            <col className="w-8 max-[379px]:w-6 sm:w-20" />
+            <col className="w-8 max-[379px]:w-6 sm:w-24" />
+            <col className="w-20 max-[479px]:w-0 sm:w-24" />
             <col className="w-22 sm:w-36" />
           </colgroup>
           <thead className="text-xs text-slate-500">
@@ -145,7 +150,10 @@ export default function PlatformUsers() {
                 <span className="sr-only sm:not-sr-only">{t("Online")}</span>
                 <span aria-hidden="true" className="sm:hidden">●</span>
               </th>
-              <th scope="col" className="pb-2 whitespace-nowrap font-medium overflow-hidden max-[379px]:invisible max-[379px]:p-0">{t("Created")}</th>
+              <th scope="col" className="pb-2 text-center font-medium sm:text-left">
+                <span className="sr-only sm:not-sr-only">{t("Used as")}</span>
+              </th>
+              <th scope="col" className="pb-2 whitespace-nowrap font-medium overflow-hidden max-[479px]:invisible max-[479px]:p-0">{t("Created")}</th>
               <th scope="col" className="pb-2 font-medium">{t("Last sign-in")}</th>
             </tr>
           </thead>
@@ -153,6 +161,8 @@ export default function PlatformUsers() {
             {users.map((user) => {
               const open = expanded === user.id;
               const online = isOnline(user, now);
+              const mode = usageMode(user);
+              const modeLabel = t(mode === "app" ? "App" : mode === "browser" ? "Browser" : "Not known yet");
               const detailsId = `platform-user-${user.id}`;
               const signedIn = user.last_sign_in_at ?? null;
               const ago = signedIn ? timeAgo(locale, now - Date.parse(signedIn)) : null;
@@ -172,7 +182,14 @@ export default function PlatformUsers() {
                       />
                       <span className="sr-only">{t(online ? "Online" : "Offline")}</span>
                     </td>
-                    <td className="whitespace-nowrap pr-2 tabular-nums text-slate-600 overflow-hidden max-[379px]:invisible max-[379px]:p-0">
+                    <td className="text-slate-600">
+                      <span title={modeLabel} className="flex items-center justify-center gap-1 sm:justify-start">
+                        {mode ? <Icon name={mode === "app" ? "app" : "globe"} className="size-4 shrink-0" />
+                          : <span aria-hidden="true" className="text-slate-400">–</span>}
+                        <span className={mode ? "sr-only sm:not-sr-only" : "sr-only"}>{modeLabel}</span>
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap pr-2 tabular-nums text-slate-600 overflow-hidden max-[479px]:invisible max-[479px]:p-0">
                       <time dateTime={user.created_at} title={formatDateTime(user.created_at)}>{shortDate(user.created_at)}</time>
                     </td>
                     <td className="truncate text-slate-600">
@@ -182,7 +199,7 @@ export default function PlatformUsers() {
                     </td>
                   </tr>
                   <tr id={detailsId} hidden={!open} className={detailsRowClass}>
-                    <td colSpan={4} className="px-2 pb-3">
+                    <td colSpan={5} className="px-2 pb-3">
                       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
                         <dt className="font-medium">{t("Email")}</dt>
                         <dd className="break-words">{accountLabel(user.email) || t("No email address")}</dd>
@@ -194,6 +211,10 @@ export default function PlatformUsers() {
                         <dd><time dateTime={user.created_at}>{formatDateTime(user.created_at)}</time></dd>
                         <dt className="font-medium">{t("Last active")}</dt>
                         <dd>{user.last_active_at ? <time dateTime={user.last_active_at}>{formatDateTime(user.last_active_at)}</time> : t("No activity recorded")}</dd>
+                        <dt className="font-medium">{t("In the app")}</dt>
+                        <dd>{user.last_app_at ? <time dateTime={user.last_app_at}>{formatDateTime(user.last_app_at)}</time> : t("No use recorded")}</dd>
+                        <dt className="font-medium">{t("In a browser")}</dt>
+                        <dd>{user.last_browser_at ? <time dateTime={user.last_browser_at}>{formatDateTime(user.last_browser_at)}</time> : t("No use recorded")}</dd>
                         <dt className="font-medium">{t("Groups")}</dt>
                         <dd>
                           {user.groups.length ? <ul aria-label={t("Group memberships")}>

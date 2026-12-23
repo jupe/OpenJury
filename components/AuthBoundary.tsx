@@ -102,7 +102,11 @@ export default function AuthBoundary({ children, signedOut, signedOutInApp = fal
       activityRecordedAt.set(userId, now);
       // Activity is informational and must never interrupt authentication.
       void (async () => {
-        try { await client.rpc("record_my_activity"); } catch {}
+        try {
+          const { error } = await client.rpc("record_my_activity", { p_app: isRunningAsApp() });
+          // Before migration 56 the function takes no mode; keep recording activity.
+          if (error?.code === "PGRST202") await client.rpc("record_my_activity");
+        } catch {}
       })();
     };
     record();
