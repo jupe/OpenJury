@@ -42,3 +42,28 @@ export function emailConfirmationEmail(locale: EmailLocale, code: string) {
     text: `OpenJuryn vahvistuskoodisi on ${code}.\nSyötä se Profiilissa 15 minuutin kuluessa lisätäksesi tämän osoitteen tiliisi.\nJos et pyytänyt tätä, voit jättää tämän viestin huomiotta.`,
   };
 }
+
+type Reminder = { competition: string; group: string; link: string };
+
+/** Sent by an admin's reminder to members who do not get push notifications. */
+export function reminderEmail(locale: EmailLocale, phase: string, { competition, group, link }: Reminder) {
+  // A subject is a single line.
+  const name = competition.replace(/\s+/g, " ").trim();
+  const voting = phase === "voting";
+  if (locale === "en") {
+    return {
+      subject: `${voting ? "Reminder to vote" : "Reminder to take part"}: ${name}`,
+      text: `${voting
+        ? `Voting is open in the competition "${name}" in "${group}", and your vote is still missing or unfinished.`
+        : `The competition "${name}" in "${group}" is open. You have not joined it or submitted your entry yet.`
+      }\n\nOpen the competition:\n${link}\n\nA group administrator sent this reminder to members who still have something to do.`,
+    };
+  }
+  return {
+    subject: `${voting ? "Muistutus äänestää" : "Muistutus osallistua"}: ${name}`,
+    text: `${voting
+      ? `Kilpailun "${name}" äänestys on käynnissä ryhmässä "${group}", ja äänesi puuttuu tai on kesken.`
+      : `Kilpailu "${name}" on avoinna ryhmässä "${group}". Et ole vielä ilmoittautunut mukaan tai lähettänyt ehdotustasi.`
+    }\n\nAvaa kilpailu:\n${link}\n\nRyhmän ylläpitäjä lähetti tämän muistutuksen jäsenille, joilta puuttuu vielä jotain.`,
+  };
+}

@@ -22,6 +22,7 @@ import Podium, { PlaceRosette, type PodiumPlace } from "@/components/Podium";
 import Rosette from "@/components/Rosette";
 import IconButton, { Icon, IconLink, type IconName } from "@/components/IconButton";
 import ImageLightbox from "@/components/ImageLightbox";
+import CompetitionReminders from "@/components/CompetitionReminders";
 import Toast, { type ToastMessage } from "@/components/Toast";
 import { StatusBadge, nextTransition, previousTransition } from "@/components/CompetitionStatus";
 import { accountLabel } from "@/lib/usernames";
@@ -2366,6 +2367,12 @@ function AdminSubmissionsView({ competitionId }: { competitionId: string }) {
               />
             </div>
           </div>
+          <CompetitionReminders
+            competitionId={competitionId}
+            phase={competitionStatus}
+            version={attempt}
+            busy={transitioning || publishing}
+          />
           {/* Stepping back is rare, so it waits here rather than beside the next step. */}
           {previousStep && (
             <div className="flex justify-end border-t border-slate-100 pt-4">

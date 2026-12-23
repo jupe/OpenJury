@@ -138,8 +138,11 @@ export async function boundedBody(request: Request): Promise<unknown> {
   }
 }
 
-export function notification(competitionId: string, eventId: string, phase: string, locale: string, competitionName?: string) {
-  const messages: Record<string, { en: string; fi: string }> = {
+export function notification(competitionId: string, eventId: string, phase: string, locale: string, competitionName?: string, kind = "phase") {
+  const messages: Record<string, { en: string; fi: string }> = kind === "reminder" ? {
+    submission: { en: "Reminder: join the competition or submit your entry.", fi: "Muistutus: liity kilpailuun tai lähetä ehdotuksesi." },
+    voting: { en: "Reminder: your vote is missing or unfinished.", fi: "Muistutus: äänesi puuttuu tai on kesken." },
+  } : {
     submission: { en: "Submissions are now open.", fi: "Osallistuminen on nyt avoinna." },
     voting: { en: "Voting is now open.", fi: "Äänestys on nyt avoinna." },
     results_published: { en: "Competition results are now available.", fi: "Kilpailun tulokset ovat nyt saatavilla." },
@@ -252,7 +255,7 @@ export async function drainCompetitionPush(
     if (claim.error) return false;
     const row = claim.data?.[0] as {
       id: string; claim_token: string; event_id: string; phase: string;
-      locale: string; subscription: PushSubscription; competition_name?: string;
+      locale: string; subscription: PushSubscription; competition_name?: string; kind?: string;
     } | undefined;
     if (!row) break;
     if (!validSubscription(row.subscription)) {
@@ -268,7 +271,7 @@ export async function drainCompetitionPush(
     if (active.data === true) {
       try {
         await pushSender.sendNotification(row.subscription,
-          JSON.stringify(notification(competitionId, row.event_id, row.phase, row.locale, row.competition_name)), {
+          JSON.stringify(notification(competitionId, row.event_id, row.phase, row.locale, row.competition_name, row.kind)), {
             vapidDetails, TTL: 3600, urgency: "normal", timeout: Math.min(5_000, budget.deadline - Date.now() - 1_000),
           });
         outcome = "sent";

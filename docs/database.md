@@ -458,6 +458,22 @@ finished_at is null`, the sort key of `claim_announcement_push`: a broadcast
 gives every recipient the same `next_attempt_at`, and each claim now reads the
 first due row in order instead of sorting the ties. Only indexes change.
 
+Migration `55_competition_reminders.sql` adds [admin reminders](deployment.md#competition-reminders).
+A reminder is a `competition_push_events` row with `kind = 'reminder'`, so its
+pushes use the competition push outbox; emails wait in
+`competition_reminder_email_outbox`, which stores no addresses.
+`competition_reminder_recipients()` decides who still has something to do:
+
+- During submissions: members without a role, and participants without an entry.
+- During voting: members without a role, who may still join the audience, and
+  voters who have not scored every entry in every category.
+
+The admin who sends it is never included. The claim functions check the same rule again
+before each delivery. A phase change retires undelivered reminders, and when the
+last device of a recipient turns out to be gone, the reminder becomes an email.
+Admins call only `get_competition_reminder_status()` and
+`queue_competition_reminder()`; claiming and finishing are service-only.
+
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited
 to 1–100 characters. Removing a group deletes its group-owned data, but is
