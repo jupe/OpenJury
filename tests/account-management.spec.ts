@@ -125,6 +125,7 @@ test("platform users list is a compact table whose rows open to details, and ref
     return route.fulfill({ json: removed ? [] : [{
       id: otherId, email: "robin@example.com", display_name: "Robin Park", created_at: createdAt,
       last_active_at: "2026-10-03T11:59:00Z", last_seen_at: "2026-10-03T11:59:00Z", last_sign_in_at: "2026-10-01T12:00:00Z",
+      last_app_at: "2026-10-03T11:00:00Z", last_browser_at: "2026-10-03T11:59:00Z",
       groups: [{ id: groupId, name: "Baking club", role: "admin" }, { id: otherId, name: "Music club", role: "member" }],
     }, {
       id: userId, email: "kai@example.com", display_name: null, created_at: createdAt,
@@ -138,17 +139,19 @@ test("platform users list is a compact table whose rows open to details, and ref
   });
   await page.goto("/platform/users");
   const table = page.getByRole("table", { name: "All users (platform admin)" });
-  // Only the essentials show: name, online, created, last sign-in.
-  // Phones under 380 px (the android and iphone projects) leave Created to the details.
-  const narrow = page.viewportSize()!.width < 380;
+  // Only the essentials show: name, online, app or browser, created, last sign-in.
+  // Phones (under 480 px, as in the android and iphone projects) leave Created to the details.
+  const narrow = page.viewportSize()!.width < 480;
   await expect(table.getByRole("columnheader")).toHaveText(narrow
-    ? ["Name", /Online|●/, "Last sign-in"] : ["Name", /Online|●/, "Created", "Last sign-in"]);
+    ? ["Name", /Online|●/, "Used as", "Last sign-in"] : ["Name", /Online|●/, "Used as", "Created", "Last sign-in"]);
   const robin = table.getByRole("row").filter({ has: page.getByRole("button", { name: "Robin Park", exact: true }) });
   await expect(robin.getByRole("cell").nth(1)).toHaveText("Online");
+  await expect(robin.getByRole("cell").nth(2)).toHaveText("App");
   await expect(robin.getByRole("cell").last()).toHaveText("2 days ago");
   await expect(robin.getByRole("cell").last().locator("time")).toHaveAttribute("datetime", "2026-10-01T12:00:00Z");
   const kai = table.getByRole("row").filter({ has: page.getByRole("button", { name: "kai@example.com", exact: true }) });
   await expect(kai.getByRole("cell").nth(1)).toHaveText("Offline");
+  await expect(kai.getByRole("cell").nth(2)).toContainText("Not known yet");
   await expect(kai.getByRole("cell").last()).toHaveText("Never");
   await expect(page.getByText("Baking club · Admin")).toBeHidden();
   await expect(table.getByRole("button", { name: "Delete account for Robin Park" })).toBeHidden();
@@ -162,7 +165,7 @@ test("platform users list is a compact table whose rows open to details, and ref
   await expect(details).toContainText("robin@example.com");
   await expect(details.getByRole("list", { name: "Group memberships" })).toContainText("Baking club · Admin");
   await expect(details).toContainText("Music club · Member");
-  await expect(details.locator("time")).toHaveCount(2);
+  await expect(details.locator("time")).toHaveCount(4);
   await expectFits(page);
   // Opening another row closes the first.
   await table.getByRole("button", { name: "kai@example.com", exact: true }).click();
@@ -198,7 +201,7 @@ test("platform users stay readable at 320 px and their presence refreshes while 
   const table = page.getByRole("table", { name: "All users (platform admin)" });
   const name = table.getByRole("button", { name: "Robin Park", exact: true });
   // The narrowest phones drop Created from the row (it is in the details) to keep names readable.
-  await expect(table.getByRole("columnheader")).toHaveText(["Name", /Online|●/, "Last sign-in"]);
+  await expect(table.getByRole("columnheader")).toHaveText(["Name", /Online|●/, "Used as", "Last sign-in"]);
   const box = (await name.boundingBox())!;
   expect(box.width).toBeGreaterThanOrEqual(100);
   expect(box.height).toBeGreaterThanOrEqual(44);
@@ -473,6 +476,20 @@ test("activity recording is throttled across navigation and failures do not affe
   });
   await expect(page.getByRole("button", { name: "Delete your account", exact: true })).toBeVisible();
   expect(activity).toBe(1);
+});
+
+test("activity says whether OpenJury runs as an installed app, and is still recorded before migration 56", async ({ page }) => {
+  await configure(page);
+  await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { value: true }));
+  const calls: unknown[] = [];
+  await page.route(`${supabaseURL}/rest/v1/rpc/record_my_activity`, (route) => {
+    const body = route.request().postDataJSON();
+    calls.push(body);
+    return "p_app" in body ? route.fulfill({ status: 404, json: { code: "PGRST202", message: "Function not found" } })
+      : route.fulfill({ status: 204 });
+  });
+  await page.goto("/dashboard");
+  await expect.poll(() => calls).toEqual([{ p_app: true }, {}]);
 });
 
 test("revoked platform administration clears users and hides the list", async ({ page }) => {
