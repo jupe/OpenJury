@@ -295,7 +295,7 @@ test("a vote-only competition goes from a picture and options to results", async
   await page.getByRole("button", { name: "Close voting" }).click();
   await page.getByRole("button", { name: "Publish final results" }).click({ timeout: 30_000 });
   await page.getByRole("link", { name: "Best chocolate", exact: true }).click();
-  await demoExpect(page.getByText("50% of points")).toBeVisible();
+  await demoExpect(page.getByRole("list", { name: "Top 3 winners" }).getByText("50% of points")).toBeVisible();
 });
 
 test("database identifiers stay hidden but are preserved by navigation links", async ({ page }) => {
