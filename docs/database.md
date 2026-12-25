@@ -575,6 +575,14 @@ database-owned data and is blocked when disqualification audit records exist.
 Group admins can remove a competition from its group's competition list; the
 existing group settings also let admins remove an entire group.
 
+Migration `60_deleted_competition_media.sql` adds the service-role-only
+`get_deleted_competition_media`, which lists private files whose competition no
+longer exists, whether it was removed alone or with its group. The scheduled
+dispatcher (`POST /api/push/dispatch`) removes them through the Storage API,
+normally within a minute or two, and retries failures on its next run. The first
+runs also remove files left by earlier deletions. Without the dispatcher the
+files stay in Storage, private and unreadable to users.
+
 Migration `04_secure_submissions.sql` allows authenticated participants to create
 and edit one submission per competition. Photo entries use `save_submission`;
 text entries use `save_text_submission` with a 10,000-character limit. Both lock

@@ -278,7 +278,8 @@ API contracts (all responses have `Cache-Control: no-store`):
   invited to" a group, and newcomers' "a competition is open: take part") and
   the news for group admins (migration `57_group_admin_push.sql`; it needs this
   dispatcher, as no request in the app sends it) using a shared 50-item/25-second budget. Then it sends waiting reminder emails
-  in the time left. It runs with only SMTP or only VAPID configured. Returns
+  in the time left, and last removes the private files of deleted competitions
+  (migration `60_deleted_competition_media.sql`; failures are logged and retried on the next run). It runs with only SMTP or only VAPID configured. Returns
   `{notificationsSent:boolean}`; invalid secrets return 401 and absent/invalid
   configuration returns 503. Never pass this secret through a browser.
 
