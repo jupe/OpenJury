@@ -1,3 +1,4 @@
+import { removeDeletedCompetitionMedia } from "@/lib/media-cleanup";
 import { drainReminderEmails, reminderMailConfiguration } from "@/lib/reminder-email";
 import { backendConfiguration, dispatchAuthorized, drainAnnouncementPush, drainCompetitionPush, drainGroupAdminPush, drainMembershipPush, json, pushClient, uuidPattern, vapidConfiguration } from "@/lib/web-push";
 
@@ -46,6 +47,8 @@ export async function POST(request: Request) {
     const pushed = !vapidDetails || await drainPushes(service, vapidDetails, budget);
     // After the pushes: a reminder to a dead device becomes an email.
     const mailed = !mail || await drainReminderEmails(service, mail, budget.deadline);
+    // Last, and apart from the result: it says nothing about notifications.
+    await removeDeletedCompetitionMedia(service, budget.deadline);
     return json({ notificationsSent: pushed && mailed });
   } catch {
     return json({ notificationsSent: false });

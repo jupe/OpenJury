@@ -204,6 +204,8 @@ object to its entry owner and competition phase. The UI downloads protected
 objects through the authenticated Storage client into temporary in-memory Blob
 URLs; it does not create public or signed media URLs. Removed media and failed
 uploads are deleted through Storage, and failed cleanup can be retried.
+The files of a deleted competition or group are removed by the scheduled
+dispatcher; only the service role can list them (migration 60).
 Migration `22_submission_upload_preflight.sql` authorizes upload preflight by
 entry ownership, competition phase/deadline, random filename, and upload quota,
 without requiring completed object metadata. Storage's bucket limits still

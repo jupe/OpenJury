@@ -46,6 +46,10 @@ let adminFinished: string[];
 let announcementQueued: boolean;
 let announcementFinished: string[];
 let publicationFails: boolean;
+let deletedMedia: string[];
+let storageFails: boolean;
+let originalError: typeof console.error;
+let logs: unknown[];
 
 function mock() {
   previous = Object.fromEntries(Object.keys(env).map((name) => [name, process.env[name]]));
@@ -57,6 +61,9 @@ function mock() {
   membershipQueued = 0; membershipActive = true; membershipFinished = []; membershipRow = {};
   adminRow = null; adminFinished = [];
   announcementQueued = false; announcementFinished = []; publicationFails = false;
+  deletedMedia = []; storageFails = false; logs = [];
+  originalError = console.error;
+  console.error = (...line) => { logs.push(...line); };
   originalSend = pushSender.sendNotification;
   pushSender.sendNotification = async (sub, body, options) => {
     deliveries++;
@@ -84,6 +91,15 @@ function mock() {
       scheduled = true;
       expect(call.headers.get("apikey")).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
       return Response.json(1);
+    }
+    if (rpc === "get_deleted_competition_media") return Response.json(deletedMedia.map((name) => ({ name })));
+    if (path === "/storage/v1/object/competition-submissions") {
+      expect(init?.method).toBe("DELETE");
+      expect(call.headers.get("apikey")).toBe(env.SUPABASE_SERVICE_ROLE_KEY);
+      if (storageFails) return Response.json({ message: "Private storage error" }, { status: 500 });
+      const names = call.body.prefixes as string[];
+      deletedMedia = deletedMedia.filter((name) => !names.includes(name));
+      return Response.json([]);
     }
     if (rpc === "pending_competition_push_dispatch") {
       dispatcherListCalls++;
@@ -153,6 +169,7 @@ function mock() {
 
 function restore() {
   globalThis.fetch = originalFetch;
+  console.error = originalError;
   pushSender.sendNotification = originalSend;
   Date.now = originalNow;
   for (const name of Object.keys(env)) {
@@ -449,6 +466,31 @@ test("scheduled dispatcher advances due phases and publications then delivers wi
   expect(calls.every((call) => call.headers.get("apikey") === env.SUPABASE_SERVICE_ROLE_KEY)).toBe(true);
   expect(calls.some((call) => call.path === "/auth/v1/user")).toBe(false);
   expect(deliveries).toBe(1);
+});
+
+const removals = () => calls.filter((call) => call.path.startsWith("/storage/"));
+
+test("scheduled dispatcher removes the files of deleted competitions in batches", async () => {
+  deletedMedia = Array.from({ length: 101 }, (_, index) => `${competitionId}/${id}/${index}.jpg`);
+  expect(await (await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET))).json()).toEqual({ notificationsSent: true });
+  expect(removals().map((call) => (call.body.prefixes as string[]).length)).toEqual([100, 1]);
+  expect(deletedMedia).toEqual([]);
+});
+
+test("scheduled dispatcher retries failed file removal without failing notifications or logging names", async () => {
+  deletedMedia = [`${competitionId}/${id}/private.jpg`];
+  storageFails = true;
+  expect(await (await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET))).json()).toEqual({ notificationsSent: true });
+  expect(logs).toHaveLength(1);
+  expect(JSON.stringify(logs)).not.toMatch(/private/i);
+  storageFails = false;
+  await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  expect(deletedMedia).toEqual([]);
+});
+
+test("scheduled dispatcher removes no files when none are left behind", async () => {
+  await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
+  expect(removals()).toEqual([]);
 });
 
 test("scheduled dispatcher also delivers membership notifications", async () => {
