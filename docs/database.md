@@ -11,7 +11,7 @@ the `display_name`, `full_name`, or `name` fields in user metadata.
 | --- | --- |
 | `groups` | Tenant name, creator, and creation time |
 | `group_members` | Group/user membership with `admin` or `member` role |
-| `competitions` | Group event, optional description/rules, live/remote type, status, submission/voting deadlines, optional results publication time, and photo or text submission format |
+| `competitions` | Group event, optional description/rules, live/remote type, status, submission/voting deadlines, optional results publication time, and submission format: photo, text, or vote-only |
 | `categories` | Competition grading criteria with maximum scores from 1 to 5 |
 | `entries` | Submission creator, title, private media keys or submitted text, anonymous number, and disqualification flag |
 | `votes` | Entry/category/user score, unique per entry, voter, and category |
@@ -541,6 +541,28 @@ before the release and leaves the publication time alone. Both use
 changed, so untouched details cannot overwrite another admin's change. A
 publication time needs a voting deadline before it while submissions or voting
 are open.
+
+Migration `59_vote_only_competitions.sql` adds a third submission format,
+`vote_only`: an admin supplies one picture and 2 to 50 options, nobody submits,
+and every group member votes.
+
+- An option is an entry whose `creator_id` is null, numbered in the order the
+  admin listed them. Results rank entries, so options reuse the existing results
+  and publication. `save_vote_only_draft` writes the draft and its options;
+  `set_competition_vote_image` attaches the picture (`competitions.vote_image_key`)
+  and returns the key it replaced, for the client to delete.
+- The competition goes from draft straight to voting, which needs a picture. It
+  can return to draft only until someone votes, and not once opening emails were
+  queued, as in the other formats. Publishing needs at least one vote.
+- `get_vote_options` returns the options and the caller's own choices;
+  `save_favourites` replaces the caller's vote with their favourites, best first:
+  three, or one fewer than there are options when there are fewer than four.
+  Voting adds the member to the audience, so no role is chosen first.
+- A first choice is worth 3 points, a second 2 and a third 1. The published score
+  is the option's share of all points, in percent; ties share a rank. How many
+  picked each option stays admin-only; as in other formats, members see how many have voted.
+- The picture is stored under `<competition>/vote-image/`. It belongs to the
+  competition, so it survives the deletion of the account that uploaded it.
 
 Migration `09_group_management.sql` adds `rename_group` and `delete_group` RPCs.
 Only group admins may rename or remove a group, and names are trimmed and limited

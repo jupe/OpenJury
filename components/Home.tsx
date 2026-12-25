@@ -76,7 +76,7 @@ export function HomeOverview() {
           optional("get_my_overview"),
           optional("get_my_competition_actions"),
           client.from("competitions")
-            .select("id,name,status,topic,submission_deadline,voting_deadline,groups(id,name),competition_participants(role)")
+            .select("id,name,status,topic,submission_type,submission_deadline,voting_deadline,groups(id,name),competition_participants(role)")
             .in("status", ["submission", "voting"])
             .abortSignal(controller.signal),
         ]);

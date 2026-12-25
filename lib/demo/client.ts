@@ -523,6 +523,18 @@ class DemoClient {
           return fail(error);
         }
       },
+      /** The files directly in a folder. */
+      list: async (folder: string) => {
+        try {
+          const database = await this.database();
+          const { rows } = await database.as(this.actor(), (tx) => tx.query<{ name: string; created_at: string }>(
+            `select storage.filename(name) as name, created_at from storage.objects
+             where bucket_id = $1 and array_to_string(storage.foldername(name), '/') = $2 order by name`, [bucket, folder]));
+          return ok(rows);
+        } catch (error) {
+          return fail(error);
+        }
+      },
       remove: async (keys: string[]) => {
         try {
           const database = await this.database();

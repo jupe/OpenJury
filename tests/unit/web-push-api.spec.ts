@@ -476,7 +476,7 @@ test("newcomers are invited by push to the competition still open in their new g
     competition_name: "Joulukuva", competition_status: "voting" };
   await dispatch(request(undefined, env.WEB_PUSH_DISPATCH_SECRET));
   expect(payload).toEqual({
-    title: "OpenJury", body: "Kilpailun “Joulukuva” äänestys on käynnissä: liity yleisöön ja äänestä.",
+    title: "OpenJury", body: "Kilpailun “Joulukuva” äänestys on käynnissä: tule äänestämään.",
     url: `/competition/${competitionId}`, tag: `openjury-membership-${id}`,
   });
   expect(membershipFinished).toEqual(["sent"]);
@@ -491,13 +491,13 @@ test("newcomer notifications name one competition, count several, and join an ad
   expect(membershipNotification(id, competitionId, "competitions_open", "fi", "Baking club", open).body)
     .toBe("Kilpailu “Joulukuva” ryhmässä “Baking club” on avoinna: osallistu tai liity yleisöön.");
   expect(membershipNotification(id, competitionId, "competitions_open", "en", "Baking club", { ...open, status: "voting" }).body)
-    .toBe("Voting is open in “Joulukuva”: join the audience to vote.");
+    .toBe("Voting is open in “Joulukuva”: come and vote.");
   expect(membershipNotification(id, competitionId, "competitions_open", "fi", "Baking club", { count: 3 })).toMatchObject({
     body: "Ryhmässä “Baking club” on 3 avointa kilpailua: osallistu mukaan.", url: "/competitions",
   });
   // A platform admin's addition is one push, naming what is open.
   expect(membershipNotification(id, competitionId, "added", "en", "Baking club", { ...open, status: "voting" })).toMatchObject({
-    body: "You were added to “Baking club”. Voting is open in “Joulukuva”: join the audience to vote.",
+    body: "You were added to “Baking club”. Voting is open in “Joulukuva”: come and vote.",
     url: `/competition/${competitionId}`,
   });
   expect(membershipNotification(id, competitionId, "invited", "en", "Baking club", open).body)

@@ -1,19 +1,23 @@
 "use client";
 
 import EmptyState from "@/components/EmptyState";
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useAuth } from "@/components/AuthBoundary";
 import { useRealtimeUpdates } from "@/lib/useRealtimeUpdates";
 import AddButton from "@/components/AddButton";
 import Button from "@/components/Button";
 import Card from "@/components/Card";
 import IconButton, { IconLink } from "@/components/IconButton";
-import { CompetitionCard, type Progress } from "@/components/CompetitionCard";
+import { CompetitionCard, type Progress, type SubmissionType } from "@/components/CompetitionCard";
+import MediaGallery from "@/components/MediaGallery";
 import DateTimeInput from "@/components/DateTimeInput";
 import ThemeSelect from "@/components/ThemeSelect";
+import { optionsProblem, parseOptions } from "@/lib/favourites";
+import { acceptedImage, fitImage, MEDIA_BUCKET, uploadVoteImage } from "@/lib/media";
 import { topicOf, type Topic } from "@/lib/topics";
 import type { MyResult } from "@/lib/placing";
 import type { CompetitionRoleName } from "@/components/Membership";
+import { failureMessage } from "@/lib/errors";
 import { useLocale } from "@/lib/i18n";
 import { useEffectiveGroupRole } from "@/components/PlatformAdmin";
 
@@ -25,7 +29,8 @@ type Competition = {
   description: string | null;
   rules: string | null;
   max_submission_images?: number;
-  submission_type?: "photo" | "text";
+  submission_type?: SubmissionType;
+  vote_image_key?: string | null;
   allow_participant_voting: boolean;
   event_type: "live" | "remote";
   status: string;
@@ -61,7 +66,12 @@ type CompetitionDraft = {
   votingDeadline: string;
   resultsPublishAt: string;
   maxSubmissionImages: number;
-  submissionType: "photo" | "text";
+  submissionType: SubmissionType;
+  /** Vote-only: one option per line. */
+  options: string;
+  /** Vote-only: the saved picture, and the one picked to replace it. */
+  imageKey: string | null;
+  image: File | null;
   topic: Topic;
   categories: CategoryDraft[];
 };
@@ -79,6 +89,9 @@ function emptyDraft(): CompetitionDraft {
     resultsPublishAt: "",
     maxSubmissionImages: 5,
     submissionType: "photo",
+    options: "",
+    imageKey: null,
+    image: null,
     topic: "other",
     categories: [{ name: "", max_score: 5 }],
   };
@@ -129,6 +142,21 @@ function SetupLabel({ label, htmlFor, help, children, action }: {
   );
 }
 
+type Client = ReturnType<typeof useAuth>["client"];
+
+/** What a draft or template is scored on: its categories, or a vote-only competition's options. */
+async function loadScoring(client: Client, competition: Competition) {
+  if (competition.submission_type === "vote_only") {
+    const { data, error } = await client.rpc("get_vote_options", { p_competition_id: competition.id });
+    return { error, categories: [], options: ((data || []) as { title: string }[]).map((option) => option.title).join("\n") };
+  }
+  const { data, error } = await client.from("categories")
+    .select("name,max_score")
+    .eq("competition_id", competition.id)
+    .order("name");
+  return { error, categories: (data || []) as CategoryDraft[], options: "" };
+}
+
 export function CompetitionManager({ groupId, visible = true }: {
   groupId: string;
   /** False while another tab covers the list: an edit still loading then must not open its dialog. */
@@ -163,6 +191,8 @@ export function CompetitionManager({ groupId, visible = true }: {
   const templateRequest = useRef(0);
   const autoEditCompetition = useRef<string | null>(null);
   const editRequest = useRef(0);
+  const imageRequest = useRef(0);
+  const [preparingImage, setPreparingImage] = useState(false);
   // A modal opened inside a hidden tab would be invisible and still block the page.
   useEffect(() => {
     if (!visible) editRequest.current += 1;
@@ -191,7 +221,7 @@ export function CompetitionManager({ groupId, visible = true }: {
             .abortSignal(controller.signal)
             .maybeSingle(),
           client.from("competitions")
-            .select("id,name,description,rules,max_submission_images,submission_type,allow_participant_voting,event_type,status,topic,submission_deadline,voting_deadline,results_publish_at,competition_participants(role)")
+            .select("id,name,description,rules,max_submission_images,submission_type,vote_image_key,allow_participant_voting,event_type,status,topic,submission_deadline,voting_deadline,results_publish_at,competition_participants(role)")
             .eq("group_id", groupId)
             .order("name")
             .abortSignal(controller.signal),
@@ -264,18 +294,17 @@ export function CompetitionManager({ groupId, visible = true }: {
 
     setLoadingTemplate(true);
     try {
-      const { data, error: queryError } = await client.from("categories")
-        .select("name,max_score")
-        .eq("competition_id", template.id)
-        .order("name");
+      const { categories, options, error: queryError } = await loadScoring(client, template);
       if (request !== templateRequest.current) return;
       if (queryError) {
         setTemplateError({ message: "Unable to load competition template: {error}", error: queryError.message });
         setTemplateId("");
         return;
       }
-      setDraft({
+      setDraft((current) => ({
         ...emptyDraft(),
+        // The file input keeps showing a picture picked before the template.
+        image: current.image,
         description: template.description ?? "",
         rules: template.rules ?? "",
         allowParticipantVoting: template.allow_participant_voting ?? false,
@@ -283,13 +312,9 @@ export function CompetitionManager({ groupId, visible = true }: {
         maxSubmissionImages: template.max_submission_images ?? 5,
         submissionType: template.submission_type ?? "photo",
         topic: topicOf(template.topic),
-        categories: (data || []).length
-          ? (data || []).map((category) => ({
-              name: category.name,
-              max_score: category.max_score,
-            }))
-          : [{ name: "", max_score: 5 }],
-      });
+        options,
+        categories: categories.length ? categories : [{ name: "", max_score: 5 }],
+      }));
     } catch {
       if (request === templateRequest.current) {
         setTemplateError({ message: "Unable to load competition template. Please try again." });
@@ -306,6 +331,8 @@ export function CompetitionManager({ groupId, visible = true }: {
     setTemplateId("");
     setTemplateError(null);
     setLoadingTemplate(false);
+    imageRequest.current += 1;
+    setPreparingImage(false);
     setDraft(emptyDraft());
     setEditing(false);
     setSaveError(null);
@@ -317,10 +344,7 @@ export function CompetitionManager({ groupId, visible = true }: {
     setEditError(null);
     setSaveError(null);
     try {
-      const { data, error: queryError } = await client.from("categories")
-        .select("name,max_score")
-        .eq("competition_id", competition.id)
-        .order("name");
+      const { categories, options, error: queryError } = await loadScoring(client, competition);
       if (request !== editRequest.current) return;
       if (queryError) {
         setEditError({ message: "Unable to load scoring categories: {error}", error: queryError.message });
@@ -339,10 +363,10 @@ export function CompetitionManager({ groupId, visible = true }: {
         maxSubmissionImages: competition.max_submission_images ?? 5,
         submissionType: competition.submission_type ?? "photo",
         topic: topicOf(competition.topic),
-        categories: (data || []).map((category) => ({
-          name: category.name,
-          max_score: category.max_score,
-        })),
+        options,
+        imageKey: competition.vote_image_key ?? null,
+        image: null,
+        categories: categories.length ? categories : [{ name: "", max_score: 5 }],
       });
       setEditing(true);
       formDialog.current?.showModal();
@@ -365,9 +389,16 @@ export function CompetitionManager({ groupId, visible = true }: {
 
   async function saveCompetition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || preparingImage) return;
+    const voteOnly = draft.submissionType === "vote_only";
+    const problem = voteOnly && optionsProblem(parseOptions(draft.options));
+    if (problem) {
+      setSaveError({ message: problem });
+      return;
+    }
     if (
-      draft.submissionDeadline
+      !voteOnly
+      && draft.submissionDeadline
       && draft.votingDeadline
       && new Date(draft.votingDeadline) <= new Date(draft.submissionDeadline)
     ) {
@@ -378,20 +409,27 @@ export function CompetitionManager({ groupId, visible = true }: {
     setSaving(true);
     setSaveError(null);
     try {
-      const { error: rpcError } = await client.rpc("save_draft_competition", {
+      setEditError(null);
+      const shared = {
         p_competition_id: draft.id,
         p_group_id: groupId,
         p_name: draft.name.trim(),
         p_description: draft.description.trim() || null,
         p_rules: draft.rules.trim() || null,
-        p_allow_participant_voting: draft.allowParticipantVoting,
         p_event_type: draft.eventType,
-        p_submission_deadline: toTimestamp(draft.submissionDeadline),
         p_voting_deadline: toTimestamp(draft.votingDeadline),
         p_results_publish_at: toTimestamp(draft.resultsPublishAt),
+        p_topic: draft.topic,
+      };
+      const { data: savedId, error: rpcError } = voteOnly ? await client.rpc("save_vote_only_draft", {
+        ...shared,
+        p_options: parseOptions(draft.options),
+      }) : await client.rpc("save_draft_competition", {
+        ...shared,
+        p_allow_participant_voting: draft.allowParticipantVoting,
+        p_submission_deadline: toTimestamp(draft.submissionDeadline),
         p_max_submission_images: draft.maxSubmissionImages,
         p_submission_type: draft.submissionType,
-        p_topic: draft.topic,
         p_categories: draft.categories.map((category) => ({
           name: category.name.trim(),
           max_score: category.max_score,
@@ -401,7 +439,29 @@ export function CompetitionManager({ groupId, visible = true }: {
         setSaveError({ message: "Unable to save competition: {error}", error: rpcError.message });
         return;
       }
+      // Cleanup is best effort: a leftover picture is private and out of use.
+      const discard = (key: string | null) => key
+        ? client.storage.from(MEDIA_BUCKET).remove([key]).then(() => undefined, () => undefined) : undefined;
+      if (voteOnly && draft.image) {
+        try {
+          const key = await uploadVoteImage(client, savedId as string, draft.image, draft.imageKey);
+          const { data: replaced, error: imageError } = await client.rpc("set_competition_vote_image", {
+            p_competition_id: savedId, p_image_key: key,
+          });
+          if (imageError) {
+            await discard(key);
+            throw imageError;
+          }
+          await discard(replaced as string | null);
+        } catch (failure) {
+          // Shown on the page: saving the draft refreshes the list, which can close the form meanwhile.
+          setEditError({ message: "The draft was saved, but its picture was not: {error}", error: failureMessage(failure) });
+        }
+      } else if (!voteOnly) {
+        await discard(draft.imageKey);
+      }
       formDialog.current?.close();
+      resetForm();
       setLoading(true);
       setAttempt((value) => value + 1);
     } catch {
@@ -409,6 +469,23 @@ export function CompetitionManager({ groupId, visible = true }: {
     } finally {
       setSaving(false);
     }
+  }
+
+  async function pickImage(file: File | undefined) {
+    if (!file) return;
+    setSaveError(null);
+    // Large photos are resized first; a newer pick or a closed form drops the result.
+    const request = ++imageRequest.current;
+    setPreparingImage(true);
+    const image = await fitImage(file);
+    if (request !== imageRequest.current) return;
+    setPreparingImage(false);
+    if (!acceptedImage(image)) {
+      setDraft((current) => ({ ...current, image: null }));
+      setSaveError({ message: "Choose JPEG, PNG, WebP, HEIC, or HEIF images no larger than 10 MB each." });
+      return;
+    }
+    setDraft((current) => ({ ...current, image }));
   }
 
   function openRemoveDialog(competition: Competition) {
@@ -444,6 +521,10 @@ export function CompetitionManager({ groupId, visible = true }: {
       setDeletingId(null);
     }
   }
+
+  const voteOnly = draft.submissionType === "vote_only";
+  const pickedImages = useMemo(() => draft.image ? [draft.image] : [], [draft.image]);
+  const savedImages = draft.imageKey && !draft.image ? [draft.imageKey] : [];
 
   // Members cannot read drafts; an admin viewing as a member does not see them either.
   const listed = isAdmin ? competitions : competitions.filter((competition) => competition.status !== "draft");
@@ -555,23 +636,50 @@ export function CompetitionManager({ groupId, visible = true }: {
               <textarea id="competition-rules" maxLength={10000} rows={4} value={draft.rules} onChange={(event) => setDraft({ ...draft, rules: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
             </div>
             <label className="block">{t("Submission format")}
-              <select value={draft.submissionType} onChange={(event) => setDraft({ ...draft, submissionType: event.target.value as "photo" | "text" })} className="mt-1 block w-full rounded border border-slate-300 p-2">
+              <select value={draft.submissionType} onChange={(event) => setDraft({ ...draft, submissionType: event.target.value as SubmissionType })} className="mt-1 block w-full rounded border border-slate-300 p-2">
                 <option value="photo">{t("Photos")}</option>
                 <option value="text">{t("Text")}</option>
+                <option value="vote_only">{t("Vote only")}</option>
               </select>
             </label>
-            <p className="text-sm text-slate-600">{t("Submission format is fixed once submissions open.")}</p>
+            <p className="text-sm text-slate-600">{t(voteOnly
+              ? "You add a picture and the options, and every group member votes for their three favourites. Nobody submits entries."
+              : "Submission format is fixed once submissions open.")}</p>
+            {voteOnly && (
+              <>
+                <div className="space-y-2">
+                  <label htmlFor="competition-vote-image" className="block">{t("Picture")}</label>
+                  <input
+                    id="competition-vote-image"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                    aria-describedby="competition-vote-image-help"
+                    onChange={(event) => void pickImage(event.target.files?.[0])}
+                    className="block w-full text-sm file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-xl file:border-0 file:bg-indigo-50 file:px-4 file:font-semibold file:text-indigo-700"
+                  />
+                  <p id="competition-vote-image-help" className="text-sm text-slate-600">{t("Shows what is being voted on, such as a box of chocolates. Needed before voting opens.")}</p>
+                  {(pickedImages.length > 0 || savedImages.length > 0) && (
+                    <MediaGallery client={client} mediaKeys={savedImages} pendingFiles={pickedImages} label={t("Picture")} />
+                  )}
+                </div>
+                <div>
+                  <label htmlFor="competition-options" className="block">{t("Options, one per line")}</label>
+                  <textarea id="competition-options" required rows={6} value={draft.options} aria-describedby="competition-options-count" onChange={(event) => setDraft({ ...draft, options: event.target.value })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
+                  <p id="competition-options-count" className="mt-2 text-sm text-slate-600">{t("{count} options. Voters see them in this order.", { count: parseOptions(draft.options).length })}</p>
+                </div>
+              </>
+            )}
             {draft.submissionType === "photo" && (
               <div>
                 <SetupLabel label="Maximum photos per entry" htmlFor="competition-photos" help="Choose 1–20 photos per entry. Each photo can be up to 10 MB. This limit is fixed once submissions open." />
                 <input id="competition-photos" type="number" inputMode="numeric" required min={1} max={20} value={draft.maxSubmissionImages} onChange={(event) => setDraft({ ...draft, maxSubmissionImages: Number(event.target.value) })} className="mt-1 block w-full rounded border border-slate-300 p-2" />
               </div>
             )}
-            <div>
+            {!voteOnly && <div>
               <SetupLabel label="Allow participants to vote" htmlFor="competition-participant-voting" help="Participants can score other entries, never their own. This setting is fixed once submissions open.">
                 <input id="competition-participant-voting" type="checkbox" checked={draft.allowParticipantVoting} onChange={(event) => setDraft({ ...draft, allowParticipantVoting: event.target.checked })} className="h-5 w-5" />
               </SetupLabel>
-            </div>
+            </div>}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <SetupLabel label="Event type" htmlFor="competition-event-type" help="Remote competitions can advance automatically at their deadlines when scheduled processing is configured. Live competitions are advanced by an admin. Both use blind voting." />
@@ -580,12 +688,14 @@ export function CompetitionManager({ groupId, visible = true }: {
                   <option value="live">{t("Live")}</option>
                 </select>
               </div>
-              <div>
+              {!voteOnly && <div>
                 <SetupLabel label="Submission deadline" htmlFor="competition-submission-deadline" help="Optional. Set the last time members can submit or edit an entry, in your local time zone. Leave blank to close submissions manually." />
                 <DateTimeInput id="competition-submission-deadline" value={draft.submissionDeadline} onChange={(submissionDeadline) => setDraft({ ...draft, submissionDeadline })} clearLabel={t("Remove submission deadline")} />
-              </div>
+              </div>}
               <div>
-                <SetupLabel label="Voting deadline" htmlFor="competition-voting-deadline" help="Optional. Set the last time voters can save or revise scores, in your local time zone. It must be after the submission deadline if both are set. Results are reviewed before publication." />
+                <SetupLabel label="Voting deadline" htmlFor="competition-voting-deadline" help={voteOnly
+                  ? "Optional. Set the last time members can vote or change their vote, in your local time zone. Results are reviewed before publication."
+                  : "Optional. Set the last time voters can save or revise scores, in your local time zone. It must be after the submission deadline if both are set. Results are reviewed before publication."} />
                 <DateTimeInput id="competition-voting-deadline" value={draft.votingDeadline} onChange={(votingDeadline) => setDraft({ ...draft, votingDeadline })} clearLabel={t("Remove voting deadline")} />
               </div>
               <div className="sm:col-span-2">
@@ -594,7 +704,7 @@ export function CompetitionManager({ groupId, visible = true }: {
               </div>
             </div>
             <p className="text-sm text-slate-600">{t("The scheduled publication time is used after voting closes and review is complete. You can change it during review.")}</p>
-            <fieldset className="space-y-3">
+            {!voteOnly && <fieldset className="space-y-3">
               <legend className="sr-only">{t("Scoring categories")}</legend>
               <SetupLabel label="Scoring categories" help="Add at least one category, such as Taste, Creativity, or Presentation. Give each a unique name and a maximum score from 1 to 5. Overall scores average each category's points equally, so a higher maximum allows a category to contribute more points. Scoring settings are fixed once submissions open." action={
                 <AddButton aria-label={t("Add category")} onClick={() => setDraft({
@@ -624,11 +734,11 @@ export function CompetitionManager({ groupId, visible = true }: {
                   ) : <span aria-hidden className="size-12 shrink-0" />}
                 </div>
               ))}
-            </fieldset>
+            </fieldset>}
             {saveError && <p role="alert">{t(saveError.message, { error: t(saveError.error ?? "") })}</p>}
             <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:justify-end">
               <Button type="button" variant="secondary" disabled={saving} onClick={() => formDialog.current?.close()}>{t("Cancel")}</Button>
-              <Button type="submit" disabled={saving} className="sm:min-w-56 sm:text-base">{t(saving ? "Saving…" : editing ? "Save draft" : "Create competition")}</Button>
+              <Button type="submit" disabled={saving || preparingImage} className="sm:min-w-56 sm:text-base">{t(saving ? "Saving…" : editing ? "Save draft" : "Create competition")}</Button>
             </div>
           </form>
         </dialog>
